@@ -331,3 +331,27 @@ fn every_inspector_tab_fits_the_column_at_every_size() {
         fails.join("\n")
     );
 }
+
+#[test]
+fn every_workshop_fits_with_large_counts_at_every_size() {
+    let mut fails = Vec::new();
+    for kind in WorkshopKind::ALL {
+        let mut sim = colony(3);
+        let at = crate::tests::place_shop(&mut sim, kind);
+        for tab in ShopTab::ALL {
+            let mut view = test_view();
+            view.site_page = Some(hud::SitePage::Workshop(at));
+            view.shop_tab = tab;
+            let (_, blocks) = float::page(&sim, &view).expect("a workshop page");
+            let page = super::Page { blocks };
+            for (size, layout) in layouts() {
+                let room = float::room(&layout);
+                let name = format!("{kind:?} {tab:?}");
+                check(&mut fails, &name, &size, &page.lines_in(room), room, false);
+            }
+        }
+    }
+    fails.sort();
+    fails.dedup();
+    assert!(fails.is_empty(), "{}", fails.join("\n"));
+}

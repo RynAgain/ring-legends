@@ -119,7 +119,7 @@ The title screen starts a **New world**: pick a seed and a world size, then a si
 | `4`, `5`, `6`, `7`, `8` | Posts, trade, justice, squads and missions panels |
 | Spells (bar button) | Each gifted citizen with their strain and spells; a Cast button shows its charge, strain and risk, or why it cannot be cast now |
 | Citizen card, The One | Put on, Take off or Wrench off The One for the selected citizen; the envoy's card has Give and Refuse |
-| Workshop page | Click a recipe to switch to it, ingredients to allow or forbid them, Choose workers to allow citizens, and the orders and keep buttons |
+| Workshop page | Click a recipe to switch to it, ingredients to allow or forbid them, Choose workers to allow citizens, and the orders and keep buttons; recipes and ingredients show how much the bench can take now |
 | Title, Worlds | Pick a world, then Delete to Manage it: delete one save or the whole world, each asked for twice |
 | `0`, `9`, `;`, `'` | Needs, roles, housing and auto fort panels. Needs rows and alerts carry a Fix button that previews the change; Accept or Cancel it. The Work tray has the Smooth tool; the Stamps tray has Fill area |
 | Menu, Storyteller | Difficulty, pause threats, the threat budget and the storyteller's log |

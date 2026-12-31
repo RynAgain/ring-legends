@@ -15,7 +15,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::haul::Waiting;
+use super::haul::{Pile, Waiting};
 use super::items::Quality;
 use super::{Citizen, CitizenId, Fetch, Furniture, ItemFetch, ItemId, ItemKind, World};
 use crate::{Event, Labors, MAX_LEVEL, Magic, MaterialId, Pos, Skills, material};
@@ -798,7 +798,112 @@ pub enum Wait {
     Crafter,
 }
 
+/// What a bench could take now: the goods nobody has claimed that it can
+/// reach, held to its linked stockpiles and burrow, and the free barrels.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BenchStock {
+    goods: BTreeMap<MaterialId, u32>,
+    /// Empty barrels a brewery can get; 0 for any other bench.
+    pub barrels: u32,
+    /// A brewery with no barrel on the bench and none it can get.
+    pub no_barrel: bool,
+}
+
+impl BenchStock {
+    /// Units of every material that will do for `input`.
+    pub fn of(&self, input: MaterialId) -> u32 {
+        self.goods
+            .iter()
+            .filter(|&(&m, _)| material::matches(input, m))
+            .map(|(_, &n)| n)
+            .sum()
+    }
+
+    /// The units `shop`, whose stock this is, could put into its recipe
+    /// `index`, and whether that is short of one order; `None` for casting,
+    /// which takes no goods. An input switched off is left out.
+    pub fn for_recipe(&self, shop: &Workshop, index: usize) -> Option<(u32, bool)> {
+        let recipe = shop.kind.recipes()[index];
+        if recipe.input == material::WATER {
+            return None;
+        }
+        let holds = shop.held > 0 && usize::from(shop.recipe) == index;
+        let held = if holds { u32::from(shop.held) } else { 0 };
+        let cost = u32::from(recipe.cost);
+        if recipe.mixed() {
+            let open = || {
+                self.goods
+                    .iter()
+                    .filter(|&(&m, _)| material::is_base_food(m) && !shop.refused.contains(&m))
+            };
+            let have: u32 = open().map(|(_, &n)| n).sum();
+            let groups: BTreeSet<u8> = open()
+                .map(|(&m, _)| m)
+                .chain(shop.mix.iter().filter(|_| holds).map(|&(m, _)| m))
+                .map(material::food_group)
+                .collect();
+            let short = held < cost
+                && (have + held < cost || groups.len() < usize::from(recipe.kinds).max(1));
+            return Some((have, short));
+        }
+        if !shop.allows(index) {
+            return Some((0, true));
+        }
+        // A batch is all of one material, so one of them has to fill it.
+        let fills = |(&m, &n): (&MaterialId, &u32)| {
+            let part = if holds && shop.stuff() == m { held } else { 0 };
+            material::matches(recipe.input, m) && n + part >= cost
+        };
+        let short = held < cost && !self.goods.iter().any(fills);
+        Some((self.of(recipe.input), short))
+    }
+}
+
 impl World {
+    /// The piles of a material `takes` accepts that a bench in `region`
+    /// may still claim, inside `limit` when it has one.
+    fn open_piles<'a>(
+        &'a self,
+        region: Option<u32>,
+        limit: Option<&'a BTreeSet<Pos>>,
+        takes: impl Fn(MaterialId) -> bool + 'a,
+    ) -> impl Iterator<Item = &'a Pile> {
+        self.piles
+            .iter()
+            .filter(move |&(q, pile)| {
+                takes(pile.material)
+                    && pile.amount > pile.reserved
+                    && limit.is_none_or(|tiles| tiles.contains(q))
+                    && self.reach.region(&self.map, *q) == region
+            })
+            .map(|(_, pile)| pile)
+    }
+
+    /// What the bench at `at` could take now, for its page.
+    pub fn bench_stock(&self, at: Pos) -> BenchStock {
+        let mut stock = BenchStock::default();
+        let Some(shop) = self.workshops.get(&at) else {
+            return stock;
+        };
+        let region = self.reach.region(&self.map, at);
+        let limit = self.input_limit(at);
+        for pile in self.open_piles(region, limit.as_ref(), |_| true) {
+            *stock.goods.entry(pile.material).or_default() +=
+                u32::from(pile.amount - pile.reserved);
+        }
+        if shop.kind == WorkshopKind::Brewery {
+            stock.barrels = region
+                .and_then(|r| {
+                    self.free_items_by_region()
+                        .get(&(r, ItemKind::Barrel))
+                        .copied()
+                })
+                .unwrap_or(0);
+            stock.no_barrel = stock.barrels == 0 && shop.barrel.is_none();
+        }
+        stock
+    }
+
     /// What stops recipe `recipe` of the bench at `at` from starting
     /// now, `None` when nothing does.
     pub fn line_wait(&self, at: Pos, recipe: u8) -> Option<Wait> {
@@ -810,19 +915,11 @@ impl World {
         let limit = self.input_limit(at);
         let has = |input: MaterialId, refused: &BTreeSet<MaterialId>, kinds: usize| {
             let mut seen = BTreeSet::new();
-            self.piles
-                .iter()
-                .filter(|(q, pile)| {
-                    material::matches(input, pile.material)
-                        && !refused.contains(&pile.material)
-                        && pile.amount > pile.reserved
-                        && limit.as_ref().is_none_or(|tiles| tiles.contains(q))
-                        && self.reach.region(&self.map, **q) == region
-                })
-                .any(|(_, pile)| {
-                    seen.insert(kind_of(pile.material));
-                    seen.len() >= kinds
-                })
+            let takes = |m| material::matches(input, m) && !refused.contains(&m);
+            self.open_piles(region, limit.as_ref(), takes).any(|pile| {
+                seen.insert(kind_of(pile.material));
+                seen.len() >= kinds
+            })
         };
         let barrel_free = self
             .free_items_by_region()
@@ -3797,5 +3894,218 @@ mod tests {
         w.have = vec![material::DIMCAP];
         assert_eq!(w.of(material::MIRECAP), 3, "mushrooms are one group");
         assert_eq!(w.of(material::MEAT), 4);
+    }
+}
+
+#[cfg(test)]
+mod bench_stock_tests {
+    use super::super::testkit::{self, Z};
+    use super::*;
+    use crate::world::Burrow;
+
+    fn at(x: i32, y: i32) -> Pos {
+        Pos::new(x, y, Z)
+    }
+
+    fn bench(kind: WorkshopKind) -> (World, Pos) {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        let piece = Furniture::Workshop(kind);
+        w.furniture.insert(p, piece);
+        w.add_workshop(p, piece);
+        (w, p)
+    }
+
+    fn line(w: &World, p: Pos, input: MaterialId) -> Option<(u32, bool)> {
+        let shop = &w.workshops[&p];
+        let i = shop.kind.recipes().iter().position(|r| r.input == input);
+        w.bench_stock(p).for_recipe(shop, i.expect("a recipe"))
+    }
+
+    #[test]
+    fn loose_goods_count_and_claimed_ones_do_not() {
+        let (mut w, p) = bench(WorkshopKind::Brewery);
+        w.drop_goods(at(2, 2), material::SUNROOT, 5);
+        w.drop_goods(at(3, 2), material::SUNROOT, 4);
+        assert_eq!(w.bench_stock(p).of(material::SUNROOT), 9);
+        w.piles.get_mut(&at(2, 2)).unwrap().reserved = 3;
+        assert_eq!(w.bench_stock(p).of(material::SUNROOT), 6);
+        w.piles.get_mut(&at(3, 2)).unwrap().reserved = 4;
+        assert_eq!(line(&w, p, material::SUNROOT), Some((2, false)));
+        w.piles.get_mut(&at(2, 2)).unwrap().reserved = 4;
+        assert_eq!(line(&w, p, material::SUNROOT), Some((1, true)));
+        w.drop_goods(at(4, 2), material::DIMCAP, 9);
+        assert_eq!(
+            line(&w, p, material::SUNROOT),
+            Some((1, true)),
+            "wrong crop"
+        );
+    }
+
+    #[test]
+    fn goods_out_of_reach_are_not_counted() {
+        let (mut w, p) = bench(WorkshopKind::Brewery);
+        // The floor above has no way up.
+        w.drop_goods(Pos::new(2, 2, Z + 1), material::SUNROOT, 5);
+        assert_eq!(line(&w, p, material::SUNROOT), Some((0, true)));
+        let i = w.workshops[&p]
+            .kind
+            .recipes()
+            .iter()
+            .position(|r| r.input == material::SUNROOT)
+            .unwrap();
+        assert_eq!(
+            w.line_wait(p, i as u8),
+            Some(Wait::NoInput(material::SUNROOT)),
+            "the page and the bench agree"
+        );
+    }
+
+    #[test]
+    fn linked_stockpiles_and_the_burrow_hold_the_count() {
+        let (mut w, p) = bench(WorkshopKind::Carpenter);
+        for (x, n) in [(2, 1), (3, 2), (4, 4), (5, 8)] {
+            w.drop_goods(at(x, 2), material::WOOD, n);
+        }
+        let count = |w: &World| w.bench_stock(p).of(material::WOOD);
+        assert_eq!(count(&w), 15);
+        let take = &mut w.workshops.get_mut(&p).unwrap().take_from;
+        take.extend([at(2, 2), at(3, 2)]);
+        assert_eq!(count(&w), 3);
+        let mut b = Burrow::default();
+        b.tiles.extend([p, at(3, 2), at(4, 2)]);
+        w.burrows.insert(0, b);
+        assert_eq!(count(&w), 3, "a burrow alone limits nothing");
+        w.workshops.get_mut(&p).unwrap().burrow_input = true;
+        assert_eq!(count(&w), 2);
+        w.workshops.get_mut(&p).unwrap().take_from.clear();
+        assert_eq!(count(&w), 6);
+    }
+
+    #[test]
+    fn a_food_switched_off_is_counted_but_left_out_of_a_mix() {
+        let (mut w, p) = bench(WorkshopKind::Kitchen);
+        w.drop_goods(at(2, 2), material::SUNROOT, 5);
+        w.drop_goods(at(3, 2), material::MEAT, 3);
+        w.drop_goods(at(4, 2), material::FLOUR, 9);
+        assert_eq!(line(&w, p, material::BASE_FOOD), Some((8, false)));
+        let shop = w.workshops.get_mut(&p).unwrap();
+        shop.refused.insert(material::MEAT);
+        assert_eq!(line(&w, p, material::BASE_FOOD), Some((5, false)));
+        assert_eq!(w.bench_stock(p).of(material::MEAT), 3);
+    }
+
+    #[test]
+    fn an_input_switched_off_gives_a_recipe_nothing() {
+        let (mut w, p) = bench(WorkshopKind::Brewery);
+        w.drop_goods(at(2, 2), material::SUNROOT, 14);
+        let shop = w.workshops.get_mut(&p).unwrap();
+        shop.refused.insert(material::SUNROOT);
+        assert_eq!(line(&w, p, material::SUNROOT), Some((0, true)));
+        assert_eq!(w.bench_stock(p).of(material::SUNROOT), 14);
+    }
+
+    #[test]
+    fn a_mix_wants_both_its_units_and_its_kinds() {
+        let (mut w, p) = bench(WorkshopKind::Kitchen);
+        let recipes = WorkshopKind::Kitchen.recipes();
+        let i = recipes.iter().position(|r| r.kinds == 2).unwrap();
+        let cost = recipes[i].cost;
+        let read = |w: &World| w.bench_stock(p).for_recipe(&w.workshops[&p], i);
+        assert_eq!(read(&w), Some((0, true)));
+        w.drop_goods(at(2, 2), material::SUNROOT, cost);
+        assert_eq!(read(&w), Some((u32::from(cost), true)), "one kind only");
+        w.drop_goods(at(3, 2), material::MEAT, 1);
+        assert_eq!(read(&w), Some((u32::from(cost) + 1, false)));
+        // Part held: the units and the kind on the bench count.
+        let shop = w.workshops.get_mut(&p).unwrap();
+        shop.recipe = i as u8;
+        shop.add_mix(material::MEAT, cost - 1);
+        w.piles.clear();
+        assert_eq!(read(&w), Some((0, true)));
+        w.drop_goods(at(2, 2), material::SUNROOT, 1);
+        assert_eq!(read(&w), Some((1, false)));
+        w.piles.clear();
+        w.drop_goods(at(2, 2), material::MEAT, 1);
+        assert_eq!(read(&w), Some((1, true)), "no second kind");
+        w.workshops.get_mut(&p).unwrap().add_mix(material::MEAT, 1);
+        assert_eq!(
+            read(&w),
+            Some((1, false)),
+            "a whole batch waits for nothing"
+        );
+    }
+
+    #[test]
+    fn stone_counts_every_kind_but_one_kind_has_to_fill_a_batch() {
+        let (mut w, p) = bench(WorkshopKind::Stonecutter);
+        let recipes = WorkshopKind::Stonecutter.recipes();
+        let i = recipes.iter().position(|r| r.cost == 3).unwrap();
+        let read = |w: &World| w.bench_stock(p).for_recipe(&w.workshops[&p], i);
+        w.drop_goods(at(2, 2), material::GRANITE, 2);
+        w.drop_goods(at(3, 2), material::MARBLE, 2);
+        assert_eq!(read(&w), Some((4, true)));
+        let shop = w.workshops.get_mut(&p).unwrap();
+        (shop.recipe, shop.held, shop.held_as) = (i as u8, 1, material::GRANITE);
+        assert_eq!(read(&w), Some((4, false)), "one more granite is there");
+        w.workshops.get_mut(&p).unwrap().held_as = material::BASALT;
+        assert_eq!(read(&w), Some((4, true)));
+        w.drop_goods(at(4, 2), material::MARBLE, 1);
+        assert_eq!(read(&w), Some((5, false)), "three marble start afresh");
+        w.piles.clear();
+        w.workshops.get_mut(&p).unwrap().held = 3;
+        assert_eq!(
+            read(&w),
+            Some((0, false)),
+            "a whole batch waits for nothing"
+        );
+    }
+
+    #[test]
+    fn a_batch_held_for_another_recipe_does_not_count() {
+        let (mut w, p) = bench(WorkshopKind::Brewery);
+        let shop = w.workshops.get_mut(&p).unwrap();
+        (shop.recipe, shop.held, shop.held_as) = (0, 2, shop.kind.recipes()[0].input);
+        let shop = &w.workshops[&p];
+        let other = w.bench_stock(p).for_recipe(shop, 1);
+        assert_eq!(other, Some((0, true)));
+    }
+
+    #[test]
+    fn casting_takes_no_goods() {
+        let (w, p) = bench(WorkshopKind::Forge);
+        assert_eq!(line(&w, p, material::WATER), None);
+    }
+
+    #[test]
+    fn a_brewery_counts_the_empty_barrels_it_can_get() {
+        let (mut w, p) = bench(WorkshopKind::Brewery);
+        assert_eq!(w.bench_stock(p).barrels, 0);
+        assert!(w.bench_stock(p).no_barrel);
+        let near = w.make_item(at(3, 3), ItemKind::Barrel, material::WOOD, 0, None);
+        let spare = w.make_item(at(4, 3), ItemKind::Barrel, material::WOOD, 0, None);
+        let full = w.make_item(at(5, 3), ItemKind::Barrel, material::WOOD, 0, None);
+        w.items.get_mut(full).unwrap().brew = 1;
+        w.make_item(
+            Pos::new(3, 3, Z + 1),
+            ItemKind::Barrel,
+            material::WOOD,
+            0,
+            None,
+        );
+        w.make_item(at(6, 3), ItemKind::Stool, material::WOOD, 0, None);
+        assert_eq!(w.bench_stock(p).barrels, 2);
+        assert!(!w.bench_stock(p).no_barrel);
+        let c = testkit::citizen(&mut w, 1, 1);
+        w.claim_item(near, c);
+        assert_eq!(w.bench_stock(p).barrels, 1);
+        w.workshops.get_mut(&p).unwrap().barrel = Some(near);
+        w.claim_item(spare, c);
+        assert_eq!(w.bench_stock(p).barrels, 0);
+        assert!(!w.bench_stock(p).no_barrel, "one is on the bench");
+        let (mut other, q) = bench(WorkshopKind::Carpenter);
+        other.make_item(at(3, 3), ItemKind::Barrel, material::WOOD, 0, None);
+        assert_eq!(other.bench_stock(q).barrels, 0);
+        assert_eq!(other.bench_stock(at(1, 1)), BenchStock::default());
     }
 }

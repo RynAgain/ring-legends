@@ -4,7 +4,7 @@
 use super::*;
 use crate::ui::inspector::{self, ShopTab};
 use crate::ui::{Block, Cell, Page, Tone, widgets};
-use sim::{Wait, WriteKind};
+use sim::{BenchStock, Wait, WriteKind};
 use std::cmp::Reverse;
 
 /// Citizens listed on a page: those allowed at no workshop (or with no
@@ -119,11 +119,29 @@ fn block_of(row: PanelRow) -> Block {
     }
 }
 
+/// Shows a block's first words as a problem.
+fn warn(block: &mut Block) {
+    match block {
+        Block::Note(_, tone) => *tone = Tone::Warn,
+        Block::Line(cells) => {
+            if let Some(cell) = cells.first_mut() {
+                cell.tone = Tone::Warn;
+            }
+        }
+        _ => {}
+    }
+}
+
 /// The workshop's title and the blocks of its open tab: status above the
 /// tabs, the notes about magma and power with the setup.
 fn workshop_blocks(world: &World, view: &View, at: Pos) -> (String, Vec<Block>) {
-    let mut rows = workshop_rows(world, view, at).into_iter();
-    let mut first = || rows.next().and_then(|r| r.into_iter().next()).map(|c| c.1);
+    let (rows, short) = marked_rows(world, view, at);
+    let mut rows = rows.into_iter().enumerate();
+    let mut first = || {
+        rows.next()
+            .and_then(|(_, r)| r.into_iter().next())
+            .map(|c| c.1)
+    };
     let title = first().unwrap_or_default();
     let status = first().unwrap_or_default();
     let mut blocks = vec![Block::Line(vec![widgets::chip(
@@ -136,14 +154,18 @@ fn workshop_blocks(world: &World, view: &View, at: Pos) -> (String, Vec<Block>) 
         .collect();
     blocks.push(inspector::tabs(&tabs));
     let mut tab = ShopTab::Setup;
-    for row in rows {
+    for (i, row) in rows {
         if let Some(t) = head_tab(&row) {
             tab = t;
             if t == view.shop_tab && row[0].1 != "Workers" {
                 blocks.push(Block::Section(row[0].1.clone()));
             }
         } else if tab == view.shop_tab {
-            blocks.push(block_of(row));
+            let mut block = block_of(row);
+            if short.contains(&i) {
+                warn(&mut block);
+            }
+            blocks.push(block);
         }
     }
     blocks.push(Block::Line(vec![widgets::button("Back", Action::Back)]));
@@ -651,9 +673,16 @@ fn one(line: PanelLine) -> PanelRow {
 /// The rows of a workshop page: what the bench is doing, then its recipe,
 /// orders, inputs, output, workers and skill range, each under a heading.
 pub(crate) fn workshop_rows(world: &World, view: &View, at: Pos) -> Vec<PanelRow> {
+    marked_rows(world, view, at).0
+}
+
+/// The workshop's rows, and which of them lack what they need.
+fn marked_rows(world: &World, view: &View, at: Pos) -> (Vec<PanelRow>, Vec<usize>) {
     let Some(shop) = world.workshops().get(&at) else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
+    let stock = world.bench_stock(at);
+    let mut short = Vec::new();
     let edit = |edit: ShopEdit, label: &str| (Some(Action::Shop(at, edit)), label.to_string());
     let link = |link: Link, name: &str| {
         let label = if view.linking == Some(link) {
@@ -674,7 +703,18 @@ pub(crate) fn workshop_rows(world: &World, view: &View, at: Pos) -> Vec<PanelRow
         rows.push(heading(&format!("Power: {}, {}%", info.why, info.percent)));
     }
     rows.push(heading("Making"));
-    rows.extend(recipe_rows(shop, at));
+    if shop.kind == WorkshopKind::Brewery {
+        if stock.no_barrel {
+            short.push(rows.len());
+        }
+        rows.push(heading(&format!("Empty barrels: {}", stock.barrels)));
+    }
+    for (row, lacks) in recipe_rows(shop, at, &stock) {
+        if lacks {
+            short.push(rows.len());
+        }
+        rows.push(row);
+    }
     if shop.kind == WorkshopKind::Scriptorium {
         rows.extend(writing_rows(world, view, at));
     }
@@ -683,7 +723,7 @@ pub(crate) fn workshop_rows(world: &World, view: &View, at: Pos) -> Vec<PanelRow
     rows.push(heading("Keep"));
     rows.extend(keep_rows(world, shop, at));
     rows.push(heading("Inputs"));
-    rows.extend(ingredient_rows(shop, at));
+    rows.extend(ingredient_rows(shop, at, &stock));
     let burrow = if shop.burrow_input { "on" } else { "off" };
     rows.push(one(edit(
         ShopEdit::BurrowInput,
@@ -695,7 +735,7 @@ pub(crate) fn workshop_rows(world: &World, view: &View, at: Pos) -> Vec<PanelRow
     rows.extend(worker_rows(world, view, at));
     rows.push(heading("Skill"));
     rows.push(skill_row(shop, at));
-    rows
+    (rows, short)
 }
 
 /// The queue lines in order, each with its progress, why it waits when it
@@ -761,8 +801,9 @@ fn keep_rows(world: &World, shop: &sim::Workshop, at: Pos) -> Vec<PanelRow> {
         .collect()
 }
 
-/// Every recipe the bench knows, with cells to queue one or to keep stock.
-fn recipe_rows(shop: &sim::Workshop, at: Pos) -> Vec<PanelRow> {
+/// Every recipe the bench knows, with cells to queue one or to keep stock,
+/// and whether its input is short of one order.
+fn recipe_rows(shop: &sim::Workshop, at: Pos, stock: &BenchStock) -> Vec<(PanelRow, bool)> {
     let recipes = shop.kind.recipes();
     recipes
         .iter()
@@ -773,14 +814,19 @@ fn recipe_rows(shop: &sim::Workshop, at: Pos) -> Vec<PanelRow> {
             } else {
                 crate::names::input_text(recipe)
             };
-            let label = format!("{} <- {from}", product_text(recipe));
-            vec![
+            let mut label = format!("{} <- {from}", product_text(recipe));
+            let found = stock.for_recipe(shop, i);
+            if let Some((have, _)) = found {
+                label += &format!(", have {have}");
+            }
+            let row = vec![
                 (Some(Action::Shop(at, ShopEdit::QueueAdd(i as u8))), label),
                 (
                     Some(Action::Shop(at, ShopEdit::KeepMore(i as u8))),
                     "Keep".to_string(),
                 ),
-            ]
+            ];
+            (row, found.is_some_and(|(_, short)| short))
         })
         .collect()
 }
@@ -830,8 +876,9 @@ fn wait_text(wait: Wait) -> String {
     }
 }
 
-/// The ingredient on/off cells, a few to a row; none when there is one.
-fn ingredient_rows(shop: &sim::Workshop, at: Pos) -> Vec<PanelRow> {
+/// The ingredient on/off cells with what there is of each, two to a row;
+/// none when there is one.
+fn ingredient_rows(shop: &sim::Workshop, at: Pos, stock: &BenchStock) -> Vec<PanelRow> {
     let mut inputs: Vec<sim::MaterialId> = shop
         .kind
         .recipes()
@@ -860,11 +907,11 @@ fn ingredient_rows(shop: &sim::Workshop, at: Pos) -> Vec<PanelRow> {
             };
             (
                 Some(Action::Shop(at, ShopEdit::Ingredient(m))),
-                format!("{}: {state}", render::material_name(m)),
+                format!("{} {}: {state}", render::material_name(m), stock.of(m)),
             )
         })
         .collect();
-    cells.chunks(3).map(<[PanelLine]>::to_vec).collect()
+    cells.chunks(2).map(<[PanelLine]>::to_vec).collect()
 }
 
 /// Who may work here, and with "Choose workers" open, every crafter.
@@ -1406,5 +1453,147 @@ mod wait_tests {
         });
         w.apply_pending();
         assert_eq!(status_text(&w, at), "Waiting: nobody qualifies");
+    }
+}
+
+#[cfg(test)]
+mod stock_tests {
+    use super::*;
+    use sim::{Area, Command, Furniture, Map, Rng, material};
+
+    fn bench(kind: WorkshopKind, goods: &[(sim::MaterialId, u16)]) -> (World, Pos) {
+        let mut w = World::new(Map::layered(1, 1, 1, 10, &mut Rng::new(1)));
+        let at = Pos::new(5, 5, 10);
+        w.submit(Command::PlaceFurniture {
+            area: Area::single(at),
+            furniture: Furniture::Workshop(kind),
+        });
+        for (i, &(material, amount)) in goods.iter().enumerate() {
+            w.submit(Command::AddGoods {
+                at: Pos::new(2 + i as i32, 2, 10),
+                material,
+                amount,
+            });
+        }
+        w.apply_pending();
+        (w, at)
+    }
+
+    /// The page's words, a row to a line, `!` before a row shown as a problem.
+    fn drawn(w: &World, at: Pos, tab: ShopTab) -> String {
+        let mut view = crate::tests::test_view();
+        view.shop_tab = tab;
+        let page = drawn_page(w, &view, hud::SitePage::Workshop(at));
+        let text = |cells: &[Cell]| {
+            let bad = cells.first().is_some_and(|c| c.tone == Tone::Warn);
+            let words: Vec<&str> = cells.iter().map(|c| c.label.as_str()).collect();
+            format!("{}{}", if bad { "!" } else { "" }, words.join(" | "))
+        };
+        page.blocks
+            .iter()
+            .map(|b| match b {
+                Block::Line(cells) => text(cells),
+                Block::Note(t, Tone::Warn) => format!("!{t}"),
+                Block::Note(t, _) | Block::Section(t) => t.clone(),
+                Block::Header(c) => c.label.clone(),
+                _ => String::new(),
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn has(page: &str, line: &str) -> bool {
+        page.lines().any(|l| l == line)
+    }
+
+    #[test]
+    fn a_brewery_page_says_what_there_is_to_brew() {
+        let (mut w, at) = bench(
+            WorkshopKind::Brewery,
+            &[(material::SUNROOT, 14), (material::BERRIES, 2)],
+        );
+        let orders = drawn(&w, at, ShopTab::Orders);
+        println!("{orders}");
+        assert!(has(&orders, "!Empty barrels: 0"), "{orders}");
+        assert!(orders.contains("<- 2 sunroot, have 14 | Keep"), "{orders}");
+        assert!(!orders.contains("!2 brew <- 2 sunroot"), "{orders}");
+        let line = |what: &str| orders.lines().find(|l| l.contains(what)).unwrap();
+        assert!(line("berries, have 2").starts_with('!'), "{orders}");
+        assert!(line("dimcap, have 0").starts_with('!'), "{orders}");
+        assert!(!line("sunroot, have 14").starts_with('!'), "{orders}");
+        w.submit(Command::SetIngredient {
+            at,
+            material: material::SUNROOT,
+            allowed: false,
+        });
+        w.apply_pending();
+        let setup = drawn(&w, at, ShopTab::Setup);
+        println!("{setup}");
+        assert!(setup.contains("sunroot 14: off"), "{setup}");
+        assert!(setup.contains("berries 2: on"), "{setup}");
+        assert!(setup.contains("dimcap 0: on"), "{setup}");
+        let orders = drawn(&w, at, ShopTab::Orders);
+        assert!(
+            has(&orders, "!3 brew <- 2 sunroot, have 0 | Keep"),
+            "{orders}"
+        );
+    }
+
+    #[test]
+    fn a_kitchen_page_counts_all_food_for_meals_and_each_food_for_inputs() {
+        let (w, at) = bench(
+            WorkshopKind::Kitchen,
+            &[(material::SUNROOT, 3), (material::MEAT, 4)],
+        );
+        let orders = drawn(&w, at, ShopTab::Orders);
+        let setup = drawn(&w, at, ShopTab::Setup);
+        println!("{orders}\n{setup}");
+        assert!(orders.contains("any food, have 7 | Keep"), "{orders}");
+        assert!(setup.contains("sunroot 3: on"), "{setup}");
+        assert!(setup.contains("meat 4: on"), "{setup}");
+        assert!(!orders.contains("barrels"), "{orders}");
+    }
+
+    #[test]
+    fn a_forge_page_shows_no_count_for_casting() {
+        let (w, at) = bench(WorkshopKind::Forge, &[]);
+        let orders = drawn(&w, at, ShopTab::Orders);
+        println!("{orders}");
+        let casts: Vec<&str> = orders
+            .lines()
+            .filter(|l| l.contains("magma and water"))
+            .collect();
+        assert!(!casts.is_empty(), "{orders}");
+        for line in casts {
+            assert!(!line.contains("have") && !line.starts_with('!'), "{line}");
+        }
+        assert!(orders.contains("metal, have 0 | Keep"), "{orders}");
+    }
+
+    #[test]
+    fn a_linked_bench_page_counts_the_linked_stockpile_only() {
+        let (mut w, at) = bench(WorkshopKind::Carpenter, &[(material::WOOD, 4)]);
+        w.submit(Command::AddGoods {
+            at: Pos::new(12, 2, 10),
+            material: material::WOOD,
+            amount: 30,
+        });
+        let tile = Pos::new(2, 2, 10);
+        w.submit(Command::SetStockpile {
+            area: Area::single(tile),
+            on: true,
+        });
+        w.apply_pending();
+        assert!(drawn(&w, at, ShopTab::Orders).contains("wood, have 34 |"));
+        w.submit(Command::LinkStockpile {
+            at,
+            tile,
+            link: sim::Link::TakeFrom,
+            on: true,
+        });
+        w.apply_pending();
+        let orders = drawn(&w, at, ShopTab::Orders);
+        println!("{orders}\n{}", drawn(&w, at, ShopTab::Setup));
+        assert!(orders.contains("wood, have 4 |"), "{orders}");
     }
 }
