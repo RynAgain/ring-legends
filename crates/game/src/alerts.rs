@@ -1082,7 +1082,7 @@ fn magic_news(world: &World, e: &Event) -> Option<Said> {
     let artifact = |i: u16| world.people().lore.artifacts[usize::from(i)].name.clone();
     let made_of = |i: u16| {
         world.artifact_material(i).map_or(String::new(), |m| {
-            format!(" of {}", crate::render::material_name(m))
+            format!(" of {}", crate::render::made_of(m))
         })
     };
     Some(match *e {

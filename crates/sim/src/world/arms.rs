@@ -170,20 +170,20 @@ pub fn loadout_for_wealth(wealth: u64) -> Vec<Gear> {
     match wealth {
         0..2000 => vec![gear(ItemKind::Spear, m::WOOD)],
         2000..6000 => vec![
-            gear(ItemKind::Sword, m::METAL),
+            gear(ItemKind::Sword, m::IRON_BAR),
             gear(ItemKind::Shield, m::WOOD),
         ],
         6000..15000 => vec![
-            gear(ItemKind::Sword, m::METAL),
-            gear(ItemKind::Shield, m::METAL),
-            gear(ItemKind::Helm, m::METAL),
+            gear(ItemKind::Sword, m::IRON_BAR),
+            gear(ItemKind::Shield, m::IRON_BAR),
+            gear(ItemKind::Helm, m::IRON_BAR),
         ],
         _ => vec![
-            gear(ItemKind::Sword, m::METAL),
-            gear(ItemKind::Shield, m::METAL),
-            gear(ItemKind::Helm, m::METAL),
-            gear(ItemKind::Mail, m::METAL),
-            gear(ItemKind::Greaves, m::METAL),
+            gear(ItemKind::Sword, m::IRON_BAR),
+            gear(ItemKind::Shield, m::IRON_BAR),
+            gear(ItemKind::Helm, m::IRON_BAR),
+            gear(ItemKind::Mail, m::IRON_BAR),
+            gear(ItemKind::Greaves, m::IRON_BAR),
         ],
     }
 }
@@ -209,6 +209,14 @@ impl super::World {
 mod tests {
     use super::*;
     use crate::Quality;
+
+    #[test]
+    fn no_raider_carries_gear_of_nameless_metal() {
+        for wealth in (0..100_000).step_by(100) {
+            let gear = loadout_for_wealth(wealth);
+            assert!(gear.iter().all(|g| g.material != m::METAL), "{wealth}");
+        }
+    }
 
     #[test]
     fn a_stat_is_the_base_times_the_tier_and_a_fifth_more_per_quality_step() {

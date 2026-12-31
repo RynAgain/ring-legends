@@ -29,7 +29,7 @@ const TRIBUTE_VALUE: u32 = 150;
 const PRICE_LEAST: u64 = 100;
 const PRICE_MOST: u64 = 3000;
 /// What the goods of tribute are, in thirds.
-const TRIBUTE_GOODS: [MaterialId; 3] = [m::CLOTH, m::METAL, m::FOOD];
+const TRIBUTE_GOODS: [MaterialId; 3] = [m::CLOTH, m::IRON_BAR, m::FOOD];
 const HOLDS_STANDING: i8 = -50;
 
 impl World {
@@ -331,6 +331,12 @@ mod tests {
 
     fn goods_at(w: &World, p: Pos) -> u32 {
         w.piles.get(&p).map_or(0, |pile| u32::from(pile.amount))
+    }
+
+    #[test]
+    fn no_tribute_is_nameless_metal() {
+        assert!(!TRIBUTE_GOODS.contains(&m::METAL));
+        assert!(TRIBUTE_GOODS.contains(&m::IRON_BAR));
     }
 
     #[test]

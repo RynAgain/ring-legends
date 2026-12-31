@@ -433,7 +433,7 @@ fn found(ground: sim::Ground, people: sim::Register, plan: &founding::Plan) -> S
         world.submit(Command::AddItem {
             at,
             kind,
-            material: material::METAL,
+            material: material::IRON_BAR,
         });
     }
     for (at, material, amount) in goods {
@@ -1074,11 +1074,24 @@ mod tests {
         for m in [
             material::WOOD,
             material::STONE,
-            material::METAL,
+            material::COPPER_BAR,
+            material::IRON_BAR,
             material::DIMCAP_SEED,
         ] {
             assert_eq!(world.stock(m), 30, "{}", render::material_name(m));
         }
+        assert!(
+            world
+                .piles()
+                .values()
+                .all(|p| p.material != material::METAL)
+        );
+        assert!(
+            world
+                .items()
+                .iter()
+                .all(|(_, i)| i.material != material::METAL)
+        );
         let picks = world
             .items()
             .iter()
@@ -2265,6 +2278,78 @@ mod tests {
         assert_eq!(hud::info_text(&sim, &view), Tool::Build(BED).name());
     }
 
+    /// Open ground with nobody and nothing on it.
+    fn bare_tile(world: &World) -> Pos {
+        let (w, h, _) = world.map().size();
+        (0..h)
+            .flat_map(|y| (0..w).map(move |x| Pos::new(x, y, SURFACE)))
+            .find(|&p| {
+                world.map().walkable(p)
+                    && world.items_at(p).is_empty()
+                    && !world.piles().contains_key(&p)
+                    && !world.citizens().iter().any(|(_, c)| c.pos == p)
+                    && !world.animals().iter().any(|(_, a)| a.pos == p)
+                    && !world.furniture().contains_key(&p)
+            })
+            .expect("open ground")
+    }
+
+    #[test]
+    fn each_metals_items_name_it_on_the_map_and_in_the_tile_text() {
+        for (m, word) in [
+            (material::COPPER_BAR, "copper"),
+            (material::TIN_BAR, "tin"),
+            (material::IRON_BAR, "iron"),
+            (material::METAL, "metal"),
+        ] {
+            let mut sim = new_sim(1, AREA);
+            let at = bare_tile(&sim.world);
+            sim.world.submit(Command::AddItem {
+                at,
+                kind: sim::ItemKind::Helm,
+                material: m,
+            });
+            sim.world.apply_pending();
+            assert_eq!(render::made_of(m), word);
+            let mut view = test_view();
+            view.hover = Some(at);
+            let item = sim.world.items_at(at)[0];
+            let quality = sim.world.items().get(item).expect("made").quality;
+            let want = format!("{} {word} helm", names::quality_name(quality));
+            let hover = ui::map::hover_lines(&sim, &view);
+            assert_eq!(hover[0].text, want);
+            let tile = hud::info_text(&sim, &view);
+            assert!(tile.to_lowercase().contains(&want), "{tile}");
+        }
+    }
+
+    #[test]
+    fn the_stock_panel_lists_each_metals_bars() {
+        let mut sim = new_sim(1, AREA);
+        let at = bare_tile(&sim.world);
+        for (material, amount) in [(material::TIN_BAR, 3), (material::IRON_BAR, 4)] {
+            sim.world.submit(Command::AddGoods {
+                at,
+                material,
+                amount,
+            });
+        }
+        sim.world.apply_pending();
+        let rows = stock_page(&sim).flatten();
+        for (name, m) in [
+            ("Tin", material::TIN_BAR),
+            ("Iron", material::IRON_BAR),
+            ("Metal", material::METAL),
+        ] {
+            let n = sim.world.counted(sim.world.stock(m)).to_string();
+            assert!(
+                rows.iter()
+                    .any(|r| r.len() == 2 && r[0].1 == name && r[1].1 == n),
+                "{name}: {rows:?}"
+            );
+        }
+    }
+
     #[test]
     fn the_stock_panel_sums_both_kinds_of_seed() {
         let sim = new_sim(1, AREA);
@@ -3346,7 +3431,7 @@ mod tests {
         assert_eq!(view.tool, Tool::Build(BED));
         assert_eq!(
             cost_text(Piece::Furniture(shop)),
-            "2 stone or ore + 1 metal"
+            "2 stone or ore + 1 any metal"
         );
         assert_eq!(
             cost_text(Piece::Furniture(Furniture::Table)),
@@ -4321,7 +4406,7 @@ mod tests {
         }
         assert_eq!(
             cost_text(Piece::Mechanism(MechKind::Trap)),
-            "1 mechanism + 1 metal"
+            "1 mechanism + 1 any metal"
         );
     }
 

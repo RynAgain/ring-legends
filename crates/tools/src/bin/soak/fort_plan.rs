@@ -309,7 +309,7 @@ pub fn build(seed: u64, args: &Args) -> Build {
                 .map()
                 .top(at.x + fortplan::CORE_A.0, at.y + fortplan::CORE_A.1)
                 .unwrap_or(at),
-            material: material::METAL,
+            material: material::IRON_BAR,
             amount: 1,
         });
         // A floor over the wall block is built from a step.

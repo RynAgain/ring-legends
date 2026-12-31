@@ -33,7 +33,7 @@ pub fn arena_world(chunks: i32) -> World {
         material::BLOCK,
         material::PLANKS,
         material::WOOD,
-        material::METAL,
+        material::IRON_BAR,
         material::FOOD,
         material::DRINK,
     ] {

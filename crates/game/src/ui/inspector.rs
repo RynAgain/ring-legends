@@ -271,7 +271,7 @@ fn charm_name(world: &World, item: ItemId) -> Option<String> {
     let i = world.items().get(item)?;
     Some(format!(
         "{} {}",
-        crate::render::material_name(i.material),
+        crate::render::made_of(i.material),
         item_name(i.kind)
     ))
 }

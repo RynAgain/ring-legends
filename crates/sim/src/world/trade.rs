@@ -49,7 +49,7 @@ pub fn biome_goods(biome: Biome) -> Vec<(MaterialId, u16)> {
         Biome::Desert => vec![(m::COPPER_ORE, 10), (m::CLOTH, 5), (m::DRINK, 10)],
         Biome::Tundra => vec![(m::HIDE, 10), (m::CURED, 20), (m::LEATHER, 5)],
         Biome::Hills => vec![(m::IRON_ORE, 15), (m::STONE, 20), (m::WOOL, 10)],
-        Biome::Mountains => vec![(m::TIN_ORE, 10), (m::METAL, 5), (m::STONE, 20)],
+        Biome::Mountains => vec![(m::TIN_ORE, 10), (m::IRON_BAR, 5), (m::STONE, 20)],
         Biome::Ocean | Biome::Lake => vec![(m::FOOD, 30), (m::CURED, 10), (m::DRINK, 10)],
     }
 }
@@ -288,5 +288,22 @@ impl World {
                 return;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mountain_caravans_carry_iron_and_no_town_sends_nameless_metal() {
+        for biome in Biome::ALL {
+            assert!(
+                biome_goods(biome).iter().all(|&(x, _)| x != m::METAL),
+                "{biome:?}"
+            );
+        }
+        let mountain = biome_goods(Biome::Mountains);
+        assert!(mountain.iter().any(|&(x, _)| x == m::IRON_BAR));
     }
 }

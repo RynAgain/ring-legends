@@ -284,6 +284,15 @@ impl TreeLook {
     }
 }
 
+/// The words in front of an item made of `m`: "tin" for a tin bar.
+pub fn made_of(m: MaterialId) -> &'static str {
+    if material::is_bar(m) {
+        sim::gear_word(m)
+    } else {
+        material_name(m)
+    }
+}
+
 pub fn material_name(m: MaterialId) -> &'static str {
     match m {
         material::AIR => "air",

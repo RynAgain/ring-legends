@@ -121,10 +121,7 @@ pub(crate) fn life_news(world: &World, e: &Event) -> Option<String> {
                 world.people().lore.artifacts[usize::from(a)].name,
                 world
                     .artifact_material(a)
-                    .map_or(String::new(), |m| format!(
-                        " of {}",
-                        render::material_name(m)
-                    ))
+                    .map_or(String::new(), |m| format!(" of {}", render::made_of(m)))
             ),
             None => "A strange mood passed with no masterwork made".to_string(),
         },

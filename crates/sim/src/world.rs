@@ -143,7 +143,7 @@ pub use animals::{
     AGGRO_RANGE, Animal, AnimalId, AnimalOrder, BREED_PERIOD, FLEE_STEPS, Giant, HERD_CAP, Habits,
     MIGRATE_PERIOD, PASTURE_RANGE, Species, THINK_PERIOD, Temper, WILD_CAP,
 };
-pub use arms::{ArmsCategory, Effect, Gear, Slot, loadout_for_wealth};
+pub use arms::{ArmsCategory, Effect, Gear, Slot, gear_word, loadout_for_wealth};
 pub use autodirector::{Favour, Phase};
 pub use autofort::{
     Advice, AutoFort, AutoPart, Caps, Done, FixGoal, LOG_CAP as AUTO_LOG_CAP,

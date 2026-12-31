@@ -74,7 +74,7 @@ fn main() -> ExitCode {
             world.submit(Command::AddItem {
                 at: spot(i, -8, 8),
                 kind,
-                material: material::METAL,
+                material: material::IRON_BAR,
             });
         }
     }

@@ -38,7 +38,7 @@ pub enum Supply {
 }
 
 impl Supply {
-    pub const ALL: [Supply; 17] = [
+    pub const ALL: [Supply; 18] = [
         Supply::Goods(material::FOOD),
         Supply::Goods(material::DRINK),
         Supply::Goods(material::SUNROOT_SEED),
@@ -50,7 +50,8 @@ impl Supply {
         Supply::Goods(material::PALEMALT_SEED),
         Supply::Goods(material::WOOD),
         Supply::Goods(material::STONE),
-        Supply::Goods(material::METAL),
+        Supply::Goods(material::COPPER_BAR),
+        Supply::Goods(material::IRON_BAR),
         Supply::Item(ItemKind::Pick),
         Supply::Item(ItemKind::Axe),
         Supply::Tame(Species::Fernstag),
@@ -70,7 +71,7 @@ impl Supply {
                 | material::MIRECAP_SEED
                 | material::PALEMALT_SEED,
             ) => 2,
-            Supply::Goods(material::METAL) => 5,
+            Supply::Goods(material::COPPER_BAR | material::IRON_BAR) => 5,
             Supply::Goods(_) => 1,
             Supply::Item(_) => 20,
             Supply::Tame(_) => 40,

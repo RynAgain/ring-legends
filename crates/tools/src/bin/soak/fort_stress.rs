@@ -143,7 +143,7 @@ const KIT_AXES: usize = 4;
 const KIT_GOODS: [(sim::MaterialId, u16); 3] = [
     (material::WOOD, 60),
     (material::STONE, 60),
-    (material::METAL, 20),
+    (material::IRON_BAR, 20),
 ];
 
 fn add_kit(world: &mut World, row: &[Pos]) {
@@ -156,7 +156,7 @@ fn add_kit(world: &mut World, row: &[Pos]) {
         world.submit(Command::AddItem {
             at,
             kind,
-            material: material::METAL,
+            material: material::IRON_BAR,
         });
     }
     for (i, (material, amount)) in KIT_GOODS.into_iter().enumerate() {

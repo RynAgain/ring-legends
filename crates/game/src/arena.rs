@@ -99,13 +99,13 @@ pub fn commands(tool: Tool, at: Pos) -> Vec<Command> {
         Tool::Item(kind) => vec![Command::AddItem {
             at,
             kind,
-            material: material::METAL,
+            material: material::IRON_BAR,
         }],
         Tool::Goods => [
             material::BLOCK,
             material::PLANKS,
             material::WOOD,
-            material::METAL,
+            material::IRON_BAR,
         ]
         .into_iter()
         .map(|material| Command::AddGoods {

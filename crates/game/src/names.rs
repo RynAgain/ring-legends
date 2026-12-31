@@ -165,11 +165,12 @@ pub(crate) fn product_text(recipe: Recipe) -> String {
             format!("{makes} {}", render::material_name(material))
         }
         Product::Brew { makes } => format!("{makes} brew"),
-        Product::Item(kind) => format!(
-            "1 {} {}",
-            render::material_name(recipe.input),
-            item_name(kind)
-        ),
+        Product::Item(kind) if recipe.input == sim::material::METAL => {
+            format!("1 {}, any metal", item_name(kind))
+        }
+        Product::Item(kind) => {
+            format!("1 {} {}", render::made_of(recipe.input), item_name(kind))
+        }
     }
 }
 
@@ -185,7 +186,7 @@ pub(crate) fn recipe_text(product: &str, recipe: Recipe) -> String {
 /// What a recipe takes, for example "1 stone", "3 any food" or "4 any food,
 /// 2 kinds of food at least".
 pub(crate) fn input_text(recipe: Recipe) -> String {
-    let what = render::material_name(recipe.input);
+    let what = cost_word(recipe.input);
     if recipe.kinds > 1 {
         format!(
             "{} {what}, {} kinds of food at least",
@@ -196,7 +197,16 @@ pub(crate) fn input_text(recipe: Recipe) -> String {
     }
 }
 
-/// What a piece costs, for example "2 stone or ore + 1 metal".
+/// A material as a cost names it: a cost in plain metal takes any bar.
+fn cost_word(m: sim::MaterialId) -> &'static str {
+    if m == sim::material::METAL {
+        "any metal"
+    } else {
+        render::material_name(m)
+    }
+}
+
+/// What a piece costs, for example "2 stone or ore + 1 any metal".
 pub(crate) fn cost_text(piece: Piece) -> String {
     let mechanism = matches!(piece, Piece::Mechanism(_)) && piece.item().is_some();
     if let Some(kind) = piece.item()
@@ -209,11 +219,7 @@ pub(crate) fn cost_text(piece: Piece) -> String {
         if part.materials == sim::BUILD_MATERIALS {
             return format!("{} of any material", part.amount);
         }
-        let names: Vec<_> = part
-            .materials
-            .iter()
-            .map(|&m| render::material_name(m))
-            .collect();
+        let names: Vec<_> = part.materials.iter().map(|&m| cost_word(m)).collect();
         format!("{} {}", part.amount, names.join(" or "))
     });
     made.into_iter()

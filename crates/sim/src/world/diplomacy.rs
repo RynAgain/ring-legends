@@ -176,7 +176,7 @@ impl World {
         let sends = super::biome_goods(biome);
         let lacks: Vec<MaterialId> = WANTED
             .into_iter()
-            .filter(|w| sends.iter().all(|(x, _)| x != w))
+            .filter(|&w| sends.iter().all(|&(x, _)| m::class(x) != w))
             .collect();
         let material = lacks[rng.range_i32(0, lacks.len() as i32) as usize];
         let amount = 5 * rng.range_i32(2, 7) as u16;
@@ -197,7 +197,7 @@ impl World {
         };
         let given: u32 = give
             .iter()
-            .filter(|(x, _)| *x == r.material)
+            .filter(|&&(x, _)| super::nobles::covers(r.material, x))
             .map(|&(_, n)| u32::from(n))
             .sum();
         if given < u32::from(r.amount) {
@@ -207,5 +207,26 @@ impl World {
         let faction = self.world_map.settlements[usize::from(town)].faction;
         self.add_standing(faction, REQUEST_MET_STANDING);
         self.events.push(Event::ExportMet { town });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::testkit::hostile_colony;
+
+    #[test]
+    fn named_bars_meet_a_request_for_metal() {
+        let mut w = hostile_colony(0, 0);
+        w.world_map.requests.push(ExportRequest {
+            town: 0,
+            material: m::METAL,
+            amount: 10,
+            due: 1_000_000,
+        });
+        w.meet_request(0, &[(m::WOOD, 10), (m::TIN_BAR, 4)]);
+        assert!(w.world_map.request_of(0).is_some(), "4 of 10");
+        w.meet_request(0, &[(m::TIN_BAR, 4), (m::IRON_BAR, 6)]);
+        assert!(w.world_map.request_of(0).is_none());
     }
 }

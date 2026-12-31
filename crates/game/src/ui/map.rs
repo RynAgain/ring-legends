@@ -198,7 +198,7 @@ fn item_lines(world: &World, p: Pos) -> Option<Vec<Line>> {
             None => format!(
                 "{} {} {}",
                 quality_name(item.quality),
-                render::material_name(item.material),
+                render::made_of(item.material),
                 item_name(item.kind)
             ),
         };

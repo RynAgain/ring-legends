@@ -27,6 +27,12 @@ const COUNTY_WEALTH: u64 = 3 * super::wealth::WAVE_WEALTH;
 const DUCHY_WEALTH: u64 = 6 * super::wealth::WAVE_WEALTH;
 /// Goods a noble may ban the export of.
 const BANNABLE: [MaterialId; 5] = [m::WOOD, m::STONE, m::METAL, m::CLOTH, m::LEATHER];
+
+/// Whether selling `sold` counts as selling `named`, in a ban or a town's
+/// request: metal means a bar of any metal.
+pub(super) fn covers(named: MaterialId, sold: MaterialId) -> bool {
+    named == sold || (named == m::METAL && m::is_bar(sold))
+}
 /// Items a noble may ask to see made.
 const MAKEABLE: [ItemKind; 5] = [
     ItemKind::Barrel,
@@ -131,8 +137,9 @@ impl World {
     /// Whether a noble's mandate bans exporting the good now. Trade code
     /// asks this before it sells.
     pub fn export_banned(&self, material: MaterialId) -> bool {
-        self.demand
-            .is_some_and(|d| d.ask == Ask::NoExport { material })
+        self.demand.is_some_and(
+            |d| matches!(d.ask, Ask::NoExport { material: banned } if covers(banned, material)),
+        )
     }
 
     /// Trade code calls this when a banned good is sold abroad anyway.
@@ -343,3 +350,35 @@ impl World {
 }
 
 const _: () = assert!(DEMAND_DAYS * crate::DAY_TICKS < SEASON_TICKS);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::testkit::hall;
+
+    #[test]
+    fn a_ban_on_metal_covers_a_bar_of_any_metal_and_no_other_good() {
+        let mut w = hall();
+        w.demand = Some(Demand {
+            ask: Ask::NoExport { material: m::METAL },
+            realm: 0,
+            deadline: 1,
+            broken: false,
+        });
+        for bar in [m::METAL, m::COPPER_BAR, m::TIN_BAR, m::IRON_BAR] {
+            assert!(w.export_banned(bar), "{bar}");
+        }
+        for other in [m::ORE, m::GOLD, m::WOOD] {
+            assert!(!w.export_banned(other), "{other}");
+        }
+        w.note_export(m::TIN_BAR);
+        assert!(w.demand.is_some_and(|d| d.broken));
+    }
+
+    #[test]
+    fn a_ban_on_stone_still_names_only_plain_stone() {
+        assert!(covers(m::STONE, m::STONE));
+        assert!(!covers(m::STONE, m::GRANITE));
+        assert!(!covers(m::IRON_BAR, m::TIN_BAR));
+    }
+}

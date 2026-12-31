@@ -581,7 +581,7 @@ pub(crate) fn tile_what(tile: Tile) -> String {
     } else if matches!(tile.shape(), Shape::Open | Shape::Liquid) {
         shape.to_string()
     } else {
-        format!("{} {shape}", render::material_name(tile.material()))
+        format!("{} {shape}", render::made_of(tile.material()))
     }
 }
 
@@ -808,7 +808,7 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             None => format!(
                 "{} {} {}{}{}",
                 quality_name(i.quality),
-                render::material_name(i.material),
+                render::made_of(i.material),
                 item_name(i.kind),
                 i.magic
                     .map_or(String::new(), |m| format!(" ({})", m.describe())),
@@ -839,7 +839,7 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
                     format!(
                         " ({} {})",
                         quality_name(i.quality),
-                        render::material_name(i.material)
+                        render::made_of(i.material)
                     )
                 });
             s += &format!(", {}{made}", piece_name(Piece::Furniture(piece)));

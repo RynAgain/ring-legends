@@ -111,10 +111,10 @@ pub struct Relics {
 /// What an artifact of this work is in the colony.
 fn item_of(work: Work) -> (ItemKind, MaterialId) {
     match work {
-        Work::Sword => (ItemKind::Sword, material::METAL),
+        Work::Sword => (ItemKind::Sword, material::IRON_BAR),
         Work::Crown => (ItemKind::Helm, material::GOLD),
         Work::Harp => (ItemKind::Pipe, material::SILVER),
-        Work::Hammer => (ItemKind::Amulet, material::METAL),
+        Work::Hammer => (ItemKind::Amulet, material::IRON_BAR),
         Work::Cup => (ItemKind::Amulet, material::GOLD),
         Work::Mask => (ItemKind::Amulet, material::SILVER),
     }
@@ -573,6 +573,18 @@ impl World {
             h.write(u64::from(s.citizen.index()) << 32 | u64::from(s.person));
             h.write(s.work as u64);
             h.write(s.until);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_history_artifact_is_made_of_nameless_metal() {
+        for work in Work::ALL {
+            assert_ne!(item_of(work).1, material::METAL, "{work:?}");
         }
     }
 }

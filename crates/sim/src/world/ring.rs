@@ -190,7 +190,7 @@ impl World {
         }
         let item = self.items.insert(Item {
             kind: ItemKind::Ring,
-            material: material::METAL,
+            material: material::IRON_BAR,
             quality: Quality::Masterwork,
             brew: 0,
             maker: None,
