@@ -1,0 +1,457 @@
+//! What the iso view keeps between frames: how much work a change costs,
+//! and that the picture it leaves is the one a fresh bake gives.
+
+use super::*;
+use crate::tests::test_view;
+use bevy::window::PrimaryWindow;
+use sim::{Area, Command, DigKind, DigOrder, Priority, Select};
+
+/// An app holding only what `draw_iso` reads, looking at `at` through a
+/// window of `screen` pixels.
+fn iso_app(sim: Sim, z: i32, at: Pos, screen: (u32, u32)) -> App {
+    let mut view = test_view();
+    view.iso = true;
+    view.z = z;
+    let spot = tile_world(&view, sim.world.map(), at);
+    let chunks = sim.world.map().size().0 / CHUNK;
+    let mut app = App::new();
+    app.insert_resource(sim)
+        .insert_resource(view)
+        .insert_resource(MapArt {
+            art: Box::new(render::Baked::new()),
+            chunks: Vec::new(),
+            chunks_wide: chunks,
+            cache: render::LevelCache::default(),
+            drawn: None,
+        })
+        .init_resource::<IsoArt>()
+        .init_resource::<Assets<Image>>()
+        .add_systems(Update, draw_iso);
+    app.world_mut().spawn((
+        Window {
+            resolution: screen.into(),
+            ..default()
+        },
+        PrimaryWindow,
+    ));
+    app.world_mut().spawn((
+        Transform::from_xyz(spot.x, spot.y, 0.0),
+        Projection::Orthographic(OrthographicProjection::default_2d()),
+        MainCamera,
+    ));
+    app
+}
+
+/// One frame, with the counts of that frame alone.
+fn frame(app: &mut App) -> Stats {
+    app.world_mut().resource_mut::<IsoArt>().stats = Stats::default();
+    app.update();
+    app.world().resource::<IsoArt>().stats
+}
+
+/// Frames until nothing is left to bring up, returning the layers looked
+/// at, layers baked and levels marked over all of them.
+fn settle(app: &mut App) -> (usize, usize, usize) {
+    let mut sum = (0, 0, 0);
+    for _ in 0..64 {
+        let s = frame(app);
+        sum = (sum.0 + s.looked, sum.1 + s.baked, sum.2 + s.marked);
+    }
+    assert!(!app.world().resource::<IsoArt>().behind);
+    sum
+}
+
+fn send(app: &mut App, command: Command) {
+    let mut sim = app.world_mut().resource_mut::<Sim>();
+    sim.world.submit(command);
+    sim.world.apply_pending();
+}
+
+/// The chunk levels the window shows now.
+fn on_show(app: &mut App) -> Vec<Chunk> {
+    let mut camera = app
+        .world_mut()
+        .query_filtered::<(&Transform, &Projection), With<MainCamera>>();
+    let (t, p) = camera.single(app.world()).unwrap();
+    let Projection::Orthographic(o) = p else {
+        panic!("an orthographic camera");
+    };
+    let (c, scale) = (t.translation.truncate(), o.scale);
+    let mut windows = app.world_mut().query::<&Window>();
+    let half = windows.single(app.world()).unwrap().size() / 2.0 * scale;
+    let screen = Some([c.x - half.x, c.y - half.y, c.x + half.x, c.y + half.y]);
+    let view = app.world().resource::<View>();
+    let size = app.world().resource::<Sim>().world.map().size();
+    let frame = Frame::new(view.rot, (size.0, size.1));
+    let mut out = Vec::new();
+    for z in levels(view.z) {
+        for cy in 0..size.1 / CHUNK {
+            for cx in 0..size.0 / CHUNK {
+                if on_screen(frame, (cx, cy), z, screen) {
+                    out.push((cx, cy, z));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Every sprite of the layers on show: where it is, its shade and the
+/// pixels it shows.
+fn picture(app: &mut App) -> Vec<([i32; 3], [u32; 4], Vec<u8>)> {
+    let shown = on_show(app);
+    let ids: Vec<Entity> = {
+        let art = app.world().resource::<IsoArt>();
+        shown
+            .iter()
+            .flat_map(|k| art.layers.get(k).expect("no hole").pieces.clone())
+            .collect()
+    };
+    let world = app.world();
+    let images = world.resource::<Assets<Image>>();
+    let mut out: Vec<_> = ids
+        .into_iter()
+        .map(|e| {
+            let (s, t) = (
+                world.get::<Sprite>(e).unwrap(),
+                world.get::<Transform>(e).unwrap(),
+            );
+            let image = images.get(&s.image).unwrap();
+            let (r, data) = (s.rect.unwrap(), image.data.as_ref().unwrap());
+            let width = image.width() as usize;
+            let pixels: Vec<u8> = (r.min.y as usize..r.max.y as usize)
+                .flat_map(|y| {
+                    let from = (y * width + r.min.x as usize) * 4;
+                    data[from..from + r.width() as usize * 4].iter().copied()
+                })
+                .collect();
+            let at = t.translation;
+            let c = s.color.to_srgba();
+            (
+                [at.x as i32, at.y as i32, (at.z * 1e4) as i32],
+                [c.red, c.green, c.blue, c.alpha].map(f32::to_bits),
+                pixels,
+            )
+        })
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+/// The picture a bake from nothing gives of the same colony and view.
+fn rebuilt(app: &mut App) -> Vec<([i32; 3], [u32; 4], Vec<u8>)> {
+    app.world_mut().resource_mut::<View>().iso = false;
+    app.update();
+    app.world_mut().resource_mut::<View>().iso = true;
+    settle(app);
+    picture(app)
+}
+
+/// Settles, then holds what is kept against a fresh bake.
+fn same_as_rebuilt(app: &mut App, what: &str) -> Vec<([i32; 3], [u32; 4], Vec<u8>)> {
+    settle(app);
+    let kept = picture(app);
+    let z = app.world().resource::<View>().z;
+    let held = &app.world().resource::<IsoArt>().layers;
+    assert!(
+        held.keys().all(|k| levels(z).contains(&k.2)),
+        "{what}: layers held from outside the view's levels"
+    );
+    if let Some((_, tops)) = &app.world().resource::<IsoArt>().tops {
+        let map = app.world().resource::<Sim>().world.map();
+        assert!(*tops == iso::column_tops(map), "{what}: old column tops");
+    }
+    let fresh = rebuilt(app);
+    assert!(
+        kept == fresh,
+        "{what}: kept layers differ from a fresh bake"
+    );
+    kept
+}
+
+/// An open surface tile near the middle of a flat colony.
+fn open_floor(sim: &Sim) -> Pos {
+    let size = sim.world.map().size();
+    (0..size.0)
+        .map(|d| Pos::new(size.0 / 2 + d % 8, size.1 / 2 + d / 8, SURFACE))
+        .find(|&p| {
+            sim.world.map().walkable(p)
+                && !sim.world.tree_parts().any(|(q, ..)| q == p)
+                && !sim.world.plants().contains_key(&p)
+        })
+        .expect("open floor near the middle")
+}
+
+#[test]
+fn goods_dropped_in_one_chunk_look_at_that_layer_alone() {
+    let sim = new_sim(1, AREA);
+    let at = open_floor(&sim);
+    let mut app = iso_app(sim, SURFACE, at, (1920, 1080));
+    let (looked, ..) = settle(&mut app);
+    let held = app.world().resource::<IsoArt>().layers.len();
+    assert_eq!(looked, held, "a first pass looks at every layer");
+    assert_eq!(settle(&mut app), (0, 0, 0), "a still view does nothing");
+    send(
+        &mut app,
+        Command::AddGoods {
+            at,
+            material: sim::material::STONE,
+            amount: 3,
+        },
+    );
+    let first = frame(&mut app);
+    assert_eq!(first.marked, STALE_LEVELS, "a few levels a pass");
+    let (looked, baked, marked) = settle(&mut app);
+    assert_eq!((first.looked + looked, first.baked + baked), (1, 1));
+    let levels = app.world().resource::<IsoArt>().marks.len();
+    assert_eq!(first.marked + marked, levels, "each level's marks once");
+}
+
+#[test]
+fn marks_are_worked_out_again_after_ticks_that_move_no_version() {
+    let sim = new_sim(1, AREA);
+    let at = open_floor(&sim);
+    let mut app = iso_app(sim, SURFACE, at, (640, 360));
+    settle(&mut app);
+    for _ in 0..STALE_TICKS {
+        app.world_mut().resource_mut::<Sim>().world.step();
+    }
+    let versions = {
+        let sim = app.world().resource::<Sim>();
+        let view = app.world().resource::<View>();
+        (map_versions(sim, view), sim.world.commands_applied())
+    };
+    for level in app.world_mut().resource_mut::<IsoArt>().marks.values_mut() {
+        level.versions = versions;
+    }
+    let (.., marked) = settle(&mut app);
+    assert_eq!(marked, app.world().resource::<IsoArt>().marks.len());
+}
+
+#[test]
+fn another_colony_is_drawn_from_nothing() {
+    let sim = new_sim(1, AREA);
+    let at = open_floor(&sim);
+    let mut app = iso_app(sim, SURFACE, at, (640, 360));
+    let first = same_as_rebuilt(&mut app, "start");
+    let era = app.world().resource::<Sim>().era;
+    let mut next = new_sim(2, AREA);
+    next.era = era + 1;
+    app.insert_resource(next);
+    let second = same_as_rebuilt(&mut app, "another colony");
+    assert!(second != first, "another colony: nothing changed on screen");
+    app.world_mut().resource_mut::<Sim>().era += 1;
+    let (_, baked, _) = settle(&mut app);
+    let held = app.world().resource::<IsoArt>().layers.len();
+    assert_eq!(baked, held, "a loaded colony keeps no layer of the last");
+}
+
+#[test]
+fn a_command_that_moves_no_version_still_has_the_marks_worked_out_again() {
+    let sim = new_sim(1, AREA);
+    let at = open_floor(&sim);
+    let mut app = iso_app(sim, SURFACE, at, (640, 360));
+    settle(&mut app);
+    let versions = |app: &App| {
+        let (sim, view) = (
+            app.world().resource::<Sim>(),
+            app.world().resource::<View>(),
+        );
+        map_versions(sim, view)
+    };
+    let was = versions(&app);
+    send(&mut app, Command::RemoveBurrow { burrow: 99 });
+    assert_eq!(versions(&app), was);
+    let (.., marked) = settle(&mut app);
+    assert_eq!(marked, app.world().resource::<IsoArt>().marks.len());
+}
+
+#[test]
+fn kept_layers_show_what_a_fresh_bake_would() {
+    let sim = new_sim(1, AREA);
+    let at = open_floor(&sim);
+    let mut app = iso_app(sim, SURFACE, at, (640, 360));
+    let area = |p: Pos| Area::new(p, p);
+    let mut last = same_as_rebuilt(&mut app, "start");
+    let mut changed = |app: &mut App, what: &str| {
+        let now = same_as_rebuilt(app, what);
+        assert!(now != last, "{what}: nothing changed on screen");
+        last = now;
+    };
+    send(&mut app, Command::AddBurrow);
+    let burrow = *app
+        .world()
+        .resource::<Sim>()
+        .world
+        .burrows()
+        .keys()
+        .next()
+        .unwrap();
+    send(
+        &mut app,
+        Command::PaintBurrow {
+            burrow,
+            area: area(at),
+            on: true,
+        },
+    );
+    changed(&mut app, "a burrow painted while paused");
+    send(
+        &mut app,
+        Command::PlaceFurniture {
+            area: area(at.offset(1, 0, 0)),
+            furniture: sim::Furniture::Table,
+        },
+    );
+    changed(&mut app, "furniture");
+    send(
+        &mut app,
+        Command::PlaceMechanism {
+            area: area(at.offset(2, 0, 0)),
+            kind: sim::MechKind::Lever,
+        },
+    );
+    changed(&mut app, "a lever");
+    send(
+        &mut app,
+        Command::PlaceMechanism {
+            area: area(at.offset(3, 0, 0)),
+            kind: sim::MechKind::Door,
+        },
+    );
+    changed(&mut app, "a door");
+    send(
+        &mut app,
+        Command::AddGoods {
+            at: at.offset(0, 1, 0),
+            material: sim::material::STONE,
+            amount: 3,
+        },
+    );
+    changed(&mut app, "goods");
+    let under = at.offset(-1, 0, 0);
+    send(
+        &mut app,
+        Command::Designate {
+            area: area(under),
+            order: DigOrder {
+                kind: DigKind::Channel,
+                priority: Priority::DEFAULT,
+                select: Select::All,
+                blueprint: false,
+            },
+        },
+    );
+    changed(&mut app, "a designation");
+    send(&mut app, Command::SpawnCitizen { at });
+    let was = app.world().resource::<Sim>().world.map().get(under);
+    let mut ticks = 0;
+    while app.world().resource::<Sim>().world.map().get(under) == was {
+        app.world_mut().resource_mut::<Sim>().world.step();
+        ticks += 1;
+        assert!(ticks < 2000, "dug in time");
+    }
+    changed(&mut app, "dug out");
+    app.world_mut().resource_mut::<View>().z = SURFACE - 1;
+    changed(&mut app, "a level down");
+    app.world_mut().resource_mut::<View>().z = SURFACE;
+    changed(&mut app, "a level up");
+    app.world_mut().resource_mut::<View>().rot = 1;
+    changed(&mut app, "turned");
+}
+
+/// The coldest wet site of a small world, where snow falls soon.
+fn cold_colony() -> Sim {
+    let atlas = sim::Atlas::generate(5, 65);
+    let at = (0..atlas.size * atlas.size)
+        .map(|i| (i % atlas.size, i / atlas.size))
+        .filter(|&(x, y)| atlas.can_settle(x, y) && atlas.get(x, y).rain >= 40)
+        .min_by_key(|&(x, y)| atlas.get(x, y).temperature)
+        .expect("a wet site");
+    let plan = founding::Plan::standard(&atlas.people, atlas.site_seed(at.0, at.1));
+    crate::site_sim(&atlas, at, AREA, &plan)
+}
+
+#[test]
+fn kept_layers_follow_the_snow() {
+    let sim = cold_colony();
+    let at = sim.world.map().size();
+    let at = sim.world.map().top(at.0 / 2, at.1 / 2).expect("ground");
+    let mut app = iso_app(sim, at.z, at, (640, 360));
+    let step_until = |app: &mut App, snows: bool| {
+        let mut ticks = 0;
+        while (app.world().resource::<Sim>().world.weather() == sim::Weather::Snow) != snows {
+            app.world_mut().resource_mut::<Sim>().world.step();
+            ticks += 1;
+            assert!(ticks < 40 * sim::DAY_TICKS, "the weather turned");
+        }
+    };
+    step_until(&mut app, false);
+    let dry = same_as_rebuilt(&mut app, "dry");
+    step_until(&mut app, true);
+    let white = same_as_rebuilt(&mut app, "snow falling");
+    assert!(white != dry, "snow: nothing changed on screen");
+    step_until(&mut app, false);
+    let after = same_as_rebuilt(&mut app, "the snow over");
+    assert!(after != white, "thaw: nothing changed on screen");
+}
+
+#[test]
+fn a_jump_or_a_fast_pan_leaves_no_holes_and_the_cache_stays_bounded() {
+    let sim = new_sim(1, 8);
+    let at = Pos::new(8, 8, SURFACE);
+    let mut app = iso_app(sim, SURFACE, at, (640, 360));
+    settle(&mut app);
+    let start: Vec<Chunk> = on_show(&mut app);
+    let all = app.world().resource::<Sim>().world.map().size();
+    let all = (all.0 / CHUNK * (all.1 / CHUNK)) as usize * levels(SURFACE).count();
+    let step = |app: &mut App, by: Vec2| {
+        let mut q = app
+            .world_mut()
+            .query_filtered::<&mut Transform, With<MainCamera>>();
+        q.single_mut(app.world_mut()).unwrap().translation += by.extend(0.0);
+        let was: Vec<Chunk> = app
+            .world()
+            .resource::<IsoArt>()
+            .layers
+            .keys()
+            .copied()
+            .collect();
+        frame(app);
+        let shown = on_show(app);
+        let art = app.world().resource::<IsoArt>();
+        let early = art
+            .layers
+            .keys()
+            .filter(|k| !was.contains(k) && !shown.contains(k))
+            .count();
+        assert!(early <= AHEAD_BAKES, "{early} baked ahead in one pass");
+        assert!(
+            shown.iter().all(|k| art.layers.contains_key(k)),
+            "a hole on screen"
+        );
+        assert!(art.layers.len() < all / 2, "{} layers", art.layers.len());
+    };
+    let view = app.world().resource::<View>();
+    let far = tile_world(
+        view,
+        app.world().resource::<Sim>().world.map(),
+        Pos::new(120, 120, SURFACE),
+    );
+    let near = tile_world(view, app.world().resource::<Sim>().world.map(), at);
+    let by = (far - near) / 8.0;
+    for _ in 0..8 {
+        step(&mut app, by);
+    }
+    {
+        let art = app.world().resource::<IsoArt>();
+        assert!(start.iter().any(|k| !art.layers.contains_key(k)), "dropped");
+    }
+    same_as_rebuilt(&mut app, "after a fast pan");
+    step(&mut app, near - far);
+    let jumped = picture(&mut app);
+    assert!(
+        jumped == rebuilt(&mut app),
+        "a jump shows a fresh bake at once"
+    );
+}

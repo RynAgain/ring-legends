@@ -787,6 +787,9 @@ pub struct World {
     pending: Vec<Command>,
     #[serde(skip)]
     applying: Vec<Command>,
+    /// Counts commands applied since this world was made or loaded.
+    #[serde(skip)]
+    applied: u64,
     #[serde(skip)]
     events: Vec<Event>,
     /// Who died since the last mood pass, for grief; read and cleared by it.
@@ -968,6 +971,7 @@ impl World {
             scratch_path: Vec::new(),
             pending: Vec::new(),
             applying: Vec::new(),
+            applied: 0,
             events: Vec::new(),
             mourned: Vec::new(),
             search,
@@ -1111,6 +1115,12 @@ impl World {
         self.pending.push(command);
     }
 
+    /// Moves when a command is applied, for caches of what a command can
+    /// change without moving any other count.
+    pub fn commands_applied(&self) -> u64 {
+        self.applied
+    }
+
     /// Applies queued commands now, without advancing the tick, so a
     /// paused client still sees its orders. Equivalent to letting the next
     /// [`World::step`] apply them.
@@ -1118,6 +1128,7 @@ impl World {
         std::mem::swap(&mut self.pending, &mut self.applying);
         let mut applying = std::mem::take(&mut self.applying);
         for command in applying.drain(..) {
+            self.applied += 1;
             self.note_manual(&command);
             self.apply(command);
         }

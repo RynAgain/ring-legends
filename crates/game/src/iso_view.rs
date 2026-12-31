@@ -13,8 +13,46 @@ pub(crate) struct TopDown;
 #[derive(Component)]
 pub(crate) struct IsoPiece;
 
+type Chunk = (i32, i32, i32);
+
+/// The map versions and the count of commands applied: burrows, say, move
+/// no version of their own, and a paused game moves no tick.
+type Versions = ([u64; 11], u64);
+
+/// Map versions, the view level and turn, and the chunks on screen and
+/// just off it, as last drawn.
+type Drawn = (Versions, i32, u8, Vec<Chunk>, Vec<Chunk>);
+
+/// Levels whose marks one pass works out again after a change, the view
+/// level first; the others keep their last marks until their turn.
+const STALE_LEVELS: usize = 2;
+/// Ticks after which marks are worked out again with no version moved: a
+/// trap rearming or a lever thrown moves none.
+const STALE_TICKS: u64 = 10;
+/// Layers off screen baked ahead of the camera in one pass. Layers on
+/// screen are never held back.
+const AHEAD_BAKES: usize = 4;
+/// World pixels past the window that are baked ahead, and that are kept
+/// once baked, at zoom 1 and in; both grow with the zoom.
+const AHEAD: f32 = 256.0;
+const KEEP: f32 = 512.0;
+
+/// One level's marks, as last worked out.
+struct Level {
+    versions: Versions,
+    tick: u64,
+    marks: Vec<render::Decor>,
+    /// For each chunk, row by row: moves when its marks do.
+    changed: Vec<u64>,
+}
+
+/// What a layer was last checked against: the map version, the view level
+/// and its chunk's marks.
+type Seen = (u64, i32, u64);
+
 /// A chunk's level, baked.
 struct Baked {
+    seen: Seen,
     hash: u64,
     rot: u8,
     fade: f32,
@@ -30,22 +68,86 @@ pub(crate) struct Stats {
     /// Layers baked by the last pass, and how long that took.
     pub(crate) baked: usize,
     pub(crate) millis: f32,
+    /// Layers it compared with the map, and levels it worked out marks for.
+    pub(crate) looked: usize,
+    pub(crate) marked: usize,
     /// Layers held, their sprites, and their bytes of image.
     pub(crate) layers: usize,
     pub(crate) sprites: usize,
     pub(crate) bytes: usize,
 }
 
-type Drawn = ([u64; 11], i32, u8, Vec<(i32, i32, i32)>);
-
 #[derive(Resource, Default)]
 pub(crate) struct IsoArt {
     stamps: Option<Stamps>,
-    layers: HashMap<(i32, i32, i32), Baked>,
-    /// Map versions, the view level and turn, and the layers on show, as
-    /// last drawn.
+    layers: HashMap<Chunk, Baked>,
     drawn: Option<Drawn>,
+    /// The colony all of this was made from.
+    era: u64,
+    /// The map version and its column tops.
+    tops: Option<(u64, Vec<i32>)>,
+    marks: HashMap<i32, Level>,
+    /// Counts changes of a chunk's marks.
+    changes: u64,
+    /// Some level or some layer off screen is still to be brought up.
+    behind: bool,
     pub(crate) stats: Stats,
+}
+
+impl IsoArt {
+    /// Despawns every sprite and forgets everything baked from the map.
+    fn clear(&mut self, commands: &mut Commands) {
+        for (_, baked) in self.layers.drain() {
+            for e in baked.pieces {
+                commands.entity(e).despawn();
+            }
+        }
+        self.drawn = None;
+        self.tops = None;
+        self.marks.clear();
+        self.behind = false;
+        self.stats = Stats::default();
+    }
+
+    /// Works out the marks of level `z`, noting which chunks they changed in.
+    fn mark_level(&mut self, sim: &Sim, view: &View, versions: Versions, z: i32) {
+        let size = sim.world.map().size();
+        let marks = level_decor(&sim.world, z, view.feel.other_plans == 1);
+        let chunks = ((size.0 / CHUNK) * (size.1 / CHUNK)) as usize;
+        let mut changed = match self.marks.remove(&z) {
+            Some(old) => {
+                let mut changed = old.changed;
+                for (i, at) in changed.iter_mut().enumerate() {
+                    let (cx, cy) = (i as i32 % (size.0 / CHUNK), i as i32 / (size.0 / CHUNK));
+                    let same = (0..CHUNK).all(|y| {
+                        let from = (((cy * CHUNK) + y) * size.0 + cx * CHUNK) as usize;
+                        let row = from..from + CHUNK as usize;
+                        old.marks[row.clone()] == marks[row]
+                    });
+                    if !same {
+                        self.changes += 1;
+                        *at = self.changes;
+                    }
+                }
+                changed
+            }
+            None => Vec::new(),
+        };
+        if changed.len() != chunks {
+            self.changes += 1;
+            changed = vec![self.changes; chunks];
+        }
+        self.marks.insert(
+            z,
+            Level {
+                versions,
+                tick: sim.world.tick(),
+                marks,
+                changed,
+            },
+        );
+        self.stats.marked += 1;
+    }
 }
 
 /// A world point as a point of the map in tiles, for a top-down view or
@@ -243,15 +345,14 @@ pub(crate) fn draw_iso(
     }
     let art = &mut *art;
     if !view.iso {
-        if art.drawn.take().is_some() {
-            for (_, baked) in art.layers.drain() {
-                for e in baked.pieces {
-                    commands.entity(e).despawn();
-                }
-            }
-            art.stats = Stats::default();
+        if art.drawn.is_some() {
+            art.clear(&mut commands);
         }
         return;
+    }
+    if art.era != sim.era {
+        art.clear(&mut commands);
+        art.era = sim.era;
     }
     let world = &sim.world;
     let map = world.map();
@@ -264,43 +365,106 @@ pub(crate) fn draw_iso(
         };
         let half = windows.single().ok()?.size() / 2.0 * o.scale;
         let c = t.translation.truncate();
-        Some([c.x - half.x, c.y - half.y, c.x + half.x, c.y + half.y])
+        Some((
+            [c.x - half.x, c.y - half.y, c.x + half.x, c.y + half.y],
+            o.scale.max(1.0),
+        ))
     })();
-    let mut wanted = Vec::new();
+    let grown = |by: f32| {
+        window.map(|([l, b, r, t], zoom)| {
+            let by = by * zoom;
+            [l - by, b - by, r + by, t + by]
+        })
+    };
+    let (screen, around, kept) = (grown(0.0), grown(AHEAD), grown(KEEP));
+    let (mut near, mut ahead) = (Vec::new(), Vec::new());
     for z in levels(view.z) {
         for cy in 0..size.1 / CHUNK {
             for cx in 0..size.0 / CHUNK {
-                if on_screen(frame, (cx, cy), z, window) {
-                    wanted.push((cx, cy, z));
+                if on_screen(frame, (cx, cy), z, screen) {
+                    near.push((cx, cy, z));
+                } else if on_screen(frame, (cx, cy), z, around) {
+                    ahead.push((cx, cy, z));
                 }
             }
         }
     }
-    let versions = map_versions(&sim, &view);
-    let key = (versions, view.z, view.rot, wanted);
-    if art.drawn.as_ref() == Some(&key) {
+    let versions = (map_versions(&sim, &view), world.commands_applied());
+    let tick = world.tick();
+    let due = art.marks.values().any(|l| tick >= l.tick + STALE_TICKS);
+    let key = (versions, view.z, view.rot, near, ahead);
+    if art.drawn.as_ref() == Some(&key) && !art.behind && !due {
         return;
     }
-    let wanted = key.3.clone();
+    let (near, ahead) = (&key.3, &key.4);
     let px = map_art.art.px();
-    let IsoArt { stamps, layers, .. } = art;
-    if !stamps.as_ref().is_some_and(|s| s.matches(view.rot, px)) {
-        *stamps = Some(Stamps::new(view.rot, px));
+    if !art.stamps.as_ref().is_some_and(|s| s.matches(view.rot, px)) {
+        art.stamps = Some(Stamps::new(view.rot, px));
     }
-    let stamps = stamps.as_ref().expect("stamps were just made");
-    let tops = iso::column_tops(map);
-    let mut decor: HashMap<i32, Vec<render::Decor>> = HashMap::new();
-    let (mut baked, mut spent) = (0, std::time::Duration::ZERO);
-    for &(cx, cy, z) in &wanted {
+    art.stats = Stats::default();
+    let gone: Vec<_> = art
+        .layers
+        .iter()
+        .filter(|&(&(cx, cy, z), b)| {
+            b.rot != view.rot
+                || !levels(view.z).contains(&z)
+                || !on_screen(frame, (cx, cy), z, kept)
+        })
+        .map(|(&k, _)| k)
+        .collect();
+    for k in gone {
+        if let Some(old) = art.layers.remove(&k) {
+            for e in old.pieces {
+                commands.entity(e).despawn();
+            }
+        }
+    }
+    let used: std::collections::BTreeSet<i32> =
+        near.iter().chain(ahead).map(|&(_, _, z)| z).collect();
+    art.marks.retain(|z, _| used.contains(z));
+    let mut stale: Vec<_> = art
+        .marks
+        .iter()
+        .filter(|(_, l)| l.versions != versions || tick >= l.tick + STALE_TICKS)
+        .map(|(&z, l)| (z != view.z, l.versions == versions, l.tick, z))
+        .collect();
+    stale.sort_unstable();
+    for &(.., z) in stale.iter().take(STALE_LEVELS) {
+        art.mark_level(&sim, &view, versions, z);
+    }
+    art.behind = stale.iter().skip(STALE_LEVELS).any(|&(_, same, ..)| !same);
+    let mut spent = std::time::Duration::ZERO;
+    let mut early = 0;
+    let wanted = near.iter().map(|&k| (k, false));
+    for (key, off) in wanted.chain(ahead.iter().map(|&k| (k, true))) {
+        let (cx, cy, z) = key;
+        if !art.marks.contains_key(&z) {
+            art.mark_level(&sim, &view, versions, z);
+        }
+        let level = &art.marks[&z];
+        let seen = (
+            map.version(),
+            view.z,
+            level.changed[(cy * (size.0 / CHUNK) + cx) as usize],
+        );
+        if art.layers.get(&key).is_some_and(|b| b.seen == seen) {
+            continue;
+        }
+        if off && early >= AHEAD_BAKES {
+            art.behind = true;
+            continue;
+        }
+        if art.tops.as_ref().is_none_or(|t| t.0 != map.version()) {
+            art.tops = Some((map.version(), iso::column_tops(map)));
+        }
+        let tops = &art.tops.as_ref().expect("tops were just made").1;
         let fade = iso::fade(view.z, z);
-        let marks = decor
-            .entry(z)
-            .or_insert_with(|| level_decor(world, z, view.feel.other_plans == 1));
-        let hash = iso::layer_hash(map, &tops, marks, (cx, cy), (z, view.z));
-        if let Some(b) = layers.get_mut(&(cx, cy, z))
+        let hash = iso::layer_hash(map, tops, &level.marks, (cx, cy), (z, view.z));
+        art.stats.looked += 1;
+        if let Some(b) = art.layers.get_mut(&key)
             && b.hash == hash
-            && b.rot == view.rot
         {
+            b.seen = seen;
             if b.fade != fade {
                 b.fade = fade;
                 for &e in &b.pieces {
@@ -311,23 +475,24 @@ pub(crate) fn draw_iso(
             }
             continue;
         }
-        if let Some(old) = layers.remove(&(cx, cy, z)) {
+        if let Some(old) = art.layers.remove(&key) {
             for e in old.pieces {
                 commands.entity(e).despawn();
             }
         }
+        early += usize::from(off);
         let started = std::time::Instant::now();
         let layer = iso::bake_layer(
             &*map_art.art,
             map,
-            marks,
-            stamps,
+            &level.marks,
+            art.stamps.as_ref().expect("stamps were just made"),
             frame,
             (cx, cy),
             (z, view.z),
         );
         spent += started.elapsed();
-        baked += 1;
+        art.stats.baked += 1;
         let bytes = layer.bytes();
         let image = (!layer.pieces.is_empty()).then(|| {
             let mut image = Image::new(
@@ -371,9 +536,10 @@ pub(crate) fn draw_iso(
                 );
             }
         }
-        layers.insert(
-            (cx, cy, z),
+        art.layers.insert(
+            key,
             Baked {
+                seen,
                 hash,
                 rot: view.rot,
                 fade,
@@ -383,33 +549,20 @@ pub(crate) fn draw_iso(
             },
         );
     }
-    let gone: Vec<_> = layers
-        .keys()
-        .filter(|k| !wanted.contains(k))
-        .copied()
-        .collect();
-    for k in gone {
-        if let Some(old) = layers.remove(&k) {
-            for e in old.pieces {
-                commands.entity(e).despawn();
-            }
-        }
+    art.stats.millis = spent.as_secs_f32() * 1000.0;
+    art.stats.layers = art.layers.len();
+    art.stats.sprites = art.layers.values().map(|b| b.pieces.len()).sum();
+    art.stats.bytes = art.layers.values().map(|b| b.bytes).sum();
+    if art.stats.baked > 0 {
+        debug!(
+            "iso: baked {} layers in {:.1} ms; holding {} layers, {} sprites, {} KB",
+            art.stats.baked,
+            art.stats.millis,
+            art.stats.layers,
+            art.stats.sprites,
+            art.stats.bytes / 1024
+        );
     }
-    art.stats = Stats {
-        baked,
-        millis: spent.as_secs_f32() * 1000.0,
-        layers: art.layers.len(),
-        sprites: art.layers.values().map(|b| b.pieces.len()).sum(),
-        bytes: art.layers.values().map(|b| b.bytes).sum(),
-    };
-    debug!(
-        "iso: baked {} layers in {:.1} ms; holding {} layers, {} sprites, {} KB",
-        art.stats.baked,
-        art.stats.millis,
-        art.stats.layers,
-        art.stats.sprites,
-        art.stats.bytes / 1024
-    );
     art.drawn = Some(key);
 }
 
@@ -683,3 +836,7 @@ pub(crate) fn iso_quad(
         m.color = color;
     }
 }
+
+#[cfg(test)]
+#[path = "iso_view_tests.rs"]
+mod tests;
