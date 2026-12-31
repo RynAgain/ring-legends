@@ -75,6 +75,12 @@ impl Glide {
         self.from != self.to && self.progress(now) < 1.0
     }
 
+    /// The step under way, on the map (y south).
+    pub fn heading(&self) -> Vec2 {
+        let step = self.to - self.from;
+        Vec2::new(step.x, -step.y)
+    }
+
     /// The tile the step ends on.
     pub fn tile(&self) -> Pos {
         self.tile

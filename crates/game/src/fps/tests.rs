@@ -1,0 +1,500 @@
+use super::atlas::Atlas;
+use super::cards::{Side, facing, side, turn_round};
+use super::mesh::{self, ChunkMesh};
+use super::scene::{Grid, Kind};
+use super::view::Session;
+use super::walk::Eye;
+use crate::action::{Action, dispatch};
+use crate::render::Decor;
+use crate::shell_spawn::MainCamera;
+use crate::view::View;
+use crate::{Screen, Sim};
+use bevy::input::mouse::AccumulatedMouseMotion;
+use bevy::prelude::*;
+use bevy::state::app::StatesPlugin;
+use bevy::window::{CursorGrabMode, CursorOptions};
+use sim::{Folk, Map, MaterialId, Pos, Shape, Tile, material};
+
+const Z: i32 = 8;
+
+fn rock() -> Map {
+    Map::new(
+        2,
+        2,
+        1,
+        Tile::new(material::STONE, Shape::Wall).with_revealed(false),
+    )
+}
+
+fn set(map: &mut Map, x: i32, y: i32, z: i32, shape: Shape) {
+    let m = if shape == Shape::Open {
+        material::AIR
+    } else {
+        material::STONE
+    };
+    map.set(Pos::new(x, y, z), Tile::new(m, shape).with_revealed(true));
+}
+
+/// A passage one tile wide running east from (2, 2) to (6, 2).
+fn passage() -> Map {
+    let mut map = rock();
+    for x in 2..=6 {
+        set(&mut map, x, 2, Z, Shape::Floor);
+    }
+    set(&mut map, 7, 2, Z, Shape::Wall);
+    map
+}
+
+fn grid(map: &Map) -> Grid {
+    Grid::build(map, |_| Vec::new())
+}
+
+fn at(x: i32, y: i32) -> Eye {
+    Eye::at(Pos::new(x, y, Z))
+}
+
+fn built(grid: &Grid) -> ChunkMesh {
+    mesh::build(grid, &mut Atlas::default(), (0, 0, 0))
+}
+
+fn triangles(m: &ChunkMesh) -> usize {
+    m.layers.iter().map(mesh::Quads::triangles).sum()
+}
+
+#[test]
+fn nothing_unseen_shows_in_the_mesh() {
+    let plain = passage();
+    let mut secret = passage();
+    // Silver, a room and water behind the rock, none of it seen.
+    let gold: MaterialId = material::SILVER;
+    for x in 2..=6 {
+        secret.set(Pos::new(x, 4, Z), Tile::new(gold, Shape::Wall));
+        secret.set(Pos::new(x, 5, Z), Tile::new(material::AIR, Shape::Open));
+        secret.set(Pos::new(x, 6, Z), Tile::new(material::WATER, Shape::Liquid));
+    }
+    let decor = |_| {
+        let mut marks = vec![Decor::default(); 32 * 32];
+        marks[5 * 32 + 3].water = 7;
+        marks[5 * 32 + 3].fire = true;
+        marks
+    };
+    let hidden = Grid::build(&secret, decor);
+    assert_eq!(hidden.cell(Pos::new(3, 5, Z)).kind, Kind::Hidden);
+    assert_eq!(built(&hidden), built(&grid(&plain)));
+}
+
+#[test]
+fn faces_nothing_can_see_are_left_out() {
+    // Solid rock, seen or not, has no face to draw.
+    assert_eq!(triangles(&built(&grid(&rock()))), 0);
+    let mut one = rock();
+    set(&mut one, 4, 4, Z, Shape::Floor);
+    // One dug tile: its floor, four walls and the ceiling over it.
+    assert_eq!(triangles(&built(&grid(&one))), 6 * 2);
+    set(&mut one, 5, 4, Z, Shape::Floor);
+    // Two side by side: no wall between them.
+    assert_eq!(triangles(&built(&grid(&one))), 10 * 2);
+}
+
+#[test]
+fn a_level_read_again_names_only_the_chunks_that_changed() {
+    let mut map = passage();
+    let mut grid = grid(&map);
+    assert_eq!(grid.set_level(&map, Z, &[]), []);
+    set(&mut map, 7, 2, Z, Shape::Floor);
+    let dirty = grid.set_level(&map, Z, &[]);
+    assert!(dirty.contains(&(0, 0, 0)), "{dirty:?}");
+    assert!(!dirty.contains(&(1, 1, 0)), "{dirty:?}");
+    assert_eq!(grid.set_level(&map, Z, &[]), []);
+    // Past a chunk's edge the neighbour is drawn again too.
+    set(&mut map, 15, 2, Z, Shape::Floor);
+    let dirty = grid.set_level(&map, Z, &[]);
+    assert!(dirty.contains(&(1, 0, 0)), "{dirty:?}");
+}
+
+#[test]
+fn walls_stop_the_eye() {
+    let grid = grid(&passage());
+    let mut eye = at(2, 2);
+    eye.walk(&grid, 20.0, 0.0, 0.0);
+    assert!(eye.x > 6.5 && eye.x < 6.8, "{}", eye.x);
+    eye.walk(&grid, 0.0, 9.0, 0.0);
+    assert!(eye.y > 2.5 && eye.y < 2.8, "{}", eye.y);
+    eye.walk(&grid, -9.0, -9.0, 0.0);
+    assert_eq!(eye.tile(), Pos::new(2, 2, Z));
+    assert!(eye.x >= 2.25 && eye.y >= 2.25);
+}
+
+#[test]
+fn a_shut_door_or_hatch_and_a_raised_bridge_stop_the_eye() {
+    let mut map = passage();
+    let shut = map
+        .get(Pos::new(4, 2, Z))
+        .expect("inside")
+        .with_blocked(true);
+    map.set(Pos::new(4, 2, Z), shut);
+    let mut eye = at(2, 2);
+    eye.walk(&grid(&map), 5.0, 0.0, 0.0);
+    assert_eq!(eye.tile().x, 3);
+    // A raised bridge is a wall in its place.
+    set(&mut map, 4, 2, Z, Shape::Wall);
+    let mut eye = at(2, 2);
+    eye.walk(&grid(&map), 5.0, 0.0, 0.0);
+    assert_eq!(eye.tile().x, 3);
+    set(&mut map, 4, 2, Z, Shape::Floor);
+    let mut eye = at(2, 2);
+    eye.walk(&grid(&map), 3.0, 0.0, 0.0);
+    assert_eq!(eye.tile().x, 5);
+}
+
+#[test]
+fn a_stair_carries_the_eye_up_and_down() {
+    let mut map = passage();
+    set(&mut map, 4, 2, Z, Shape::Stair);
+    set(&mut map, 4, 2, Z + 1, Shape::Stair);
+    set(&mut map, 5, 2, Z + 1, Shape::Floor);
+    let grid = grid(&map);
+    // Looking level, the eye walks past the stair.
+    let mut eye = at(3, 2);
+    eye.walk(&grid, 2.0, 0.0, 0.0);
+    assert_eq!(eye.tile(), Pos::new(5, 2, Z));
+    let mut eye = at(3, 2);
+    eye.walk(&grid, 1.0, 0.0, 0.0);
+    eye.walk(&grid, 1.25, 0.0, 0.8);
+    assert_eq!(eye.tile(), Pos::new(4, 2, Z + 1));
+    assert_eq!(eye.climb, 0.0);
+    eye.walk(&grid, 1.0, 0.0, 0.0);
+    assert_eq!(eye.tile(), Pos::new(5, 2, Z + 1));
+    eye.walk(&grid, -1.0, 0.0, 0.0);
+    eye.walk(&grid, 0.0, 1.3, -0.8);
+    assert_eq!(eye.tile(), Pos::new(4, 2, Z));
+}
+
+#[test]
+fn a_ramp_carries_the_eye_up_and_back_down() {
+    let mut map = passage();
+    set(&mut map, 5, 2, Z, Shape::Ramp);
+    set(&mut map, 6, 2, Z, Shape::Wall);
+    set(&mut map, 5, 2, Z + 1, Shape::Open);
+    set(&mut map, 6, 2, Z + 1, Shape::Floor);
+    set(&mut map, 7, 2, Z + 1, Shape::Floor);
+    let grid = grid(&map);
+    let mut eye = at(3, 2);
+    let low = eye.height(&grid);
+    eye.walk(&grid, 4.0, 0.0, 0.0);
+    assert_eq!(eye.tile(), Pos::new(7, 2, Z + 1));
+    assert!(eye.height(&grid) > low + 1.0);
+    eye.walk(&grid, -4.0, 0.0, 0.0);
+    assert_eq!(eye.tile(), Pos::new(3, 2, Z));
+    assert_eq!(eye.height(&grid), low);
+}
+
+#[test]
+fn a_pit_does_not_swallow_the_eye() {
+    let mut map = passage();
+    set(&mut map, 4, 2, Z, Shape::Open);
+    for z in Z - 3..Z {
+        set(&mut map, 4, 2, z, Shape::Open);
+    }
+    set(&mut map, 4, 2, Z - 4, Shape::Floor);
+    let grid = grid(&map);
+    let mut eye = at(2, 2);
+    eye.walk(&grid, 6.0, 0.0, -1.0);
+    assert_eq!(eye.tile(), Pos::new(3, 2, Z));
+}
+
+#[test]
+fn an_eye_whose_floor_is_dug_away_is_stood_somewhere() {
+    let mut map = passage();
+    set(&mut map, 4, 2, Z, Shape::Open);
+    let grid = grid(&map);
+    let mut eye = at(4, 2);
+    eye.walk(&grid, 0.0, 0.0, 0.0);
+    assert!(grid.walkable(eye.tile()), "{eye:?}");
+}
+
+#[test]
+fn a_walker_shows_the_side_the_eye_would_see() {
+    let north = Vec2::new(0.0, -1.0);
+    // Looking north at someone walking away, toward, and across.
+    assert_eq!(side(north, north), Side::Back);
+    assert_eq!(side(-north, north), Side::Front);
+    assert_eq!(side(Vec2::ZERO, north), Side::Front);
+    let east = Vec2::X;
+    assert_eq!(side(east, north), Side::Across { leftward: false });
+    assert_eq!(side(-east, north), Side::Across { leftward: true });
+}
+
+#[test]
+fn a_card_turns_to_face_the_eye() {
+    for eye in [Vec3::new(5.0, 9.0, 0.0), Vec3::new(-2.0, 0.0, -3.0)] {
+        let card = Vec3::new(1.0, 1.0, 1.0);
+        let face = facing(card, eye) * Vec3::Z;
+        let flat = Vec3::new(eye.x - card.x, 0.0, eye.z - card.z).normalize();
+        assert!(face.distance(flat) < 1e-4, "{face:?} {flat:?}");
+    }
+}
+
+#[test]
+fn the_back_of_a_head_has_no_face() {
+    let skin = [232, 186, 150, 255];
+    // Two pixels across, two down: skin above and below.
+    let mut rgba = [skin, [30, 24, 24, 255], skin, skin].concat();
+    assert_eq!(turn_round(&mut rgba, 2, Folk::Men, false), 2);
+    assert_eq!(&rgba[..8], [92, 58, 34, 255, 92, 58, 34, 255]);
+    assert_eq!(&rgba[8..12], skin);
+}
+
+/// The view alone on a colony, with the input it reads.
+fn app() -> (App, Entity, Entity) {
+    let mut app = App::new();
+    app.add_plugins((
+        MinimalPlugins,
+        StatesPlugin,
+        AssetPlugin::default(),
+        bevy::image::ImagePlugin::default(),
+    ))
+    .init_asset::<Mesh>()
+    .init_asset::<StandardMaterial>()
+    .init_asset::<TextureAtlasLayout>()
+    .init_resource::<ButtonInput<KeyCode>>()
+    .init_resource::<ButtonInput<MouseButton>>()
+    .init_resource::<AccumulatedMouseMotion>()
+    .insert_state(Screen::Playing)
+    .add_plugins(super::plugin);
+    let sim = crate::new_sim(3, 2);
+    let mut view = crate::tests::test_view();
+    view.binds = crate::KEYS.to_vec();
+    view.z = 9;
+    view.zoom = 2.0;
+    view.selected = Some(View::adults(&sim.world)[0]);
+    app.insert_resource(sim).insert_resource(view);
+    let camera = app
+        .world_mut()
+        .spawn((Camera2d, MainCamera, Transform::from_xyz(12.0, 34.0, 0.0)))
+        .id();
+    let cursor = app.world_mut().spawn(CursorOptions::default()).id();
+    (app, camera, cursor)
+}
+
+fn press(app: &mut App, action: Action) {
+    app.world_mut()
+        .resource_scope(|world, mut view: Mut<View>| {
+            let mut sim = world.resource_mut::<Sim>();
+            dispatch(&mut view, &mut sim, action);
+        });
+}
+
+fn inside(app: &App) -> bool {
+    app.world().contains_resource::<Session>()
+}
+
+fn enter(app: &mut App) {
+    press(app, Action::FirstPerson);
+    app.update();
+    assert!(inside(app));
+    for _ in 0..100 {
+        if app.world().resource::<Session>().shown {
+            return;
+        }
+        app.update();
+    }
+    panic!("the eye never took over");
+}
+
+fn tap(app: &mut App, key: KeyCode) {
+    let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+    keys.press(key);
+    app.update();
+    let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+    keys.release(key);
+    keys.clear();
+    app.update();
+}
+
+#[test]
+fn a_child_is_not_looked_through() {
+    let (mut app, ..) = app();
+    let id = app.world().resource::<View>().selected.expect("selected");
+    let mut sim = app.world_mut().resource_mut::<Sim>();
+    let person = sim.world.citizens().get(id).and_then(|c| c.person);
+    let mut people = sim.world.people().clone();
+    let child = people.get(person.expect("registered"));
+    people.year = child.born + child.folk.adult_age() - 1;
+    sim.world.set_people(people);
+    press(&mut app, Action::FirstPerson);
+    app.update();
+    assert!(!inside(&app));
+    assert!(app.world().resource::<View>().first_person.is_none());
+}
+
+#[test]
+fn the_fort_stays_up_until_the_eye_has_its_textures() {
+    let (mut app, fort, _) = app();
+    press(&mut app, Action::FirstPerson);
+    app.update();
+    let session = app.world().resource::<Session>();
+    assert!(!session.shown);
+    let active = |app: &App, camera: Entity| {
+        let of = app.world().entity(camera).get::<Camera>();
+        of.expect("camera").is_active
+    };
+    let eye = session.camera;
+    assert!(active(&app, fort) && !active(&app, eye));
+    for _ in 0..100 {
+        app.update();
+    }
+    assert!(!active(&app, fort) && active(&app, app.world().resource::<Session>().camera));
+}
+
+#[test]
+fn leaving_gives_the_fort_view_back_as_it_was() {
+    let (mut app, camera, _) = app();
+    enter(&mut app);
+    let world = app.world();
+    assert!(
+        !world
+            .entity(camera)
+            .get::<Camera>()
+            .expect("camera")
+            .is_active
+    );
+    for _ in 0..20 {
+        app.update();
+    }
+    tap(&mut app, KeyCode::Escape);
+    assert!(!inside(&app));
+    let world = app.world();
+    let fort = world.entity(camera);
+    assert!(fort.get::<Camera>().expect("camera").is_active);
+    assert!(!fort.contains::<bevy::ui::IsDefaultUiCamera>());
+    let placed = fort.get::<Transform>().expect("placed").translation;
+    assert_eq!(placed, Vec3::new(12.0, 34.0, 0.0));
+    let view = world.resource::<View>();
+    assert_eq!((view.z, view.zoom), (9, 2.0));
+    assert!(view.selected.is_some());
+    // Nothing of the view is left behind.
+    let mut drawn = app.world_mut().query::<&Mesh3d>();
+    assert_eq!(drawn.iter(app.world()).count(), 0);
+}
+
+#[test]
+fn going_in_and_out_leaves_the_fort_as_it_would_have_been() {
+    let (mut app, ..) = app();
+    let mut alone = crate::new_sim(3, 2);
+    for step in 0..400 {
+        if step % 100 == 10 {
+            enter(&mut app);
+        }
+        if step % 100 == 60 {
+            press(&mut app, Action::FirstPerson);
+        }
+        app.world_mut().resource_mut::<Sim>().world.step();
+        alone.world.step();
+        app.update();
+    }
+    let seen = &app.world().resource::<Sim>().world;
+    assert_eq!(seen.state_hash(), alone.world.state_hash());
+}
+
+#[test]
+fn pause_and_speed_keys_work_in_the_view() {
+    let (mut app, ..) = app();
+    enter(&mut app);
+    tap(&mut app, KeyCode::Space);
+    assert!(app.world().resource::<Sim>().paused);
+    tap(&mut app, KeyCode::Digit2);
+    let sim = app.world().resource::<Sim>();
+    assert_eq!((sim.paused, sim.speed), (false, 1));
+    assert!(inside(&app));
+}
+
+#[test]
+fn the_pointer_is_held_only_while_looking() {
+    let (mut app, _, cursor) = app();
+    let grab = |app: &App| {
+        let options = app.world().entity(cursor).get::<CursorOptions>();
+        options.expect("cursor").grab_mode
+    };
+    let mouse = |app: &mut App, down: bool| {
+        let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        if down {
+            mouse.press(MouseButton::Right);
+        } else {
+            mouse.release(MouseButton::Right);
+        }
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .clear();
+    };
+    enter(&mut app);
+    assert_eq!(grab(&app), CursorGrabMode::None);
+    mouse(&mut app, true);
+    assert_eq!(grab(&app), CursorGrabMode::Locked);
+    mouse(&mut app, false);
+    assert_eq!(grab(&app), CursorGrabMode::None);
+    // A menu opening takes the player back with the pointer free.
+    mouse(&mut app, true);
+    app.world_mut().resource_mut::<View>().menu = true;
+    app.update();
+    assert!(!inside(&app));
+    assert_eq!(grab(&app), CursorGrabMode::None);
+    // Closing it does not go back in by itself.
+    app.world_mut().resource_mut::<View>().menu = false;
+    app.update();
+    assert!(!inside(&app));
+    // Leaving by key while looking frees it too.
+    mouse(&mut app, false);
+    enter(&mut app);
+    mouse(&mut app, true);
+    tap(&mut app, KeyCode::Escape);
+    assert_eq!(grab(&app), CursorGrabMode::None);
+}
+
+#[test]
+fn holding_the_left_button_walks() {
+    let (mut app, ..) = app();
+    enter(&mut app);
+    let start = app.world().resource::<Session>().eye;
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+    for _ in 0..30 {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        app.update();
+    }
+    let now = app.world().resource::<Session>().eye;
+    assert!(
+        Vec2::new(now.x - start.x, now.y - start.y).length() > 0.4,
+        "{start:?} {now:?}"
+    );
+}
+
+#[test]
+fn a_death_or_a_load_brings_the_player_back() {
+    let (mut app, ..) = app();
+    enter(&mut app);
+    app.world_mut().resource_mut::<Sim>().era += 1;
+    app.update();
+    assert!(!inside(&app));
+    enter(&mut app);
+    // The citizen is gone from the world.
+    app.world_mut().resource_mut::<Sim>().world = sim::World::new(rock());
+    app.update();
+    assert!(!inside(&app));
+    assert!(app.world().resource::<View>().first_person.is_none());
+    app.update();
+}
+
+#[test]
+fn news_that_pauses_brings_the_player_back() {
+    let (mut app, ..) = app();
+    enter(&mut app);
+    app.world_mut().resource_mut::<Sim>().paused = true;
+    app.update();
+    assert!(inside(&app), "the player's own pause");
+    app.world_mut().resource_mut::<View>().status = Some("Paused: a raid".into());
+    app.update();
+    assert!(!inside(&app));
+}

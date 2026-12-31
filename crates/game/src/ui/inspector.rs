@@ -123,12 +123,19 @@ pub(crate) fn citizen_page(sim: &Sim, view: &View) -> Option<Page> {
     let card = hud::card(sim, view)?;
     let mut name = Cell::text(card.name.clone());
     name.tint = Some(NAME_TINT);
+    let mut head = vec![
+        name,
+        Cell::new(Some(Action::ToggleFollow), "Follow"),
+        Cell::new(Some(Action::CloseCard), "<"),
+    ];
+    if view
+        .selected
+        .is_some_and(|id| sim.world.stage_of(id) >= sim::LifeStage::Adult)
+    {
+        head.insert(1, Cell::new(Some(Action::FirstPerson), "First person"));
+    }
     let mut blocks = vec![
-        Block::Line(vec![
-            name,
-            Cell::new(Some(Action::ToggleFollow), "Follow"),
-            Cell::new(Some(Action::CloseCard), "<"),
-        ]),
+        Block::Line(head),
         tabs(&CardTab::ALL.map(|t| (t.name(), Action::CardTab(t), view.card_tab == t))),
     ];
     match view.card_tab {

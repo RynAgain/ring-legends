@@ -8,6 +8,7 @@ mod binds;
 mod feel;
 mod fort;
 mod founding;
+mod fps;
 mod homes;
 mod hud;
 mod iso_view;
@@ -188,13 +189,16 @@ fn game(app: &mut App) {
             scroll::plugin,
             render::icons::plugin,
             perf::plugin,
+            fps::plugin,
         ))
         .init_resource::<Layout>()
         .init_resource::<ui::float::FloatPos>()
         .add_systems(
             Update,
             (
-                ui::float::drag.after(scroll::ScrollSet),
+                ui::float::drag
+                    .after(scroll::ScrollSet)
+                    .run_if(fps::in_fort),
                 ui::float::block_map
                     .after(ui::float::drag)
                     .after(ui_buttons)
@@ -202,6 +206,7 @@ fn game(app: &mut App) {
                     .before(pointer),
                 ui::float::panel,
                 suggest::stamp_menu
+                    .run_if(fps::in_fort)
                     .after(ui_buttons)
                     .before(camera_controls)
                     .before(iso_camera)
@@ -219,11 +224,11 @@ fn game(app: &mut App) {
         .add_systems(
             Update,
             (
-                ui_buttons.after(scroll::ScrollSet),
-                text_entry,
-                keyboard,
-                (camera_controls, iso_camera),
-                pointer,
+                ui_buttons.after(scroll::ScrollSet).run_if(fps::in_fort),
+                text_entry.run_if(fps::in_fort),
+                keyboard.run_if(fps::in_fort),
+                (camera_controls, iso_camera).run_if(fps::in_fort),
+                pointer.run_if(fps::in_fort),
                 step_sim,
                 (draw_map, draw_iso, canopy),
                 sync_citizens,
@@ -3099,6 +3104,7 @@ mod tests {
             well_up: 0,
             well_down: 0,
             selected: None,
+            first_person: None,
             follow: false,
             pointer_on_ui: false,
             priority: Priority::LOWEST,

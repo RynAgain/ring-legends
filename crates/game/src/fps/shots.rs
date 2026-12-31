@@ -1,0 +1,559 @@
+//! Pictures drawn with no window, for looking at by hand:
+//! `cargo test -p game --bin ring-legends -- --ignored fps::shots`.
+
+use bevy::app::ScheduleRunnerPlugin;
+use bevy::camera::RenderTarget;
+use bevy::prelude::*;
+use bevy::render::RenderPlugin;
+use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
+use bevy::window::ExitCondition;
+use bevy::winit::WinitPlugin;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use super::atlas::Atlas;
+use super::mesh;
+use super::scene::{Grid, Kind};
+use super::view::Session;
+use super::walk::Eye;
+use sim::Pos;
+
+fn out() -> PathBuf {
+    let home = std::env::var_os("HOME").expect("home");
+    PathBuf::from(home).join(".aki/reports/ring-legends-first-person")
+}
+
+#[derive(Resource, Default)]
+struct Taken(bool);
+
+fn headless() -> App {
+    let mut app = App::new();
+    app.add_plugins(
+        DefaultPlugins
+            .set(WindowPlugin {
+                primary_window: None,
+                exit_condition: ExitCondition::DontExit,
+                ..default()
+            })
+            .set(RenderPlugin {
+                synchronous_pipeline_compilation: true,
+                ..default()
+            })
+            .disable::<WinitPlugin>(),
+    )
+    .add_plugins(ScheduleRunnerPlugin::run_once())
+    .init_resource::<Taken>();
+    app.finish();
+    app.cleanup();
+    app
+}
+
+/// Draws what the camera sees into `name`.
+fn shoot(app: &mut App, target: Handle<Image>, name: &str) {
+    let path = out().join(name);
+    let _ = std::fs::remove_file(&path);
+    for _ in 0..3 {
+        app.update();
+    }
+    app.world_mut().resource_mut::<Taken>().0 = false;
+    app.world_mut()
+        .spawn(Screenshot::image(target))
+        .observe(save_to_disk(path.clone()))
+        .observe(|_: On<ScreenshotCaptured>, mut taken: ResMut<Taken>| taken.0 = true);
+    for _ in 0..200 {
+        app.update();
+        if app.world().resource::<Taken>().0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(app.world().resource::<Taken>().0, "no picture for {name}");
+}
+
+#[test]
+#[ignore = "draws with the GPU"]
+fn a_box_and_a_sprite_draw_without_a_window() {
+    let mut app = headless();
+    let world = app.world_mut();
+    let target = world
+        .resource_mut::<Assets<Image>>()
+        .add(Image::new_target_texture(
+            640,
+            360,
+            bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+            None,
+        ));
+    let cube = world
+        .resource_mut::<Assets<Mesh>>()
+        .add(Cuboid::new(1.0, 1.0, 1.0));
+    let quad = world
+        .resource_mut::<Assets<Mesh>>()
+        .add(Rectangle::new(0.6, 1.0));
+    let mut materials = world.resource_mut::<Assets<StandardMaterial>>();
+    let red = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.8, 0.2, 0.2),
+        unlit: true,
+        ..default()
+    });
+    let green = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.2, 0.8, 0.2),
+        unlit: true,
+        ..default()
+    });
+    world.spawn((
+        Mesh3d(cube),
+        MeshMaterial3d(red),
+        Transform::from_xyz(-0.8, 0.0, 0.0),
+    ));
+    world.spawn((
+        Mesh3d(quad),
+        MeshMaterial3d(green),
+        Transform::from_xyz(0.8, 0.0, 0.0),
+    ));
+    world.spawn((
+        Camera3d::default(),
+        RenderTarget::Image(target.clone().into()),
+        Transform::from_xyz(0.0, 1.0, 3.0).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+    shoot(&mut app, target, "probe.png");
+}
+
+fn mat() -> sim::World {
+    let home = std::env::var_os("HOME").expect("home");
+    let path = PathBuf::from(home).join(".aki/tmp/rl-loop/spot/mat.rlsave");
+    let bytes = std::fs::read(path).expect("mat.rlsave reads");
+    sim::World::load_bytes(&bytes).expect("mat.rlsave loads")
+}
+
+#[test]
+#[ignore = "timing on a saved fort"]
+fn level_decor_over_every_level() {
+    let world = mat();
+    let map = world.map();
+    let (sx, sy, sz) = map.size();
+    let seen: Vec<i32> = (0..sz)
+        .filter(|&z| {
+            (0..sy).any(|y| {
+                (0..sx).any(|x| {
+                    map.get(sim::Pos::new(x, y, z))
+                        .is_some_and(|t| t.revealed())
+                })
+            })
+        })
+        .collect();
+    for _ in 0..3 {
+        let start = std::time::Instant::now();
+        let mut worst = std::time::Duration::ZERO;
+        for &z in &seen {
+            let one = std::time::Instant::now();
+            std::hint::black_box(crate::systems::level_decor(&world, z, false));
+            worst = worst.max(one.elapsed());
+        }
+        println!(
+            "size {sx}x{sy}x{sz}, {} levels seen, {} citizens: all {:?}, worst level {worst:?}",
+            seen.len(),
+            world.citizens().iter().count(),
+            start.elapsed()
+        );
+    }
+}
+
+const W: u32 = 1280;
+const H: u32 = 720;
+
+/// The real game, windowless, on the saved fort and looking through the
+/// eyes of its first adult into a picture.
+struct Walk {
+    app: App,
+    target: Handle<Image>,
+}
+
+impl Walk {
+    /// `waits` holds a frame until its shaders are ready, so that a picture
+    /// is whole; the game does not.
+    fn new(waits: bool) -> Walk {
+        let mut app = App::new();
+        app.add_plugins(
+            DefaultPlugins
+                .set(WindowPlugin {
+                    primary_window: None,
+                    exit_condition: ExitCondition::DontExit,
+                    ..default()
+                })
+                .set(RenderPlugin {
+                    synchronous_pipeline_compilation: waits,
+                    ..default()
+                })
+                .disable::<WinitPlugin>(),
+        )
+        .add_plugins(ScheduleRunnerPlugin::run_once())
+        .init_resource::<Taken>()
+        .insert_state(crate::Screen::Playing)
+        .add_plugins(crate::game);
+        let mut sim = crate::Sim::running(mat());
+        sim.paused = true;
+        app.insert_resource(sim);
+        app.finish();
+        app.cleanup();
+        let target =
+            app.world_mut()
+                .resource_mut::<Assets<Image>>()
+                .add(Image::new_target_texture(
+                    W,
+                    H,
+                    bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+                    None,
+                ));
+        for _ in 0..5 {
+            app.update();
+        }
+        Walk { app, target }
+    }
+
+    fn sim(&self) -> &crate::Sim {
+        self.app.world().resource::<crate::Sim>()
+    }
+
+    fn session(&mut self) -> Mut<'_, Session> {
+        self.app.world_mut().resource_mut::<Session>()
+    }
+
+    /// Goes in and waits for every level and chunk; returns each frame's
+    /// time.
+    fn enter(&mut self) -> Vec<Duration> {
+        let adult = crate::view::View::adults(&self.sim().world)[0];
+        self.app
+            .world_mut()
+            .resource_mut::<crate::view::View>()
+            .first_person = Some(adult);
+        let mut frames = Vec::new();
+        loop {
+            let start = Instant::now();
+            self.app.update();
+            frames.push(start.elapsed());
+            if frames.len() == 1 {
+                let camera = self.session().camera;
+                self.app
+                    .world_mut()
+                    .entity_mut(camera)
+                    .insert(RenderTarget::Image(self.target.clone().into()))
+                    // Makes Bevy measure the new target.
+                    .get_mut::<Projection>()
+                    .expect("a projection")
+                    .set_changed();
+            }
+            let s = self.session();
+            if s.shown && s.unread.is_empty() && s.dirty.is_empty() {
+                return frames;
+            }
+        }
+    }
+
+    /// Runs the fort until the tick is `of_day` within the day.
+    fn hour(&mut self, of_day: u64) {
+        let mut sim = self.app.world_mut().resource_mut::<crate::Sim>();
+        loop {
+            sim.world.step();
+            if sim.world.tick() % sim::DAY_TICKS == of_day {
+                return;
+            }
+        }
+    }
+
+    fn picture(&mut self, at: Pos, toward: Vec2, pitch: f32, name: &str) {
+        {
+            let mut s = self.session();
+            s.eye = Eye::at(at);
+            let d = toward - Vec2::new(s.eye.x, s.eye.y);
+            s.yaw = (-d.x).atan2(-d.y);
+            s.pitch = pitch;
+        }
+        // Sprites finish their glides and doors their sliding.
+        for _ in 0..40 {
+            self.app.update();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        shoot(&mut self.app, self.target.clone(), name);
+        println!("{name}: eye {at:?} toward {toward}");
+    }
+}
+
+fn middle(p: Pos) -> Vec2 {
+    Vec2::new(p.x as f32 + 0.5, p.y as f32 + 0.5)
+}
+
+fn places(grid: &Grid) -> impl Iterator<Item = Pos> + '_ {
+    let (sx, sy, sz) = grid.size;
+    (0..sz)
+        .flat_map(move |z| (0..sy).flat_map(move |y| (0..sx).map(move |x| Pos::new(x, y, z))))
+        .filter(|&p| grid.walkable(p))
+}
+
+/// How many tiles running one way from `p` can be walked.
+fn run(grid: &Grid, p: Pos, (dx, dy): (i32, i32)) -> i32 {
+    (1..20)
+        .take_while(|&n| grid.walkable(p.offset(dx * n, dy * n, 0)))
+        .count() as i32
+}
+
+const WAYS: [(i32, i32); 4] = [(0, -1), (1, 0), (0, 1), (-1, 0)];
+
+fn ahead(p: Pos, (dx, dy): (i32, i32), n: i32) -> Vec2 {
+    middle(p.offset(dx * n, dy * n, 0))
+}
+
+#[test]
+#[ignore = "draws with the GPU"]
+fn pictures_of_the_saved_fort() {
+    let mut walk = Walk::new(true);
+    walk.hour(sim::DAY_TICKS / 2);
+    walk.enter();
+    let grid = walk.session().grid.clone();
+    let roofed = |p: Pos| !grid.cell(p).sky;
+    let things = |p: Pos, r: i32, of: &dyn Fn(sim::Pos) -> bool| {
+        (-r..=r)
+            .flat_map(|dy| (-r..=r).map(move |dx| (dx, dy)))
+            .filter(|&(dx, dy)| of(p.offset(dx, dy, 0)))
+            .count()
+    };
+
+    // A hall: roofed, wide and with something in it. Looked at from a side.
+    let hall = places(&grid)
+        .filter(|&p| roofed(p))
+        .max_by_key(|&p| {
+            let room = things(p, 4, &|q| grid.walkable(q));
+            let fitted = things(p, 4, &|q| grid.cell(q).things.piece.is_some());
+            room + 2 * fitted.min(20)
+        })
+        .expect("a hall");
+    let way = WAYS
+        .into_iter()
+        .max_by_key(|&w| run(&grid, hall, w))
+        .expect("four ways");
+    let back = (run(&grid, hall, (-way.0, -way.1))).min(4);
+    let from = hall.offset(-way.0 * back, -way.1 * back, 0);
+    walk.picture(from, ahead(from, way, 5), -0.2, "hall.png");
+
+    // A corridor: walls close on both sides for a long way.
+    let narrow = |p: Pos, (dx, dy): (i32, i32)| {
+        (0..14)
+            .take_while(|&n| {
+                let q = p.offset(dx * n, dy * n, 0);
+                grid.walkable(q)
+                    && roofed(q)
+                    && grid.cell(q.offset(dy, dx, 0)).solid()
+                    && grid.cell(q.offset(-dy, -dx, 0)).solid()
+            })
+            .count()
+    };
+    let (from, way) = places(&grid)
+        .flat_map(|p| WAYS.map(|w| (p, w)))
+        .max_by_key(|&(p, w)| narrow(p, w))
+        .expect("a corridor");
+    walk.picture(from, ahead(from, way, 5), -0.05, "corridor.png");
+
+    // A stair, from two tiles off.
+    let stair = places(&grid)
+        .filter(|&p| grid.cell(p).kind == Kind::Stair && grid.cell(p.up()).kind == Kind::Stair)
+        .flat_map(|p| WAYS.map(|w| (p, w)))
+        .max_by_key(|&(p, w)| {
+            // A stairwell standing alone, seen from a little way off.
+            let beside = WAYS
+                .iter()
+                .filter(|w| grid.cell(p.offset(w.0, w.1, 0)).kind == Kind::Stair)
+                .count();
+            (run(&grid, p, w).min(3), 4 - beside, roofed(p))
+        });
+    if let Some((p, way)) = stair {
+        let back = run(&grid, p, way).min(2);
+        walk.picture(
+            p.offset(way.0 * back, way.1 * back, 0),
+            middle(p),
+            -0.1,
+            "stair.png",
+        );
+    }
+
+    // Open ground with trees ahead.
+    let wooded = |p: Pos, w: (i32, i32)| {
+        let spot = p.offset(w.0 * 6, w.1 * 6, 0);
+        let clear = (0..4)
+            .take_while(|&n| {
+                grid.cell(p.offset(w.0 * n, w.1 * n, 0))
+                    .things
+                    .tree
+                    .is_none()
+            })
+            .count();
+        things(spot, 4, &|q| grid.cell(q).things.tree.is_some()).min(14)
+            + run(&grid, p, w).min(5) as usize
+            + 10 * clear
+    };
+    let (ground, way) = places(&grid)
+        .filter(|&p| grid.cell(p).sky && grid.cell(p).things.tree.is_none())
+        .flat_map(|p| WAYS.map(|w| (p, w)))
+        .max_by_key(|&(p, w)| wooded(p, w))
+        .expect("open ground");
+    walk.picture(ground, ahead(ground, way, 6), 0.05, "trees_day.png");
+    walk.hour(0);
+    walk.picture(ground, ahead(ground, way, 6), 0.05, "trees_darkest.png");
+    walk.hour(sim::DAY_TICKS / 6);
+    walk.picture(ground, ahead(ground, way, 6), 0.05, "trees_dusk.png");
+
+    // The thickest roofed crowd of the next few days.
+    let mut best = (0, 0, Pos::new(0, 0, 0));
+    let mut probe = mat();
+    for tick in 0..1500u32 {
+        probe.step();
+        if tick % 25 != 0 {
+            continue;
+        }
+        let at: Vec<Pos> = probe.citizens().iter().map(|(_, c)| c.pos).collect();
+        for &p in &at {
+            let n = at
+                .iter()
+                .filter(|q| q.z == p.z && (q.x - p.x).abs() <= 3 && (q.y - p.y).abs() <= 3)
+                .count();
+            if n > best.0 && roofed(p) && grid.walkable(p) {
+                best = (n, tick, p);
+            }
+        }
+    }
+    let (n, tick, centre) = best;
+    println!("crowd of {n} at {centre:?} after {tick} ticks");
+    {
+        let mut sim = walk.app.world_mut().resource_mut::<crate::Sim>();
+        sim.world = mat();
+        for _ in 0..=tick {
+            sim.world.step();
+        }
+    }
+    let way = WAYS
+        .into_iter()
+        .max_by_key(|&w| run(&grid, centre, w).min(4))
+        .expect("four ways");
+    let back = run(&grid, centre, way).min(4);
+    let from = centre.offset(way.0 * back, way.1 * back, 0);
+    walk.picture(from, middle(centre), -0.2, "crowd.png");
+}
+
+#[test]
+#[ignore = "timing on a saved fort"]
+fn costs_of_the_view() {
+    let world = mat();
+    let mut walk = Walk::new(false);
+    for round in ["first", "second"] {
+        let frames = walk.enter();
+        let (nth, worst) = (1..)
+            .zip(frames.iter().skip(1).copied())
+            .max_by_key(|&(_, t)| t)
+            .unwrap_or_default();
+        println!("{round} frames: {:?}", &frames[..10]);
+        println!(
+            "{round} entry: entering frame {:?}, worst later frame {worst:?} (frame {nth}), {} frames to draw all",
+            frames[0],
+            frames.len()
+        );
+        walk.app
+            .world_mut()
+            .resource_mut::<crate::view::View>()
+            .first_person = None;
+        let start = Instant::now();
+        walk.app.update();
+        println!("{round} leaving frame {:?}", start.elapsed());
+        for _ in 0..5 {
+            walk.app.update();
+        }
+    }
+    walk.enter();
+    let grid = walk.session().grid.clone();
+    let eye = walk.session().eye.tile();
+    let (sx, sy, sz) = grid.size;
+    let mut atlas = Atlas::default();
+    let start = Instant::now();
+    let mut triangles = 0;
+    let mut worst = Duration::ZERO;
+    let mut slowest = (0, 0, 0);
+    for cz in 0..sz / sim::CHUNK {
+        for cy in 0..sy / sim::CHUNK {
+            for cx in 0..sx / sim::CHUNK {
+                let one = Instant::now();
+                let built = mesh::build(&grid, &mut atlas, (cx, cy, cz));
+                if one.elapsed() > worst {
+                    (worst, slowest) = (one.elapsed(), (cx, cy, cz));
+                }
+                triangles += built
+                    .layers
+                    .iter()
+                    .map(mesh::Quads::triangles)
+                    .sum::<usize>();
+            }
+        }
+    }
+    println!(
+        "all chunks {:?}, slowest {worst:?} {slowest:?}, {triangles} triangles, {} textures, eye {eye:?}",
+        start.elapsed(),
+        atlas.len()
+    );
+    let start = Instant::now();
+    let near = Grid::build(world.map(), |z| {
+        crate::systems::level_decor(&world, z, false)
+    });
+    println!(
+        "reading every level at once {:?} ({})",
+        start.elapsed(),
+        near.size.2
+    );
+
+    let average = |walk: &mut Walk, what: &str| {
+        let mut frames: Vec<Duration> = (0..200)
+            .map(|_| {
+                let start = Instant::now();
+                walk.app.update();
+                start.elapsed()
+            })
+            .collect();
+        frames.sort();
+        println!(
+            "{what}: median frame {:?}, 99th {:?}, worst {:?}",
+            frames[100], frames[198], frames[199]
+        );
+    };
+    walk.app.world_mut().resource_mut::<crate::Sim>().paused = false;
+    average(&mut walk, "running, 43 citizens");
+    // 207 more cards in front of the eye, for a fort of 250.
+    let (card, material) = {
+        let mut q = walk
+            .app
+            .world_mut()
+            .query::<(&Mesh3d, &MeshMaterial3d<StandardMaterial>, &Transform)>();
+        q.iter(walk.app.world())
+            .find(|(.., t)| t.scale.x == 1.0 && t.rotation != Quat::IDENTITY)
+            .map(|(m, mat, _)| (m.clone(), mat.clone()))
+            .expect("a creature card")
+    };
+    let (yaw, height) = {
+        let s = walk.session();
+        (s.yaw, s.eye.height(&s.grid))
+    };
+    let (x, y) = {
+        let s = walk.session();
+        (s.eye.x, s.eye.y)
+    };
+    let turn = Quat::from_rotation_y(yaw);
+    for i in 0..207 {
+        let off = turn
+            * Vec3::new(
+                (i % 15) as f32 * 0.3 - 2.1,
+                -0.35,
+                -2.0 - (i / 15) as f32 * 0.4,
+            );
+        let at = Vec3::new(x, height, y) + off;
+        walk.app.world_mut().spawn((
+            card.clone(),
+            material.clone(),
+            Transform::from_translation(at).with_rotation(turn),
+        ));
+    }
+    average(&mut walk, "running, 250 cards");
+}

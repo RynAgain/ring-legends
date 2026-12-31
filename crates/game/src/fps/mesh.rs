@@ -1,0 +1,520 @@
+//! The blocks of one chunk as triangles. Faces nothing can see are left
+//! out, and light is painted into the corners.
+
+use super::atlas::{Atlas, Tex, uv};
+use super::scene::{Cell, Grid, Kind, LEVEL};
+use sim::{CHUNK, Furniture, MaterialId, MechKind, Pos, TreePart, material};
+
+/// Which material a face is drawn with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layer {
+    /// Lit by the sky, so it darkens at night.
+    Outdoor,
+    Indoor,
+    Liquid,
+}
+
+#[derive(Default, Debug, PartialEq)]
+pub struct Quads {
+    pub positions: Vec<[f32; 3]>,
+    pub uvs: Vec<[f32; 2]>,
+    pub colors: Vec<[f32; 4]>,
+    pub indices: Vec<u32>,
+}
+
+impl Quads {
+    #[cfg(test)]
+    pub fn triangles(&self) -> usize {
+        self.indices.len() / 3
+    }
+}
+
+/// A flat picture that turns to face the eye.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Card {
+    pub at: [f32; 3],
+    pub size: f32,
+    pub slot: usize,
+    pub layer: Layer,
+}
+
+#[derive(Default, Debug, PartialEq)]
+pub struct ChunkMesh {
+    pub layers: [Quads; 3],
+    pub cards: Vec<Card>,
+    /// Doors, which move and so are drawn on their own.
+    pub doors: Vec<Pos>,
+}
+
+/// Corner points clockwise from the top left as seen, with how far across
+/// and down the texture each takes.
+type Face = [([f32; 3], [f32; 2], f32); 4];
+
+struct Builder<'a> {
+    grid: &'a Grid,
+    atlas: &'a mut Atlas,
+    out: ChunkMesh,
+}
+
+/// How bright a face under a roof is, next to one under the sky.
+const ROOFED: f32 = 0.55;
+
+impl Builder<'_> {
+    fn quad(&mut self, layer: Layer, tex: Tex, face: Face, tint: [f32; 4]) {
+        let slot = self.atlas.slot(tex);
+        let q = &mut self.out.layers[layer as usize];
+        let first = q.positions.len() as u32;
+        for (at, [u, v], shade) in face {
+            q.positions.push(at);
+            q.uvs.push(uv(slot, u, v));
+            q.colors
+                .push([tint[0] * shade, tint[1] * shade, tint[2] * shade, tint[3]]);
+        }
+        q.indices.extend([0, 2, 1, 0, 3, 2].map(|i| first + i));
+    }
+
+    /// The layer and light of a face looking into the tile `into`.
+    fn light(&self, into: Pos, shade: f32) -> (Layer, [f32; 4]) {
+        let cell = self.grid.cell(into);
+        let mut glow = 0.0f32;
+        for (dx, dy) in [
+            (0, 0),
+            (1, 0),
+            (-1, 0),
+            (0, 1),
+            (0, -1),
+            (2, 0),
+            (-2, 0),
+            (0, 2),
+            (0, -2),
+        ] {
+            let near = self.grid.cell(into.offset(dx, dy, 0)).things;
+            if near.fire || near.magma > 0 {
+                let far = (dx.abs() + dy.abs()) as f32;
+                glow = glow.max(1.0 - far * 0.3);
+            }
+        }
+        let base = if cell.sky { 1.0 } else { ROOFED };
+        let lit = [
+            shade * (base + glow * 0.6),
+            shade * (base + glow * 0.3),
+            shade * (base + glow * 0.1),
+            1.0,
+        ];
+        let layer = if cell.sky && glow == 0.0 {
+            Layer::Outdoor
+        } else {
+            Layer::Indoor
+        };
+        (layer, lit)
+    }
+
+    /// Darkens a floor corner by the walls meeting there.
+    fn corner(&self, p: Pos, dx: i32, dy: i32) -> f32 {
+        let walls = [(dx, 0), (0, dy), (dx, dy)]
+            .into_iter()
+            .filter(|&(x, y)| self.grid.cell(p.offset(x, y, 0)).solid())
+            .count();
+        1.0 - 0.13 * walls as f32
+    }
+
+    /// A level square across the tile at height `y`, facing up or down.
+    fn flat(&mut self, layer: Layer, tex: Tex, p: Pos, y: f32, up: bool, tint: [f32; 4]) {
+        let (x, z) = (p.x as f32, p.y as f32);
+        let shades = if up {
+            [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(dx, dy)| self.corner(p, dx, dy))
+        } else {
+            [1.0; 4]
+        };
+        let north = [
+            ([x, y, z], [0.0, 0.0], shades[0]),
+            ([x + 1.0, y, z], [1.0, 0.0], shades[1]),
+        ];
+        let south = [
+            ([x + 1.0, y, z + 1.0], [1.0, 1.0], shades[2]),
+            ([x, y, z + 1.0], [0.0, 1.0], shades[3]),
+        ];
+        let face = if up {
+            [north[0], north[1], south[0], south[1]]
+        } else {
+            [north[1], north[0], south[1], south[0]]
+        };
+        self.quad(layer, tex, face, tint);
+    }
+
+    /// The four sides of an upright box, with `foot` darkening their base.
+    /// `shown` says which of north, east, south and west to draw.
+    #[allow(clippy::too_many_arguments)]
+    fn sides(
+        &mut self,
+        layer: Layer,
+        tex: Tex,
+        [x0, y0, z0]: [f32; 3],
+        [x1, y1, z1]: [f32; 3],
+        tint: [f32; 4],
+        foot: f32,
+        shown: [bool; 4],
+    ) {
+        // Each side from its left end to its right as seen from outside.
+        let ends = [
+            ([x1, z0], [x0, z0], 0.82),
+            ([x1, z1], [x1, z0], 0.7),
+            ([x0, z1], [x1, z1], 0.9),
+            ([x0, z0], [x0, z1], 0.76),
+        ];
+        let v = 1.0 - ((y1 - y0) / LEVEL).min(1.0);
+        for ((left, right, shade), shown) in ends.into_iter().zip(shown) {
+            if !shown {
+                continue;
+            }
+            let face = [
+                ([left[0], y1, left[1]], [0.0, v], shade),
+                ([right[0], y1, right[1]], [1.0, v], shade),
+                ([right[0], y0, right[1]], [1.0, 1.0], shade * foot),
+                ([left[0], y0, left[1]], [0.0, 1.0], shade * foot),
+            ];
+            self.quad(layer, tex, face, tint);
+        }
+    }
+
+    /// A small box standing on the floor of `p`.
+    fn boxed(&mut self, p: Pos, inset: f32, height: f32, top: Tex, side: Tex) {
+        let (layer, tint) = self.light(p, 1.0);
+        let (x, y, z) = (p.x as f32, p.z as f32 * LEVEL, p.y as f32);
+        let (a, b) = (
+            [x + inset, y, z + inset],
+            [x + 1.0 - inset, y + height, z + 1.0 - inset],
+        );
+        self.sides(layer, side, a, b, tint, 0.7, [true; 4]);
+        let lid = [
+            ([a[0], b[1], a[2]], [0.0, 0.0], 1.0),
+            ([b[0], b[1], a[2]], [1.0, 0.0], 1.0),
+            ([b[0], b[1], b[2]], [1.0, 1.0], 1.0),
+            ([a[0], b[1], b[2]], [0.0, 1.0], 1.0),
+        ];
+        self.quad(layer, top, lid, tint);
+    }
+
+    /// Two upright pictures crossed in the middle of `p`, seen both ways.
+    fn crossed(&mut self, p: Pos, width: f32, low: f32, high: f32, tex: Tex) {
+        let (layer, tint) = self.light(p, 1.0);
+        let (x, y, z) = (p.x as f32 + 0.5, p.z as f32 * LEVEL, p.y as f32 + 0.5);
+        let half = width / 2.0;
+        let d = half * std::f32::consts::FRAC_1_SQRT_2;
+        for [ax, az, bx, bz] in [[-d, -d, d, d], [-d, d, d, -d]] {
+            for [lx, lz, rx, rz] in [[ax, az, bx, bz], [bx, bz, ax, az]] {
+                let face = [
+                    ([x + lx, y + high, z + lz], [0.0, 0.0], 1.0),
+                    ([x + rx, y + high, z + rz], [1.0, 0.0], 1.0),
+                    ([x + rx, y + low, z + rz], [1.0, 1.0], 1.0),
+                    ([x + lx, y + low, z + lz], [0.0, 1.0], 1.0),
+                ];
+                self.quad(layer, tex, face, tint);
+            }
+        }
+    }
+
+    fn card(&mut self, p: Pos, size: f32, tex: Tex) {
+        let slot = self.atlas.slot(tex);
+        let (layer, _) = self.light(p, 1.0);
+        let at = [p.x as f32 + 0.5, p.z as f32 * LEVEL, p.y as f32 + 0.5];
+        self.out.cards.push(Card {
+            at,
+            size,
+            slot,
+            layer,
+        });
+    }
+
+    /// Whether the face of the solid tile toward `q` can be seen.
+    fn open_to(&self, q: Pos) -> bool {
+        let (sx, sy, sz) = self.grid.size;
+        (0..sx).contains(&q.x)
+            && (0..sy).contains(&q.y)
+            && (0..sz).contains(&q.z)
+            && !self.grid.cell(q).solid()
+    }
+
+    fn solid(&mut self, p: Pos, cell: Cell) {
+        let tex = if cell.kind == Kind::Hidden {
+            Tex::Unknown
+        } else {
+            let variant = (p.x * 7 + p.y * 13 + p.z * 5).rem_euclid(4) as u8;
+            Tex::Wall(cell.material, variant)
+        };
+        let dim = if cell.kind == Kind::Hidden { 0.6 } else { 1.0 };
+        let (x, y, z) = (p.x as f32, p.z as f32 * LEVEL, p.y as f32);
+        let sides = [(0, -1), (1, 0), (0, 1), (-1, 0)];
+        for (i, (dx, dy)) in sides.into_iter().enumerate() {
+            let q = p.offset(dx, dy, 0);
+            if !self.open_to(q) {
+                continue;
+            }
+            let (layer, tint) = self.light(q, dim);
+            let mut shown = [false; 4];
+            shown[i] = true;
+            let top = [x + 1.0, y + LEVEL, z + 1.0];
+            self.sides(layer, tex, [x, y, z], top, tint, 0.75, shown);
+        }
+        if self.open_to(p.up()) && self.grid.cell(p.up()).kind != Kind::Floor {
+            let (layer, tint) = self.light(p.up(), dim);
+            self.flat(layer, tex, p, y + LEVEL, true, tint);
+        }
+        if self.open_to(p.down()) {
+            let (layer, tint) = self.light(p.down(), dim * 0.75);
+            self.flat(layer, tex, p, y, false, tint);
+        }
+    }
+
+    fn floor_tex(&self, p: Pos, m: MaterialId) -> Tex {
+        let cell = self.grid.cell(p);
+        if let Some(plot) = cell.things.plot {
+            Tex::Plot(plot)
+        } else if let Some(site) = cell.things.site {
+            Tex::Site(site)
+        } else if m == material::SOIL && cell.sky {
+            Tex::Ground(m)
+        } else {
+            Tex::Floor(m)
+        }
+    }
+
+    /// The floor of an open tile and, seen from the level below, the
+    /// ceiling it makes.
+    fn slab(&mut self, p: Pos, m: MaterialId, top: bool) {
+        let y = p.z as f32 * LEVEL;
+        if top {
+            let (layer, tint) = self.light(p, 1.0);
+            let tex = self.floor_tex(p, m);
+            self.flat(layer, tex, p, y, true, tint);
+        }
+        let below = p.down();
+        if p.z > 0 && !self.grid.cell(below).solid() {
+            let (layer, tint) = self.light(below, 0.7);
+            self.flat(layer, Tex::Floor(m), p, y, false, tint);
+        }
+    }
+
+    fn ramp(&mut self, p: Pos, m: MaterialId) {
+        let Some((dx, dy)) = self.grid.slope(p) else {
+            return self.slab(p, m, true);
+        };
+        self.slab(p, m, false);
+        let (x, y, z) = (p.x as f32, p.z as f32 * LEVEL, p.y as f32);
+        let high = |cx: f32, cz: f32| {
+            let along = match (dx, dy) {
+                (1, _) => cx,
+                (-1, _) => 1.0 - cx,
+                (_, 1) => cz,
+                _ => 1.0 - cz,
+            };
+            y + along * LEVEL
+        };
+        let (layer, tint) = self.light(p, 1.0);
+        let corners = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        let face = corners.map(|[cx, cz]| ([x + cx, high(cx, cz), z + cz], [cx, cz], 0.92));
+        self.quad(layer, self.floor_tex(p, m), face, tint);
+        // The two flanks of the wedge, each seen from outside and in.
+        let flanks = if dx != 0 {
+            [[[0.0, 0.0], [1.0, 0.0]], [[1.0, 1.0], [0.0, 1.0]]]
+        } else {
+            [[[0.0, 1.0], [0.0, 0.0]], [[1.0, 0.0], [1.0, 1.0]]]
+        };
+        for [a, b] in flanks {
+            for [l, r] in [[a, b], [b, a]] {
+                let top = |c: [f32; 2]| [x + c[0], high(c[0], c[1]), z + c[1]];
+                let foot = |c: [f32; 2]| [x + c[0], y, z + c[1]];
+                let face = [
+                    (top(l), [0.0, 0.0], 0.7),
+                    (top(r), [1.0, 0.0], 0.7),
+                    (foot(r), [1.0, 1.0], 0.55),
+                    (foot(l), [0.0, 1.0], 0.55),
+                ];
+                self.quad(layer, Tex::Wall(m, 0), face, tint);
+            }
+        }
+    }
+
+    /// A stair: treads winding up round the tile, clear of the middle
+    /// where the climber goes.
+    fn stair(&mut self, p: Pos, m: MaterialId) {
+        // A landing at every level: an open shaft would look like a pit
+        // where the eye can in fact walk.
+        self.slab(p, m, true);
+        if self.grid.cell(p.up()).kind != Kind::Stair {
+            return;
+        }
+        let (layer, tint) = self.light(p, 1.0);
+        let (x, y, z) = (p.x as f32, p.z as f32 * LEVEL, p.y as f32);
+        const W: f32 = 0.3;
+        const C: f32 = 1.0 - W;
+        let ring = [
+            [0.0, 0.0],
+            [(1.0 - W) / 2.0, 0.0],
+            [C, 0.0],
+            [C, (1.0 - W) / 2.0],
+            [C, C],
+            [(1.0 - W) / 2.0, C],
+            [0.0, C],
+            [0.0, (1.0 - W) / 2.0],
+        ];
+        let tex = Tex::Wall(m, 0);
+        for (i, [ox, oz]) in ring.into_iter().enumerate() {
+            let top = y + (i + 1) as f32 * LEVEL / 8.0;
+            // As thick as it rises, so each step meets the next.
+            let under = top - LEVEL / 8.0;
+            let (a, b) = ([x + ox, under, z + oz], [x + ox + W, top, z + oz + W]);
+            self.sides(layer, tex, a, b, tint, 0.65, [true; 4]);
+            for (height, up, shade) in [(b[1], true, 1.35), (a[1], false, 0.45)] {
+                let lit = [tint[0] * shade, tint[1] * shade, tint[2] * shade, 1.0];
+                let north = [
+                    ([a[0], height, a[2]], [0.0, 0.0], 1.0),
+                    ([b[0], height, a[2]], [W, 0.0], 1.0),
+                ];
+                let south = [
+                    ([b[0], height, b[2]], [W, W], 1.0),
+                    ([a[0], height, b[2]], [0.0, W], 1.0),
+                ];
+                let face = if up {
+                    [north[0], north[1], south[0], south[1]]
+                } else {
+                    [north[1], north[0], south[1], south[0]]
+                };
+                self.quad(layer, tex, face, lit);
+            }
+        }
+    }
+
+    fn liquid(&mut self, p: Pos, tex: Tex, depth: f32, alpha: f32) {
+        let (_, mut tint) = self.light(p, 1.0);
+        if tex == Tex::Magma {
+            tint = [1.2, 1.2, 1.2, 1.0];
+        }
+        tint[3] = alpha;
+        let y = p.z as f32 * LEVEL + depth;
+        self.flat(Layer::Liquid, tex, p, y, true, tint);
+        self.flat(Layer::Liquid, tex, p, y, false, tint);
+    }
+
+    fn things(&mut self, p: Pos, cell: Cell) {
+        let things = cell.things;
+        if let Some(piece) = things.piece {
+            let (inset, height) = measure(piece);
+            let wood = Tex::Wall(material::WOOD, 0);
+            self.boxed(p, inset, height, Tex::Floor(material::WOOD), wood);
+            let y = p.z as f32 * LEVEL + height + 0.005;
+            let (layer, tint) = self.light(p, 1.0);
+            self.flat(layer, Tex::Piece(piece), p, y, true, tint);
+        }
+        if let Some(mech) = things.mech {
+            match mech.kind {
+                MechKind::Door => self.out.doors.push(p),
+                MechKind::Grate | MechKind::Floodgate if cell.blocked => {
+                    self.crossed(p, 1.0, 0.0, LEVEL, Tex::Mech(mech));
+                }
+                _ => {
+                    let y = p.z as f32 * LEVEL + 0.01;
+                    let (layer, tint) = self.light(p, 1.0);
+                    self.flat(layer, Tex::Mech(mech), p, y, true, tint);
+                }
+            }
+        }
+        if let Some(tree) = things.tree {
+            let wood = Tex::Wall(material::WOOD, 0);
+            let trunk = |b: &mut Self| b.boxed(p, 0.36, LEVEL, wood, wood);
+            match tree.part {
+                TreePart::Base | TreePart::Trunk => trunk(self),
+                TreePart::Crown => self.crossed(p, 2.2, -0.35, 1.85, Tex::Tree(tree)),
+                TreePart::Branch => self.crossed(p, 1.4, 0.0, LEVEL, Tex::Tree(tree)),
+                _ => self.crossed(p, 1.0, 0.0, 1.1, Tex::Tree(tree)),
+            }
+        }
+        if let Some(plant) = things.plant {
+            self.crossed(p, 0.7, 0.0, 0.7, Tex::Plant(plant));
+        }
+        if let Some(goods) = things.goods {
+            self.card(p, 0.7, Tex::Goods(goods));
+        }
+        if let Some(item) = things.item {
+            self.card(p, 0.6, Tex::Item(item));
+        }
+    }
+}
+
+/// How far in from the tile's edge and how high a piece of furniture is.
+fn measure(piece: Furniture) -> (f32, f32) {
+    match piece {
+        Furniture::Bed => (0.08, 0.32),
+        Furniture::Chair => (0.3, 0.4),
+        Furniture::Table => (0.1, 0.5),
+        Furniture::Bookcase => (0.06, 1.05),
+        Furniture::Workshop(_) | Furniture::Annex => (0.02, 0.55),
+        Furniture::Axle | Furniture::Gear | Furniture::Belt(_) | Furniture::Track => (0.05, 0.08),
+        _ => (0.15, 0.6),
+    }
+}
+
+/// A door's slab, standing on the floor with its middle at the origin, and
+/// spanning east to west or north to south.
+pub fn door(atlas: &mut Atlas, grid: &Grid, p: Pos) -> Quads {
+    let east_west = grid.cell(p.offset(-1, 0, 0)).solid() || grid.cell(p.offset(1, 0, 0)).solid();
+    let (hx, hz) = if east_west { (0.5, 0.08) } else { (0.08, 0.5) };
+    let mut b = Builder {
+        grid,
+        atlas,
+        out: ChunkMesh::default(),
+    };
+    let (_, tint) = b.light(p, 1.0);
+    let wood = Tex::Wall(material::WOOD, 0);
+    let top = [hx, LEVEL, hz];
+    b.sides(
+        Layer::Indoor,
+        wood,
+        [-hx, 0.0, -hz],
+        top,
+        tint,
+        0.8,
+        [true; 4],
+    );
+    std::mem::take(&mut b.out.layers[Layer::Indoor as usize])
+}
+
+pub fn build(grid: &Grid, atlas: &mut Atlas, (cx, cy, cz): (i32, i32, i32)) -> ChunkMesh {
+    let mut b = Builder {
+        grid,
+        atlas,
+        out: ChunkMesh::default(),
+    };
+    let span = |c: i32| c * CHUNK..(c + 1) * CHUNK;
+    for z in span(cz) {
+        for y in span(cy) {
+            for x in span(cx) {
+                let p = Pos::new(x, y, z);
+                let cell = grid.cell(p);
+                let m = cell.material;
+                match cell.kind {
+                    Kind::Hidden | Kind::Wall => b.solid(p, cell),
+                    Kind::Floor => b.slab(p, m, true),
+                    Kind::Ramp => b.ramp(p, m),
+                    Kind::Stair => b.stair(p, m),
+                    Kind::Liquid => {
+                        b.slab(p, m, true);
+                        b.liquid(p, Tex::Water, LEVEL * 0.8, 0.75);
+                    }
+                    Kind::Open => {}
+                }
+                if !cell.solid() {
+                    let deep = |d: u8| f32::from(d) / 7.0 * LEVEL * 0.8;
+                    if cell.things.water > 0 {
+                        b.liquid(p, Tex::Water, deep(cell.things.water), 0.7);
+                    }
+                    if cell.things.magma > 0 {
+                        b.liquid(p, Tex::Magma, deep(cell.things.magma), 1.0);
+                    }
+                    b.things(p, cell);
+                }
+            }
+        }
+    }
+    b.out
+}

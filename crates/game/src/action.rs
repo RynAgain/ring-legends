@@ -244,6 +244,8 @@ impl Chip {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Action {
+    /// Go into the selected citizen's eyes, or come back out.
+    FirstPerson,
     /// Opens a hub on the tab it was last on; closes it when it is open.
     Hub(Hub),
     /// A top bar chip: opens its panel.
@@ -889,6 +891,13 @@ pub(crate) fn dispatch(view: &mut View, sim: &mut Sim, action: Action) {
     }
     if action != Action::Menu {
         view.menu = false;
+    }
+    if action == Action::FirstPerson {
+        view.first_person = match view.first_person {
+            Some(_) => None,
+            None => view.selected,
+        };
+        return;
     }
     if let Action::GoLevel(z) = action {
         view.z = z.clamp(0, sim.world.map().size().2 - 1);

@@ -2026,6 +2026,7 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
         | Action::ClearBuildFind
         | Action::FortPhase(_)
         | Action::FortReset
+        | Action::FirstPerson
         | Action::Link(_) => return None,
     })
 }

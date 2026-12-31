@@ -1,0 +1,205 @@
+//! One picture holding every texture the fort needs, painted by the same
+//! art as the fort view.
+
+use crate::render::{Art, Decor, Goods, ItemLook, MechLook, PlantLook, PlotLook, Rgb, TreeLook};
+use sim::{Furniture, Map, MaterialId, Piece, Pos, Shape, Tile, material};
+use std::collections::HashMap;
+
+/// Pixels per texture edge.
+const PX: usize = 32;
+/// Textures along each edge of the atlas.
+const ACROSS: usize = 32;
+pub const SIDE: usize = PX * ACROSS;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Tex {
+    /// A floor under a roof.
+    Floor(MaterialId),
+    /// A floor under the sky.
+    Ground(MaterialId),
+    /// Rock or block, in one of a few paintings so no mark repeats tile
+    /// after tile.
+    Wall(MaterialId, u8),
+    Unknown,
+    Water,
+    Magma,
+    /// The shape of a thing alone, clear around it.
+    Piece(Furniture),
+    Site(Piece),
+    Tree(TreeLook),
+    Plant(PlantLook),
+    Goods(Goods),
+    Item(ItemLook),
+    Plot(PlotLook),
+    Mech(MechLook),
+}
+
+/// Which slot each texture has, given out as they are first asked for.
+#[derive(Default)]
+pub struct Atlas {
+    slots: HashMap<Tex, usize>,
+    order: Vec<Tex>,
+}
+
+impl Atlas {
+    pub fn slot(&mut self, tex: Tex) -> usize {
+        if let Some(&slot) = self.slots.get(&tex) {
+            return slot;
+        }
+        // Past the last slot everything draws as the first texture.
+        let slot = if self.order.len() < ACROSS * ACROSS {
+            self.order.push(tex);
+            self.order.len() - 1
+        } else {
+            0
+        };
+        self.slots.insert(tex, slot);
+        slot
+    }
+
+    pub fn len(&self) -> usize {
+        self.order.len()
+    }
+
+    /// Paints texture `slot`, if one has been asked for there, into its
+    /// place in `rgba`, [`SIDE`] square.
+    pub fn paint(&self, art: &dyn Art, slot: usize, rgba: &mut [u8]) {
+        let Some(&tex) = self.order.get(slot) else {
+            return;
+        };
+        let (ox, oy) = (slot % ACROSS * PX, slot / ACROSS * PX);
+        for (i, c) in paint(art, tex).iter().enumerate() {
+            let at = ((oy + i / PX) * SIDE + ox + i % PX) * 4;
+            rgba[at..at + 4].copy_from_slice(c);
+        }
+    }
+}
+
+/// The corners of `slot`, a hair inside it so no neighbour bleeds in: `u`
+/// runs from 0 to 1 and `v` from 0 at the top, both cut to `(u, v)`.
+pub fn uv(slot: usize, u: f32, v: f32) -> [f32; 2] {
+    let inset = 0.1 / PX as f32;
+    let at = |cell: usize, t: f32| {
+        (cell as f32 + inset + t.clamp(0.0, 1.0) * (1.0 - 2.0 * inset)) / ACROSS as f32
+    };
+    [at(slot % ACROSS, u), at(slot / ACROSS, v)]
+}
+
+/// Draws `decor` over `shape` of `m` in the middle of a patch of the same.
+fn painted(art: &dyn Art, shape: Shape, m: MaterialId, sky: bool, decor: Decor) -> Vec<Rgb> {
+    painted_at(art, Pos::new(8, 8, 8), shape, m, sky, decor)
+}
+
+/// As [`painted`], with the patch at `p`, which the art's grain depends on.
+fn painted_at(
+    art: &dyn Art,
+    p: Pos,
+    shape: Shape,
+    m: MaterialId,
+    sky: bool,
+    decor: Decor,
+) -> Vec<Rgb> {
+    let fill = Tile::new(material::STONE, Shape::Wall).with_revealed(true);
+    let mut map = Map::new(1, 1, 1, fill);
+    for dy in -1..=1 {
+        for dx in -1..=1 {
+            map.set(p.offset(dx, dy, 0), Tile::new(m, shape).with_revealed(true));
+            if sky {
+                for z in p.z + 1..16 {
+                    let air = Tile::new(material::AIR, Shape::Open).with_revealed(true);
+                    map.set(Pos::new(p.x + dx, p.y + dy, z), air);
+                }
+            }
+        }
+    }
+    let mut out = vec![[0; 3]; PX * PX];
+    art.paint(&map, decor, p, &mut out);
+    out
+}
+
+fn opaque(tile: Vec<Rgb>) -> Vec<[u8; 4]> {
+    tile.iter().map(|&[r, g, b]| [r, g, b, 255]).collect()
+}
+
+/// The pixels `decor` paints outright: those that come out alike over two
+/// different floors, so shadows and the floor itself are left clear.
+fn cut_out(art: &dyn Art, decor: Decor) -> Vec<[u8; 4]> {
+    let over = |m| painted(art, Shape::Floor, m, false, decor);
+    let (a, b) = (over(material::SOIL), over(material::BLOCK));
+    a.iter()
+        .zip(&b)
+        .map(|(&[r, g, bl], &other)| {
+            let kept = [r, g, bl] == other;
+            [r, g, bl, if kept { 255 } else { 0 }]
+        })
+        .collect()
+}
+
+fn paint(art: &dyn Art, tex: Tex) -> Vec<[u8; 4]> {
+    let none = Decor::default();
+    let with = |set: Decor| cut_out(art, set);
+    let flat = |shape, m, sky, decor| opaque(painted(art, shape, m, sky, decor));
+    match tex {
+        Tex::Floor(m) => flat(Shape::Floor, m, false, none),
+        Tex::Ground(m) => flat(Shape::Floor, m, true, none),
+        Tex::Wall(m, variant) => {
+            let p = Pos::new(8 + i32::from(variant), 8, 8);
+            opaque(painted_at(art, p, Shape::Wall, m, false, none))
+        }
+        Tex::Water => flat(Shape::Liquid, material::WATER, false, none),
+        Tex::Magma => flat(
+            Shape::Floor,
+            material::STONE,
+            false,
+            Decor { magma: 7, ..none },
+        ),
+        Tex::Unknown => {
+            let map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
+            let mut out = vec![[0; 3]; PX * PX];
+            art.paint(&map, none, Pos::new(8, 8, 8), &mut out);
+            opaque(out)
+        }
+        Tex::Piece(piece) => with(Decor {
+            piece: Some(piece),
+            ..none
+        }),
+        Tex::Site(site) => flat(
+            Shape::Floor,
+            material::STONE,
+            false,
+            Decor {
+                site: Some(site),
+                ..none
+            },
+        ),
+        Tex::Tree(tree) => with(Decor {
+            tree: Some(tree),
+            ..none
+        }),
+        Tex::Plant(plant) => with(Decor {
+            plant: Some(plant),
+            ..none
+        }),
+        Tex::Goods(goods) => with(Decor {
+            goods: Some(goods),
+            ..none
+        }),
+        Tex::Item(item) => with(Decor {
+            item: Some(item),
+            ..none
+        }),
+        Tex::Plot(plot) => flat(
+            Shape::Floor,
+            material::SOIL,
+            false,
+            Decor {
+                plot: Some(plot),
+                ..none
+            },
+        ),
+        Tex::Mech(mech) => with(Decor {
+            mech: Some(mech),
+            ..none
+        }),
+    }
+}

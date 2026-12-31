@@ -28,6 +28,8 @@ pub(crate) struct View {
     pub(crate) well_up: u8,
     pub(crate) well_down: u8,
     pub(crate) selected: Option<CitizenId>,
+    /// Whose eyes the player is looking through, if anyone's.
+    pub(crate) first_person: Option<CitizenId>,
     /// The camera keeps on the selected citizen.
     pub(crate) follow: bool,
     pub(crate) pointer_on_ui: bool,
@@ -671,6 +673,8 @@ impl View {
             Action::TurnRight => self.rot = (self.rot + 1) % 4,
             Action::CycleOverlay => self.overlay = self.overlay.next(),
             Action::Menu => self.menu = !self.menu,
+            // `dispatch` takes it, needing the sim.
+            Action::FirstPerson => {}
             Action::CloseCard => {
                 self.selected = None;
                 self.units.tracked = None;
@@ -1477,6 +1481,7 @@ impl View {
             | Action::AutoReject(_)
             | Action::AutoAcceptAll
             | Action::AutoUndo(_)
+            | Action::FirstPerson
             | Action::CycleDifficulty
             | Action::Chip(_)
             | Action::TogglePauseThreats => false,
