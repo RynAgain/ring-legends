@@ -2640,6 +2640,42 @@ mod tests {
     }
 
     #[test]
+    fn stone_already_claimed_cannot_finish_a_batch_from_the_input_tiles() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        let pile = at(6, 3);
+        stone_bed_bench(&mut w, p, 0, 0);
+        w.drop_goods(pile, material::GRANITE, 3);
+        let recipe = w.workshops[&p].recipe();
+        let region = region_of(&w, pile);
+        let finishes = |w: &World| {
+            let tiles = BTreeSet::from([pile]);
+            w.finishing(Some(&tiles), region, recipe, &BTreeMap::new())
+        };
+        assert_eq!(finishes(&w), BTreeSet::from([material::GRANITE]));
+        w.piles.get_mut(&pile).unwrap().reserved = 1;
+        assert!(finishes(&w).is_empty());
+    }
+
+    #[test]
+    fn a_crafter_at_the_bench_goes_on_with_other_stone_once_its_own_is_gone() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        stone_bed_bench(&mut w, p, 1, material::GRANITE);
+        w.drop_goods(at(20, 5), material::STONE, 5);
+        let c = crafter(&mut w, 10, 5, 0);
+        w.citizens.get_mut(c).unwrap().craft = Some(Craft {
+            shop: p,
+            fetch: None,
+            barrel: None,
+            writing: false,
+        });
+        w.work_craft(c);
+        let fetch = w.citizens.get(c).unwrap().craft.and_then(|k| k.fetch);
+        assert_eq!(fetch.map(|f| f.material), Some(material::STONE));
+    }
+
+    #[test]
     fn stone_given_back_in_a_pass_can_be_fetched_by_the_next_bench() {
         let mut w = testkit::hall();
         let (first, next) = (at(10, 5), at(14, 5));

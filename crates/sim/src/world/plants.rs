@@ -960,4 +960,18 @@ mod tests {
         assert_eq!(w.plants[&at(5, 5)].rest, REGROW_DAYS);
         assert_eq!(w.piles[&at(5, 5)].amount, BERRIES_PER_PICK);
     }
+
+    #[test]
+    fn mushrooms_come_up_somewhere_else_every_time() {
+        let came_up: std::collections::BTreeSet<Vec<Pos>> = (0..1024)
+            .map(|tick| {
+                let mut w = underground();
+                w.caverns_found[1] = true;
+                w.tick = tick;
+                w.sprout_mushrooms();
+                w.plants.keys().copied().collect()
+            })
+            .collect();
+        assert!(came_up.len() > 64, "{}", came_up.len());
+    }
 }

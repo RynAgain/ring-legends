@@ -473,6 +473,28 @@ mod tests {
     }
 
     #[test]
+    fn a_couple_seldom_conceives_on_any_one_day() {
+        // A year of chances is spread over its days, so hundred single
+        // days give a handful of pregnancies, not dozens.
+        let conceived = (0..100u64)
+            .filter(|&seed| {
+                let towns = [(Folk::Men, crate::Allegiance::Independent)];
+                let mut w = crate::world::testkit::hall();
+                w.people = crate::Register::genesis(5, &towns).0;
+                for p in 0..2 {
+                    w.add_citizen(Pos::new(p as i32, 0, 10), Some(p));
+                }
+                w.people.pair(0, 1);
+                w.live_together(&mut Rng::mixed(seed));
+                w.events
+                    .iter()
+                    .any(|e| matches!(e, Event::Conceived { .. }))
+            })
+            .count();
+        assert!(conceived < 10, "{conceived}");
+    }
+
+    #[test]
     fn colony_orcs_and_wildblood_conceive_only_while_men_outnumber_them() {
         let conceives = |folk: Folk, men: usize| {
             let mut towns = vec![(folk, crate::Allegiance::Independent)];

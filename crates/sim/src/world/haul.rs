@@ -1013,7 +1013,7 @@ impl World {
 mod tests {
     use super::*;
     use crate::world::testkit::{self, Z};
-    use crate::{Area, Command, Furniture, Shape, Tile, material};
+    use crate::{ASSIGN_PERIOD, Area, Command, Furniture, Shape, Tile, material};
 
     /// A hall with a burrow over the east end and a citizen at `home`.
     fn walled_in_waiter(home: Pos) -> (World, CitizenId) {
@@ -1227,5 +1227,26 @@ mod tests {
         w.assign_hauls();
         assert_eq!(w.citizens.get(cid).unwrap().haul.unwrap().from, free);
         assert_eq!(search_runs(&mut w), 2);
+    }
+
+    #[test]
+    fn each_pass_starts_one_pile_further_on() {
+        let piles: Vec<Pos> = (0..4).map(|i| Pos::new(10 + 3 * i, 8, Z)).collect();
+        for pass in 0..4 {
+            let mut w = testkit::hall();
+            let cid = testkit::citizen(&mut w, 2, 2);
+            w.submit(Command::SetStockpile {
+                area: Area::single(Pos::new(30, 2, Z)),
+                on: true,
+            });
+            w.apply_pending();
+            for &p in &piles {
+                w.drop_goods(p, material::STONE, 1);
+            }
+            w.tick = pass * ASSIGN_PERIOD;
+            w.assign_hauls();
+            let trip = w.citizens.get(cid).unwrap().haul.expect("a trip");
+            assert_eq!(trip.from, piles[pass as usize], "pass {pass}");
+        }
     }
 }

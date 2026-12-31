@@ -1150,6 +1150,45 @@ mod tests {
     }
 
     #[test]
+    fn felling_looks_across_the_whole_window_on_a_wide_map() {
+        const SURFACE: i32 = 10;
+        let mut map = crate::Map::layered(6, 6, 1, SURFACE, &mut crate::Rng::new(3));
+        let mid = Pos::new(50, 50, SURFACE);
+        map.reveal_from([mid]);
+        let mut w = World::new(map);
+        w.apply(Command::SpawnCitizen { at: mid });
+        let tree = crate::world::trees::Tree {
+            growth: crate::GROWN_AT,
+            marked: false,
+            feller: None,
+        };
+        w.trees.insert(mid.offset(8, 3, 0), tree);
+        let core = w.colony_core().expect("a colony");
+        let want = fewest_trees(&w, core).expect("a box round the tree");
+        assert!(w.clear_for_bedroom(core).is_some());
+        assert_eq!(want, vec![mid.offset(8, 3, 0)]);
+    }
+
+    #[test]
+    fn no_bedroom_is_cleared_on_ground_no_citizen_can_reach() {
+        let mut w = hall();
+        for y in 0..16 {
+            let wall = crate::Tile::new(crate::material::STONE, Shape::Wall);
+            w.map.set(Pos::new(20, y, Z), wall);
+        }
+        w.reach.rebuild(&w.map);
+        citizen(&mut w, 2, 2);
+        let tree = crate::world::trees::Tree {
+            growth: crate::GROWN_AT,
+            marked: false,
+            feller: None,
+        };
+        w.trees.insert(Pos::new(30, 8, Z), tree);
+        let core = w.colony_core().expect("a colony");
+        assert!(w.clear_for_bedroom(core).is_none());
+    }
+
+    #[test]
     fn felling_picks_the_same_trees_as_checking_every_box_afresh() {
         let mut found = 0;
         for seed in 0..40u64 {
@@ -1652,6 +1691,24 @@ mod tests {
         w.tick = due(AutoPart::Layout);
         w.run_auto_fort();
         assert_eq!(advice_of(&w), vec![AutoPart::Mining]);
+    }
+
+    #[test]
+    fn a_placed_fort_plan_takes_the_layout_advice_and_no_other() {
+        const SURFACE: i32 = 20;
+        let mut map = crate::Map::layered(3, 3, 2, SURFACE, &mut crate::Rng::new(3));
+        let mid = Pos::new(crate::CHUNK, crate::CHUNK, SURFACE);
+        map.reveal_from([mid]);
+        let mut w = World::new(map);
+        w.apply(Command::SpawnCitizen { at: mid });
+        w.apply(Command::PlaceFortPhase { phase: 0 });
+        assert!(w.fort_has_plan());
+        level(&mut w, AutoPart::Layout, 1);
+        stale(&mut w, &[AutoPart::Layout, AutoPart::Mining]);
+        w.tick = due(AutoPart::Layout);
+        w.run_auto_fort();
+        assert_eq!(advice_of(&w), vec![AutoPart::Mining]);
+        assert!(w.autofort.layout_scan.is_none(), "no rooms of its own");
     }
 
     #[test]

@@ -3754,4 +3754,55 @@ mod tests {
         }
         assert!(r.people.iter().all(|p| !p.ear_child()));
     }
+
+    /// Orcs and men, `n` of each living.
+    fn orcs_and_men_in_equal_numbers() -> (Register, Rng, usize) {
+        // Orc towns come last, so the men's children are born first.
+        let mut towns = vec![(Folk::Men, Allegiance::Independent); 6];
+        towns.extend([(Folk::Orc, Allegiance::Independent); 6]);
+        let (mut reg, rng) = Register::genesis(5, &towns);
+        let of = |reg: &Register, folk: Folk| -> Vec<PersonId> {
+            let living = reg.living().into_iter();
+            living.filter(|&id| reg.get(id).folk == folk).collect()
+        };
+        let n = of(&reg, Folk::Orc).len().min(of(&reg, Folk::Men).len());
+        for folk in [Folk::Orc, Folk::Men] {
+            for id in of(&reg, folk).split_off(n) {
+                reg.end(id, Gone::Died);
+            }
+        }
+        (reg, rng, n)
+    }
+
+    #[test]
+    fn a_world_with_an_orc_for_every_man_can_hold_no_more() {
+        let (reg, _, n) = orcs_and_men_in_equal_numbers();
+        assert!(n > 0);
+        let living = reg.living().into_iter();
+        let mut orcs = living.filter(|&id| reg.get(id).folk == Folk::Orc);
+        assert!(reg.past_cap(orcs.next().unwrap()));
+    }
+
+    #[test]
+    fn a_years_newborns_count_toward_the_orc_cap_at_once() {
+        let (mut reg, mut rng, _) = orcs_and_men_in_equal_numbers();
+        let start = reg.len();
+        reg.pass_year(&mut rng, &[], &[]);
+        let born = |folk: Folk| {
+            reg.people[start..]
+                .iter()
+                .filter(|p| p.folk == folk)
+                .count()
+        };
+        let living = |folks: &[Folk]| {
+            let alive = reg.living().into_iter();
+            alive
+                .filter(|&id| folks.contains(&reg.get(id).folk))
+                .count()
+        };
+        // Men born this year make room for orcs born this year, and the
+        // orcs fill that room and no more.
+        assert!(born(Folk::Orc) > 0);
+        assert_eq!(living(&[Folk::Orc]), living(&[Folk::Men, Folk::Elf]));
+    }
 }
