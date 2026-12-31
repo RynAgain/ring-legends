@@ -13,8 +13,9 @@ use std::time::{Duration, Instant};
 
 use super::atlas::Atlas;
 use super::mesh;
-use super::scene::{Grid, Kind};
-use super::view::Session;
+use super::mesh::Layer;
+use super::scene::{Grid, Kind, LEVEL};
+use super::view::{Door, Session, bevy_mesh};
 use super::walk::Eye;
 use sim::Pos;
 
@@ -352,6 +353,33 @@ fn pictures_of_the_saved_fort() {
         .expect("a corridor");
     walk.picture(from, ahead(from, way, 5), -0.05, "corridor.png");
 
+    // An open door. No door of the save stands in a doorway, so one is
+    // hung across the corridor for this picture and taken down again.
+    let at = from.offset(way.0 * 2, way.1 * 2, 0);
+    let door = {
+        let world = walk.app.world_mut();
+        let slab = world.resource_scope(|_, mut s: Mut<Session>| {
+            let s = &mut *s;
+            mesh::door(&mut s.atlas, &s.grid, at)
+        });
+        let mesh = world.resource_mut::<Assets<Mesh>>().add(bevy_mesh(slab));
+        let s = world.resource::<Session>();
+        let material = s.materials[Layer::Indoor as usize].clone();
+        let jamb = mesh::jamb(&s.grid, at);
+        let place = Transform::from_xyz(at.x as f32 + 0.5, at.z as f32 * LEVEL, at.y as f32 + 0.5);
+        world
+            .spawn((
+                Mesh3d(mesh),
+                MeshMaterial3d(material),
+                place,
+                Door(at, jamb),
+            ))
+            .id()
+    };
+    let near = from.offset(way.0, way.1, 0);
+    walk.picture(near, ahead(near, way, 3), -0.1, "door_open.png");
+    walk.app.world_mut().despawn(door);
+
     // A stair, from two tiles off.
     let stair = places(&grid)
         .filter(|&p| grid.cell(p).kind == Kind::Stair && grid.cell(p.up()).kind == Kind::Stair)
@@ -399,6 +427,36 @@ fn pictures_of_the_saved_fort() {
     walk.picture(ground, ahead(ground, way, 6), 0.05, "trees_darkest.png");
     walk.hour(sim::DAY_TICKS / 6);
     walk.picture(ground, ahead(ground, way, 6), 0.05, "trees_dusk.png");
+
+    // Loose things under the sky at midnight. The save has none, so some
+    // are laid on the open ground a little before it, on this copy.
+    walk.hour(sim::DAY_TICKS - 12);
+    {
+        let mut sim = walk.app.world_mut().resource_mut::<crate::Sim>();
+        for (i, kind) in [
+            sim::ItemKind::Chair,
+            sim::ItemKind::Barrel,
+            sim::ItemKind::Pick,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for aside in [-1, 0, 1] {
+                let n = 2 + i as i32;
+                let at = ground.offset(way.0 * n - way.1 * aside, way.1 * n + way.0 * aside, 0);
+                sim.world.submit(sim::Command::AddItem {
+                    at,
+                    kind,
+                    material: sim::material::WOOD,
+                });
+            }
+        }
+        sim.world.step();
+    }
+    walk.hour(0);
+    walk.picture(ground, ahead(ground, way, 3), -0.4, "items_darkest.png");
+    walk.hour(sim::DAY_TICKS / 2);
+    walk.picture(ground, ahead(ground, way, 3), -0.4, "items_day.png");
 
     // The thickest roofed crowd of the next few days.
     let mut best = (0, 0, Pos::new(0, 0, 0));

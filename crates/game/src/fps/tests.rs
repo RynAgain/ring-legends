@@ -1,8 +1,9 @@
 use super::atlas::Atlas;
 use super::cards::{Side, facing, side, turn_round};
 use super::mesh::{self, ChunkMesh};
+use super::scene::LEVEL;
 use super::scene::{Grid, Kind};
-use super::view::Session;
+use super::view::{Door, Session, outdoor_colour, sky_step};
 use super::walk::Eye;
 use crate::action::{Action, dispatch};
 use crate::render::Decor;
@@ -12,6 +13,7 @@ use crate::{Screen, Sim};
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::state::app::StatesPlugin;
+use bevy::time::TimeUpdateStrategy;
 use bevy::window::{CursorGrabMode, CursorOptions};
 use sim::{Folk, Map, MaterialId, Pos, Shape, Tile, material};
 
@@ -497,4 +499,104 @@ fn news_that_pauses_brings_the_player_back() {
     app.world_mut().resource_mut::<View>().status = Some("Paused: a raid".into());
     app.update();
     assert!(!inside(&app));
+}
+
+/// Steps the fort until the sky is a few steps on.
+fn later(app: &mut App) -> u8 {
+    let mut sim = app.world_mut().resource_mut::<Sim>();
+    let from = sky_step(sim.world.tick());
+    while sky_step(sim.world.tick()).abs_diff(from) < 8 {
+        sim.world.step();
+    }
+    let day = sky_step(sim.world.tick());
+    app.update();
+    day
+}
+
+#[test]
+fn loose_things_under_the_sky_follow_the_hour_and_keep_their_picture() {
+    let (mut app, ..) = app();
+    // Into the entering frame only, so the day has yet to be set.
+    press(&mut app, Action::FirstPerson);
+    app.update();
+    let first = app.world().resource::<Session>().still.clone();
+    assert!(first.keys().any(|k| k.1), "nothing lies under the sky");
+    for _ in 0..100 {
+        app.update();
+    }
+    // A thing under a roof, which the hour leaves alone.
+    let dim = Color::srgb(0.85, 0.85, 0.85);
+    let roofed = app
+        .world_mut()
+        .resource_mut::<Assets<StandardMaterial>>()
+        .add(StandardMaterial::from_color(dim));
+    app.world_mut()
+        .resource_mut::<Session>()
+        .still
+        .insert((URect::default(), false), roofed.clone());
+    let day = later(&mut app);
+    let session = app.world().resource::<Session>();
+    let materials = app.world().resource::<Assets<StandardMaterial>>();
+    let images = app.world().resource::<Assets<Image>>();
+    assert_eq!(materials.get(&roofed).expect("kept").base_color, dim);
+    for (&(rect, outdoor), handle) in &first {
+        assert_eq!(session.still[&(rect, outdoor)], *handle);
+        let material = materials.get(handle).expect("kept");
+        if outdoor {
+            assert_eq!(material.base_color, outdoor_colour(day));
+        }
+        let texture = material.base_color_texture.as_ref().expect("textured");
+        let picture = images.get(texture).expect("the atlas");
+        // Bevy writes later paint into the texture the material holds.
+        use bevy::render::render_resource::TextureUsages;
+        let usage = picture.texture_descriptor.usage;
+        assert!(usage.contains(TextureUsages::COPY_DST));
+        let (side, data) = (picture.width(), picture.data.as_ref().expect("kept"));
+        let painted = (rect.min.y..rect.max.y)
+            .flat_map(|y| (rect.min.x..rect.max.x).map(move |x| (y * side + x) as usize))
+            .any(|i| data[i * 4 + 3] > 0);
+        assert!(painted, "blank slot {rect:?}");
+    }
+}
+
+#[test]
+fn an_open_door_stays_in_its_own_tile_and_level() {
+    let (mut app, ..) = app();
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(
+        std::time::Duration::from_millis(50),
+    ));
+    enter(&mut app);
+    let p = app.world().resource::<Session>().eye.tile();
+    for (side, jamb) in [
+        ((-1, 0), Vec3::NEG_X),
+        ((1, 0), Vec3::X),
+        ((0, -1), Vec3::NEG_Z),
+    ] {
+        let mut map = rock();
+        set(&mut map, 2, 2, Z, Shape::Floor);
+        for (x, y) in [(1, 2), (3, 2), (2, 1), (2, 3)] {
+            set(&mut map, x, y, Z, Shape::Floor);
+        }
+        set(&mut map, 2 + side.0, 2 + side.1, Z, Shape::Wall);
+        let slab_at = Pos::new(2, 2, Z);
+        assert_eq!(mesh::jamb(&grid(&map), slab_at), jamb);
+        let slab = mesh::door(&mut Atlas::default(), &grid(&map), slab_at);
+        let shut = Vec3::new(p.x as f32 + 0.5, p.z as f32 * LEVEL, p.y as f32 + 0.5);
+        let door = app
+            .world_mut()
+            .spawn((Door(p, jamb), Transform::from_translation(shut)))
+            .id();
+        for _ in 0..20 {
+            app.update();
+        }
+        let open = *app.world().get::<Transform>(door).expect("a door");
+        let width = open.scale.dot(jamb.abs());
+        assert!(width < 0.2, "did not open: {width}");
+        for &at in &slab.positions {
+            let at = open.transform_point(Vec3::from(at)) - shut;
+            assert!((0.0..=LEVEL + 1e-4).contains(&at.y), "{at}");
+            assert!(at.x.abs() <= 0.5 + 1e-4 && at.z.abs() <= 0.5 + 1e-4, "{at}");
+        }
+        app.world_mut().despawn(door);
+    }
 }

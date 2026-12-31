@@ -3,6 +3,7 @@
 
 use super::atlas::{Atlas, Tex, uv};
 use super::scene::{Cell, Grid, Kind, LEVEL};
+use bevy::math::Vec3;
 use sim::{CHUNK, Furniture, MaterialId, MechKind, Pos, TreePart, material};
 
 /// Which material a face is drawn with.
@@ -454,10 +455,21 @@ fn measure(piece: Furniture) -> (f32, f32) {
     }
 }
 
+/// Toward the side a door draws back to: a solid one, where there is one.
+pub fn jamb(grid: &Grid, p: Pos) -> Vec3 {
+    let solid = |dx, dy| grid.cell(p.offset(dx, dy, 0)).solid();
+    match (solid(-1, 0), solid(1, 0)) {
+        (true, _) => Vec3::NEG_X,
+        (false, true) => Vec3::X,
+        _ if solid(0, -1) => Vec3::NEG_Z,
+        _ => Vec3::Z,
+    }
+}
+
 /// A door's slab, standing on the floor with its middle at the origin, and
 /// spanning east to west or north to south.
 pub fn door(atlas: &mut Atlas, grid: &Grid, p: Pos) -> Quads {
-    let east_west = grid.cell(p.offset(-1, 0, 0)).solid() || grid.cell(p.offset(1, 0, 0)).solid();
+    let east_west = jamb(grid, p).x != 0.0;
     let (hx, hz) = if east_west { (0.5, 0.08) } else { (0.08, 0.5) };
     let mut b = Builder {
         grid,

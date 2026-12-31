@@ -86,15 +86,18 @@ pub(super) struct Session {
     /// The button that was pressed on the fort, while still held.
     held: Option<MouseButton>,
     art: Box<dyn Art + Send + Sync>,
-    atlas: Atlas,
+    pub(super) atlas: Atlas,
     painted: usize,
     /// Whether the eye's camera has taken over from the fort's.
     pub(super) shown: bool,
     picture: Handle<Image>,
     /// One for each [`Layer`].
-    materials: [Handle<StandardMaterial>; 3],
+    pub(super) materials: [Handle<StandardMaterial>; 3],
     card: Handle<Mesh>,
+    /// Creatures' materials, asked for anew each frame.
     cards: HashMap<CardKey, Handle<StandardMaterial>>,
+    /// Loose things' materials, by their slot and whether under the sky.
+    pub(super) still: HashMap<(URect, bool), Handle<StandardMaterial>>,
     backs: Backs,
     /// The card standing for each of the fort view's sprites.
     standing: HashMap<Entity, Entity>,
@@ -121,8 +124,9 @@ struct Turns;
 #[derive(Component)]
 struct Standing;
 
+/// A door's tile, and the jamb it draws back to.
 #[derive(Component)]
-struct Door(Pos);
+pub(super) struct Door(pub(super) Pos, pub(super) Vec3);
 
 fn adult(world: &World, id: CitizenId) -> bool {
     world.citizens().contains(id)
@@ -387,6 +391,7 @@ fn start(commands: &mut Commands, sim: &Sim, who: CitizenId, stores: &mut Stores
         materials,
         card: stores.meshes.add(Rectangle::new(1.0, 1.0)),
         cards: HashMap::new(),
+        still: HashMap::new(),
         backs: Backs::default(),
         standing: HashMap::new(),
         chunks: HashMap::new(),
@@ -533,7 +538,7 @@ fn refresh(sim: Res<Sim>, session: Option<ResMut<Session>>) {
     read_level(world, &mut session.grid, z, &mut session.dirty);
 }
 
-fn bevy_mesh(quads: Quads) -> Mesh {
+pub(super) fn bevy_mesh(quads: Quads) -> Mesh {
     Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::default(),
@@ -583,6 +588,12 @@ fn shade(tint: Color, layer: Layer, day: u8) -> [u8; 4] {
     };
     let [r, g, b, a] = tint.to_srgba().to_f32_array();
     [r * light, g * light, b * light, a].map(|c| (c.clamp(0.0, 1.0) * 255.0) as u8)
+}
+
+/// What everything under the sky is tinted by.
+pub(super) fn outdoor_colour(day: u8) -> Color {
+    let light = daylight(day);
+    Color::srgb(light, light, (light + 0.08).min(1.0))
 }
 
 fn daylight(day: u8) -> f32 {
@@ -640,15 +651,27 @@ fn draw(mut commands: Commands, session: Option<ResMut<Session>>, mut stores: St
                     .round()
                     .as_uvec2()
             };
-            let material = card_material(
-                &mut session.cards,
-                &mut stores.materials,
-                &session.picture,
-                side,
-                URect::from_corners(corner(0.0, 0.0), corner(1.0, 1.0)),
-                false,
-                shade(Color::WHITE, card.layer, session.day),
-            );
+            let rect = URect::from_corners(corner(0.0, 0.0), corner(1.0, 1.0));
+            let outdoor = card.layer == Layer::Outdoor;
+            let material = session
+                .still
+                .entry((rect, outdoor))
+                .or_insert_with(|| {
+                    stores.materials.add(StandardMaterial {
+                        base_color: if outdoor {
+                            outdoor_colour(session.day)
+                        } else {
+                            Color::srgb(0.85, 0.85, 0.85)
+                        },
+                        base_color_texture: Some(session.picture.clone()),
+                        uv_transform: frame(rect, side, false),
+                        unlit: true,
+                        cull_mode: None,
+                        alpha_mode: AlphaMode::Mask(0.5),
+                        ..default()
+                    })
+                })
+                .clone();
             let [x, y, z] = card.at;
             drawn.push(
                 commands
@@ -670,7 +693,13 @@ fn draw(mut commands: Commands, session: Option<ResMut<Session>>, mut stores: St
             let at = Transform::from_xyz(p.x as f32 + 0.5, p.z as f32 * LEVEL, p.y as f32 + 0.5);
             drawn.push(
                 commands
-                    .spawn((Mesh3d(mesh), MeshMaterial3d(material), at, Door(p), Scenery))
+                    .spawn((
+                        Mesh3d(mesh),
+                        MeshMaterial3d(material),
+                        at,
+                        Door(p, mesh::jamb(&session.grid, p)),
+                        Scenery,
+                    ))
                     .id(),
             );
         }
@@ -699,13 +728,6 @@ fn paint(session: Option<ResMut<Session>>, mut stores: Stores) {
             session.atlas.paint(&*session.art, session.painted, data);
             session.painted += 1;
         }
-    }
-    // The materials hold the old upload until they are touched.
-    for material in session.materials.iter() {
-        stores.materials.get_mut(material);
-    }
-    for material in session.cards.values() {
-        stores.materials.get_mut(material);
     }
 }
 
@@ -876,7 +898,8 @@ fn creatures(
     }
 }
 
-/// A door slides up out of the way of whoever comes to it, unless shut.
+/// A door draws back to its jamb for whoever comes to it, unless shut.
+/// It stays inside its own tile, clear of the floor above.
 fn doors(
     time: Res<Time>,
     session: Option<Res<Session>>,
@@ -886,7 +909,7 @@ fn doors(
     let Some(session) = session else {
         return;
     };
-    for (&Door(p), mut transform) in &mut doors {
+    for (&Door(p, jamb), mut transform) in &mut doors {
         let near =
             |x: i32, y: i32, z: i32| z == p.z && (x - p.x).abs() <= 1 && (y - p.y).abs() <= 1;
         let eye = Vec2::new(session.eye.x, session.eye.y);
@@ -896,10 +919,14 @@ fn doors(
                 .iter()
                 .any(|g| near(g.tile().x, g.tile().y, g.tile().z));
         let open = by && !session.grid.cell(p).blocked;
-        let floor = p.z as f32 * LEVEL;
-        let up = if open { LEVEL * 0.93 } else { 0.0 };
+        let along = jamb.abs();
+        let width = transform.scale.dot(along);
         let step = 4.0 * time.delta_secs().min(0.1);
-        transform.translation.y += (floor + up - transform.translation.y).clamp(-step, step);
+        let goal: f32 = if open { 0.12 } else { 1.0 };
+        let width = width + (goal - width).clamp(-step, step);
+        let shut = Vec3::new(p.x as f32 + 0.5, p.z as f32 * LEVEL, p.y as f32 + 0.5);
+        transform.scale = Vec3::ONE + along * (width - 1.0);
+        transform.translation = shut + jamb * (1.0 - width) / 2.0;
     }
 }
 
@@ -920,10 +947,14 @@ fn light(
     if changed {
         session.cards.clear();
     }
-    if let Some(mut outdoor) = materials.get_mut(&session.materials[Layer::Outdoor as usize]) {
-        let white = Color::srgb(light, light, (light + 0.08).min(1.0));
-        if outdoor.base_color != white {
-            outdoor.base_color = white;
+    let white = outdoor_colour(day);
+    let loose = session.still.iter().filter(|((_, outdoor), _)| *outdoor);
+    let cards = loose.filter(|_| changed).map(|(_, material)| material);
+    for handle in cards.chain([&session.materials[Layer::Outdoor as usize]]) {
+        if let Some(mut material) = materials.get_mut(handle)
+            && material.base_color != white
+        {
+            material.base_color = white;
         }
     }
     let Ok((mut camera, mut fog)) = camera.get_mut(session.camera) else {
