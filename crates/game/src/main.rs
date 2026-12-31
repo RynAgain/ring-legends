@@ -3423,6 +3423,23 @@ mod tests {
         panic!("no room for a workshop");
     }
 
+    /// A stockpile tile laid a little way from the workshop, on the first
+    /// spot that can hold one.
+    fn stockpile_beside(sim: &mut Sim, at: Pos) -> Pos {
+        for (dx, dy) in [(0, 2), (2, 0), (0, -2), (-2, 0), (2, 2), (-2, -2)] {
+            let tile = at.offset(dx, dy, 0);
+            sim.world.submit(Command::SetStockpile {
+                area: Area::single(tile),
+                on: true,
+            });
+            sim.world.apply_pending();
+            if sim.world.stockpile().contains(&tile) {
+                return tile;
+            }
+        }
+        panic!("no room for a stockpile");
+    }
+
     /// Opens the workshop's page by clicking it on the map.
     fn open_shop_page(sim: &mut Sim, view: &mut View, at: Pos) {
         view.hover = Some(at);
@@ -4759,13 +4776,7 @@ mod tests {
         let mut sim = world_sim();
         let mut view = test_view();
         let at = place_shop(&mut sim, WorkshopKind::Stonecutter);
-        let tile = at.offset(0, 2, 0);
-        sim.world.submit(Command::SetStockpile {
-            area: Area::single(tile),
-            on: true,
-        });
-        sim.world.apply_pending();
-        assert!(sim.world.stockpile().contains(&tile));
+        let tile = stockpile_beside(&mut sim, at);
         open_shop_page(&mut sim, &mut view, at);
         for (label, link) in [("Input from", Link::TakeFrom), ("Product to", Link::GiveTo)] {
             click_line(&mut sim, &mut view, label);
@@ -5076,12 +5087,7 @@ mod tests {
         let mut sim = world_sim();
         let mut view = test_view();
         let at = place_shop(&mut sim, WorkshopKind::Forge);
-        let tile = at.offset(0, 2, 0);
-        sim.world.submit(Command::SetStockpile {
-            area: Area::single(tile),
-            on: true,
-        });
-        sim.world.apply_pending();
+        let tile = stockpile_beside(&mut sim, at);
         open_shop_page(&mut sim, &mut view, at);
         for p in [at, tile] {
             view.hover = Some(p);

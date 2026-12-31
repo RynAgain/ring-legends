@@ -38,6 +38,7 @@ mod settlement;
 mod skills;
 mod stamp;
 mod store;
+mod surface;
 mod territory;
 mod tile;
 mod treaty;
@@ -109,6 +110,7 @@ pub use settlement::{
 pub use skills::{LABORS, MAX_LEVEL, Skills, labor_index, shift_roll, slowness, trade, work_ticks};
 pub use stamp::{Cell, Stamp, misfit};
 pub use store::{Id, Store};
+pub use surface::{Column, REGION_CHUNKS, REGION_TILES, Square, Surface, middle_corner};
 pub use tile::{MaterialId, Shape, Tile, material};
 pub use treaty::{ColonyWar, ExportRequest, TermsReply, Treaty, TreatyKind, Tributary};
 pub use world::TEACH_PERIOD;

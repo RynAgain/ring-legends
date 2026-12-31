@@ -1,16 +1,15 @@
 //! The ground of a play area, made from the world map region it is
-//! settled in: hills in whole levels joined by ramps, soil over layers of
+//! settled in: the surface from `surface.rs`, soil over layers of
 //! stone, veins of ore, metal and gems as rich as the site, mythril
-//! thread at the bottom, water by the site's river or shore, and trees
-//! and animals by biome.
+//! thread at the bottom, and animals by biome.
 
-use crate::atlas::{Water, hash, layered};
+use crate::atlas::{hash, layered};
 use crate::map::VEIN_EVERY;
 use crate::material::*;
+use crate::surface::middle_corner;
 use crate::{
     Atlas, Biome, CHUNK, Map, MaterialId, PlantKind, Pos, Rng, Shape, Species, Tile, material,
 };
-use std::collections::VecDeque;
 
 /// Open levels kept over the highest ground.
 pub const SKY: i32 = 4;
@@ -27,13 +26,6 @@ pub fn sky_for(levels: i32) -> i32 {
 /// Open levels over each cavern floor, under a roof of stone: a cavern is
 /// a room to stand up in, not a crawl.
 pub const CAVERN_HEADROOM: i32 = 2;
-/// Size of the hills, in tiles between noise lattice points.
-const HILL_CELL: f32 = 40.0;
-/// Most of a sapling-free surface a forest covers at the start.
-const MAX_TREE_CHANCE: f32 = 0.3;
-/// The flat ground the embark needs around its start: citizens stand on
-/// the first row, supplies on the rows below.
-const CAMP: (i32, i32, i32) = (3, 0, 3);
 /// Bands of layer stone, from the top: two sedimentary, two metamorphic,
 /// two igneous.
 const BANDS: usize = 6;
@@ -49,11 +41,6 @@ const MYTHRIL_LENGTH: (i32, i32) = (2, 5);
 const PROVINCE: f32 = 12.0;
 /// Places tried for each animal before it is left out, as all may be water.
 const ANIMAL_TRIES: usize = 16;
-/// Tiles between the bends of a river.
-const RIVER_BEND: f32 = 28.0;
-/// Most of the play area a shore reaches in from its edge.
-const SHORE: f32 = 0.25;
-
 /// Where each cavern layer's floor lies, as a share of the ground's depth
 /// (0 the bottom of the map, 1 the lowest ground), shallowest layer first.
 const CAVERN_DEPTH: [f32; 3] = [0.72, 0.45, 0.2];
@@ -255,7 +242,7 @@ impl Flora {
     }
 
     /// The kind a roll of 0 to 1 lands on, if any.
-    fn pick(self, roll: f32) -> Option<PlantKind> {
+    pub(crate) fn pick(self, roll: f32) -> Option<PlantKind> {
         let shares = [
             (PlantKind::Grass, self.grass),
             (PlantKind::Shrub, self.shrub),
@@ -295,33 +282,42 @@ impl Ground {
 }
 
 impl Atlas {
-    /// The ground of a `chunks` by `chunks` area at a site, `depth` chunks
-    /// deep. The same site always gives the same ground.
+    /// The ground of a `chunks` by `chunks` area in the middle of a land
+    /// region, `depth` chunks deep.
     pub fn ground(&self, x: u32, y: u32, chunks: i32, depth: i32) -> Ground {
+        self.ground_at(x, y, middle_corner(chunks), chunks, depth)
+            .expect("the middle of a land region has ground to stand on")
+    }
+
+    /// The ground of the square of `chunks` a side whose corner lies
+    /// `corner` chunks from the region's, `depth` chunks deep. Its surface
+    /// is [`Atlas::square`]'s, and the same square always gives the same
+    /// ground.
+    pub fn ground_at(
+        &self,
+        x: u32,
+        y: u32,
+        corner: (i32, i32),
+        chunks: i32,
+        depth: i32,
+    ) -> Result<Ground, &'static str> {
+        let square = self.square(x, y, corner, chunks)?;
         let seed = self.site_seed(x, y);
         let terrain = self.get(x, y).biome.terrain();
         let mut map = Map::new(chunks, chunks, depth, Tile::new(material::AIR, Shape::Open));
         let (sx, sy, sz) = map.size();
-        let low = sz - sky_for(sz) - terrain.relief;
-        assert!(
-            low > terrain.soil,
-            "{depth} chunks is too shallow for the relief"
-        );
-        let mut heights = heights(seed, sx, sy, low, terrain.relief);
-        let wet = water(seed, self.site(x, y).water, &mut heights, sx, sy);
-        let at = |x: i32, y: i32| heights[(y * sx + x) as usize];
+        // The top holds the highest ground of the square, which next to
+        // higher land can be more than this region's own rise.
+        let rise = square.columns.iter().map(|c| i32::from(c.level)).max();
+        let low = sz - sky_for(sz) - rise.unwrap_or(0).max(terrain.relief);
+        let at = |x: i32, y: i32| low + i32::from(square.at(x, y).level);
+        let soil_at = |x: i32, y: i32| i32::from(square.at(x, y).soil);
         let strata = strata(seed);
-        let soil = |h: i32| {
-            if terrain.bare_tops && h > low + terrain.relief / 2 {
-                0
-            } else {
-                terrain.soil
-            }
-        };
         for y in 0..sy {
             for x in 0..sx {
                 let h = at(x, y);
-                let soil = soil(h);
+                let column = square.at(x, y);
+                let soil = i32::from(column.soil);
                 let wobble = (layered(seed, 13, x as f32, y as f32, 24.0, 2) - 0.5) * BAND_WOBBLE;
                 for z in 0..h {
                     let m = if z >= h - soil {
@@ -332,18 +328,16 @@ impl Atlas {
                     };
                     map.set(Pos::new(x, y, z), Tile::new(m, Shape::Wall));
                 }
-                let higher = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dy)| {
-                    let (nx, ny) = (x + dx, y + dy);
-                    (0..sx).contains(&nx)
-                        && (0..sy).contains(&ny)
-                        && at(nx, ny) > h
-                        && !wet[(ny * sx + nx) as usize]
-                });
-                let tile = if wet[(y * sx + x) as usize] {
+                let tile = if column.water {
                     Tile::new(WATER, Shape::Liquid)
                 } else {
                     let m = if soil > 0 { SOIL } else { strata[0] };
-                    Tile::new(m, if higher { Shape::Ramp } else { Shape::Floor })
+                    let shape = if column.ramp {
+                        Shape::Ramp
+                    } else {
+                        Shape::Floor
+                    };
+                    Tile::new(m, shape)
                 };
                 map.set(Pos::new(x, y, h), tile);
             }
@@ -353,11 +347,11 @@ impl Atlas {
         let mut rng = Rng::mixed(seed);
         let stone: i32 = (0..sy)
             .flat_map(|y| (0..sx).map(move |x| (x, y)))
-            .map(|(x, y)| at(x, y) - soil(at(x, y)))
+            .map(|(x, y)| at(x, y) - soil_at(x, y))
             .sum();
         let richness = 1.0 + self.site(x, y).ore as f32 / 100.0;
         let mix = vein_odds(self, x, y);
-        let rock_top = |x: i32, y: i32| at(x, y) - soil(at(x, y));
+        let rock_top = |x: i32, y: i32| at(x, y) - soil_at(x, y);
         let mut carve = |map: &mut Map,
                          finds: &[Find],
                          odds: &[u32],
@@ -423,37 +417,20 @@ impl Atlas {
         soak_band(&mut map, low, self.aquifer(x, y));
         let cave_floors = carve_caverns(&mut map, seed, self.cavern_layers(x, y), low, rock_top);
         map.reveal_from_sky();
-        let start = camp(&map);
-        let in_camp = |p: Pos| {
-            (p.x - start.x).abs() <= CAMP.0 && (start.y - CAMP.1..=start.y + CAMP.2).contains(&p.y)
-        };
-        let chance = (self.site(x, y).trees as f32 / 200.0).min(MAX_TREE_CHANCE);
-        let mut rng = Rng::mixed(hash(seed, 11, 0, 0));
-        let mut trees: Vec<Pos> = (0..sy)
-            .flat_map(|y| (0..sx).map(move |x| (x, y)))
-            .filter_map(|(x, y)| map.top(x, y))
-            .filter(|&p| {
-                let soil_floor = map
-                    .get(p)
-                    .is_some_and(|t| t.material() == material::SOIL && t.shape() == Shape::Floor);
-                rng.chance(chance) && soil_floor && !in_camp(p)
-            })
+        let (cx, cy) = square.camp;
+        let start = Pos::new(cx, cy, at(cx, cy));
+        // The open ground is the surface's own; only the caverns are drawn
+        // from the site.
+        let surface = |x: i32, y: i32| Pos::new(x, y, at(x, y));
+        let columns = || (0..sy).flat_map(|y| (0..sx).map(move |x| (x, y)));
+        let mut trees: Vec<Pos> = columns()
+            .filter(|&(x, y)| square.at(x, y).tree)
+            .map(|(x, y)| surface(x, y))
             .collect();
         trees.extend(cave_trees(&cave_floors, seed));
-        let region = self.get(x, y);
-        let flora = Flora::at(region.biome, region.temperature);
         let treed: std::collections::HashSet<Pos> = trees.iter().copied().collect();
-        let mut rng = Rng::mixed(hash(seed, 14, 0, 0));
-        let mut plants: Vec<(Pos, PlantKind)> = (0..sy)
-            .flat_map(|y| (0..sx).map(move |x| (x, y)))
-            .filter_map(|(x, y)| map.top(x, y))
-            .filter(|&p| {
-                let soil_floor = map
-                    .get(p)
-                    .is_some_and(|t| t.material() == material::SOIL && t.shape() == Shape::Floor);
-                soil_floor && !in_camp(p) && !treed.contains(&p)
-            })
-            .filter_map(|p| Some((p, flora.pick(rng.next_f32())?)))
+        let mut plants: Vec<(Pos, PlantKind)> = columns()
+            .filter_map(|(x, y)| Some((surface(x, y), square.at(x, y).plant?)))
             .collect();
         let mut rng = Rng::mixed(hash(seed, 60, 0, 0));
         for (floor, share) in cave_floors.iter().zip(CAVERN_DIMCAP) {
@@ -498,14 +475,14 @@ impl Atlas {
                 ));
             }
         }
-        Ground {
+        Ok(Ground {
             map,
             start,
             trees,
             plants,
             animals,
             magma,
-        }
+        })
     }
 }
 
@@ -677,70 +654,6 @@ fn carve_caverns(
     floors
 }
 
-/// Ground level of each column, `low` to `low + relief`, no column more
-/// than one level above the four beside it, so every slope is a ramp.
-fn heights(seed: u64, sx: i32, sy: i32, low: i32, relief: i32) -> Vec<i32> {
-    let mut h: Vec<i32> = (0..sy)
-        .flat_map(|y| (0..sx).map(move |x| (x, y)))
-        .map(|(x, y)| {
-            let n = layered(seed, 10, x as f32, y as f32, HILL_CELL, 3);
-            // Octaves pile up near the middle; spread them back out.
-            let n = ((n - 0.5) * 2.2 + 0.5).clamp(0.0, 1.0);
-            low + (n * relief as f32 + 0.5) as i32
-        })
-        .collect();
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for y in 0..sy {
-            for x in 0..sx {
-                let i = (y * sx + x) as usize;
-                for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                    let (nx, ny) = (x + dx, y + dy);
-                    if !(0..sx).contains(&nx) || !(0..sy).contains(&ny) {
-                        continue;
-                    }
-                    let limit = h[(ny * sx + nx) as usize] + 1;
-                    if h[i] > limit {
-                        h[i] = limit;
-                        changed = true;
-                    }
-                }
-            }
-        }
-    }
-    h
-}
-
-/// The flat spot nearest the middle with room for the camp, or the ground
-/// in the middle.
-fn camp(map: &Map) -> Pos {
-    let (sx, sy, _) = map.size();
-    let middle = |x: i32, y: i32| (x - sx / 2).pow(2) + (y - sy / 2).pow(2);
-    let flat = |p: Pos| {
-        (-CAMP.0..=CAMP.0).all(|dx| {
-            (-CAMP.1..=CAMP.2).all(|dy| {
-                map.top(p.x + dx, p.y + dy).is_some_and(|q| {
-                    q.z == p.z && map.get(q).is_some_and(|t| t.shape() == Shape::Floor)
-                })
-            })
-        })
-    };
-    (CAMP.0..sx - CAMP.0)
-        .flat_map(|x| (CAMP.1..sy - CAMP.2).map(move |y| (x, y)))
-        .filter(|&(x, y)| middle(x, y) < (CHUNK * 3).pow(2))
-        .filter_map(|(x, y)| map.top(x, y))
-        .filter(|&p| flat(p))
-        .min_by_key(|p| middle(p.x, p.y))
-        .or_else(|| {
-            (0..sy)
-                .flat_map(|y| (0..sx).map(move |x| (x, y)))
-                .filter_map(|(x, y)| map.top(x, y))
-                .min_by_key(|p| middle(p.x, p.y))
-        })
-        .expect("some ground is dry")
-}
-
 /// The layer stones of a site, from the top down.
 fn strata(seed: u64) -> [MaterialId; BANDS] {
     let roll = hash(seed, 15, 0, 0);
@@ -753,168 +666,12 @@ fn strata(seed: u64) -> [MaterialId; BANDS] {
     [sedimentary[first], sedimentary[second], m1, m2, i1, i2]
 }
 
-/// Which columns are under water: a winding river across a river site,
-/// the low ground along one edge of a lake or coast site. A river's bed is
-/// carved into `heights` so its surface never rises downstream, falls at most
-/// a level a step, and is never above its banks.
-fn water(seed: u64, water: Water, heights: &mut [i32], sx: i32, sy: i32) -> Vec<bool> {
-    let mut wet = vec![false; (sx * sy) as usize];
-    let roll = hash(seed, 16, 0, 0);
-    match water {
-        Water::River => {
-            let across = roll & 1 == 1;
-            let (length, width) = if across { (sy, sx) } else { (sx, sy) };
-            let mut last = None;
-            let mut spans = Vec::new();
-            for t in 0..length {
-                let n = layered(seed, 17, t as f32, 0.0, RIVER_BEND, 2);
-                let c = (((n - 0.5) * 1.4 + 0.5) * width as f32) as i32;
-                let c = c.clamp(1, width - 2);
-                let (a, b) = last.map_or((c, c), |l: i32| (l.min(c), l.max(c)));
-                for w in (a - 1).max(0)..=(b + 1).min(width - 1) {
-                    let (x, y) = if across { (w, t) } else { (t, w) };
-                    wet[(y * sx + x) as usize] = true;
-                }
-                spans.push((a, b));
-                last = Some(c);
-            }
-            let cell = |t: i32, w: i32| {
-                let (x, y) = if across { (w, t) } else { (t, w) };
-                (y * sx + x) as usize
-            };
-            let level = river_levels(&spans, width, |t, w| heights[cell(t as i32, w)]);
-            ford(&mut wet, sx, sy);
-            for (t, &(a, b)) in spans.iter().enumerate() {
-                for w in (a - 1).max(0)..=(b + 1).min(width - 1) {
-                    let i = cell(t as i32, w);
-                    if wet[i] {
-                        heights[i] = level[t];
-                    }
-                }
-            }
-        }
-        Water::Lake | Water::Coast => {
-            let edge = roll % 4;
-            let from_edge = |x: i32, y: i32| match edge {
-                0 => x,
-                1 => sx - 1 - x,
-                2 => y,
-                _ => sy - 1 - y,
-            };
-            let reach = |x: i32, y: i32| {
-                let along = if edge < 2 { y } else { x };
-                let n = layered(seed, 18, along as f32, 0.0, 20.0, 2);
-                (n * SHORE * sx.min(sy) as f32) as i32 + 2
-            };
-            let shore = |i: usize| {
-                let (x, y) = (i as i32 % sx, i as i32 / sx);
-                from_edge(x, y) < reach(x, y)
-            };
-            let lowest = (0..wet.len())
-                .filter(|&i| shore(i))
-                .map(|i| heights[i])
-                .min()
-                .unwrap_or(0);
-            for (i, w) in wet.iter_mut().enumerate() {
-                *w = shore(i) && heights[i] <= lowest + 1;
-            }
-        }
-        Water::NearRiver | Water::Dry => {}
-    }
-    ford(&mut wet, sx, sy);
-    wet
-}
-
-/// The surface of a river at each step: the lowest ground within two columns
-/// of its span, then never rising downstream and falling at most a level a step.
-fn river_levels(spans: &[(i32, i32)], width: i32, bed: impl Fn(usize, i32) -> i32) -> Vec<i32> {
-    let mut level: Vec<i32> = spans
-        .iter()
-        .enumerate()
-        .map(|(t, &(a, b))| {
-            ((a - 2).max(0)..=(b + 2).min(width - 1))
-                .map(|w| bed(t, w))
-                .min()
-                .expect("a river is at least one column wide")
-        })
-        .collect();
-    for t in 1..level.len() {
-        level[t] = level[t].min(level[t - 1]);
-    }
-    for t in (1..level.len()).rev() {
-        level[t - 1] = level[t - 1].min(level[t] + 1);
-    }
-    level
-}
-
-/// Dries a path across the water from each stretch of ground it cuts off,
-/// so all the dry ground is one piece. Neighbouring dry columns are never
-/// more than a level apart, so dry ground that touches can be walked.
-fn ford(wet: &mut [bool], sx: i32, sy: i32) {
-    let beside = |i: usize| {
-        let (x, y) = (i as i32 % sx, i as i32 / sx);
-        [(1, 0), (-1, 0), (0, 1), (0, -1)]
-            .into_iter()
-            .map(move |(dx, dy)| (x + dx, y + dy))
-            .filter(|&(x, y)| (0..sx).contains(&x) && (0..sy).contains(&y))
-            .map(move |(x, y)| (y * sx + x) as usize)
-    };
-    loop {
-        let mut part = vec![usize::MAX; wet.len()];
-        let mut sizes = Vec::new();
-        for i in 0..wet.len() {
-            if wet[i] || part[i] != usize::MAX {
-                continue;
-            }
-            let label = sizes.len();
-            let (mut stack, mut size) = (vec![i], 0);
-            part[i] = label;
-            while let Some(j) = stack.pop() {
-                size += 1;
-                for n in beside(j) {
-                    if !wet[n] && part[n] == usize::MAX {
-                        part[n] = label;
-                        stack.push(n);
-                    }
-                }
-            }
-            sizes.push(size);
-        }
-        let Some(cut) = (sizes.len() > 1)
-            .then(|| (0..sizes.len()).min_by_key(|&l| sizes[l]))
-            .flatten()
-        else {
-            return;
-        };
-        let mut from = vec![usize::MAX; wet.len()];
-        let mut queue: VecDeque<usize> = (0..wet.len()).filter(|&i| part[i] == cut).collect();
-        for &i in &queue {
-            from[i] = i;
-        }
-        let shore = loop {
-            let i = queue.pop_front().expect("the water has another side");
-            if !wet[i] && part[i] != cut {
-                break i;
-            }
-            for n in beside(i) {
-                if from[n] == usize::MAX && (wet[n] || part[n] != cut) {
-                    from[n] = i;
-                    queue.push_back(n);
-                }
-            }
-        };
-        let mut i = from[shore];
-        while wet[i] {
-            wet[i] = false;
-            i = from[i];
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::atlas::Water;
     use crate::path::for_each_step;
+    use crate::surface::{CAMP, REGION_CHUNKS, REGION_TILES};
     use std::collections::HashSet;
 
     fn site_where(fits: impl Fn(&Atlas, u32, u32) -> bool) -> (Atlas, u32, u32) {
@@ -935,9 +692,52 @@ mod tests {
         site_where(|atlas, x, y| atlas.get(x, y).biome == biome)
     }
 
+    /// A square of `chunks` a side holding the region's water, but no more
+    /// than a third water: a river or shore no longer has to cross the
+    /// middle of its region, so the square is put on it.
+    fn corner_on_water(atlas: &Atlas, x: u32, y: u32, chunks: i32) -> Option<(i32, i32)> {
+        let size = chunks * CHUNK;
+        let last = REGION_CHUNKS - chunks;
+        let ox = i64::from(x) * i64::from(REGION_TILES);
+        let oy = i64::from(y) * i64::from(REGION_TILES);
+        let tiles = REGION_TILES as usize;
+        let region = atlas.surface((ox, oy), tiles, tiles, 1);
+        (0..=last)
+            .flat_map(|cy| (0..=last).map(move |cx| (cx, cy)))
+            .find(|&(cx, cy)| {
+                let wet = (0..size)
+                    .flat_map(|dy| (0..size).map(move |dx| (dx, dy)))
+                    .filter(|&(dx, dy)| {
+                        let at = ((cx * CHUNK + dx) as usize, (cy * CHUNK + dy) as usize);
+                        region.at(at.0, at.1).water
+                    })
+                    .count() as i32;
+                wet >= size * 2 && wet <= size * size / 4
+            })
+    }
+
     fn watered(water: Water) -> Ground {
         let (atlas, x, y) = site_where(|atlas, x, y| atlas.site(x, y).water == water);
-        atlas.ground(x, y, 3, 2)
+        if water == Water::Dry {
+            return atlas.ground(x, y, 3, 2);
+        }
+        let corner = corner_on_water(&atlas, x, y, 3).expect("a square on the water");
+        atlas.ground_at(x, y, corner, 3, 2).unwrap()
+    }
+
+    /// The ground of the first three river regions of a world, each square
+    /// put on the river.
+    fn rivers_of(world: u64) -> Vec<(u32, u32, Ground)> {
+        let atlas = Atlas::generate(world, 65);
+        (0..atlas.size)
+            .flat_map(|y| (0..atlas.size).map(move |x| (x, y)))
+            .filter(|&(x, y)| atlas.can_settle(x, y) && atlas.site(x, y).water == Water::River)
+            .take(3)
+            .map(|(x, y)| {
+                let corner = corner_on_water(&atlas, x, y, 6).expect("a square on the river");
+                (x, y, atlas.ground_at(x, y, corner, 6, 2).unwrap())
+            })
+            .collect()
     }
 
     fn count(g: &Ground, m: MaterialId) -> usize {
@@ -1014,21 +814,6 @@ mod tests {
                 "{biome} has unreachable ground"
             );
         }
-    }
-
-    #[test]
-    fn steep_noise_is_lowered_into_slopes() {
-        let (sx, sy) = (48, 48);
-        let h = heights(9, sx, sy, 5, 200);
-        for y in 0..sy {
-            for x in 1..sx {
-                let (a, b) = (h[(y * sx + x) as usize], h[(y * sx + x - 1) as usize]);
-                assert!((a - b).abs() <= 1, "{a} beside {b} at {x}, {y}");
-                let (c, d) = (h[(x * sx + y) as usize], h[((x - 1) * sx + y) as usize]);
-                assert!((c - d).abs() <= 1, "{c} beside {d} at {y}, {x}");
-            }
-        }
-        assert!(h.iter().max().unwrap() - h.iter().min().unwrap() >= 10);
     }
 
     #[test]
@@ -1218,7 +1003,12 @@ mod tests {
     #[test]
     fn the_camp_is_flat_floor() {
         for biome in [Biome::Hills, Biome::Forest] {
-            let g = ground(biome);
+            // A site without caverns, so that every tree of the ground is
+            // one on the surface.
+            let (atlas, x, y) = site_where(|atlas, x, y| {
+                atlas.get(x, y).biome == biome && atlas.cavern_layers(x, y) == 0
+            });
+            let g = atlas.ground(x, y, 3, 2);
             for dx in -CAMP.0..=CAMP.0 {
                 for dy in -CAMP.1..=CAMP.2 {
                     let p = g.start.offset(dx, dy, 0);
@@ -1364,57 +1154,30 @@ mod tests {
     fn a_river_never_runs_uphill_and_is_never_above_its_banks() {
         let mut rivers = 0;
         for world in 0..12 {
-            let atlas = Atlas::generate(world, 65);
-            let sites = (0..atlas.size)
-                .flat_map(|y| (0..atlas.size).map(move |x| (x, y)))
-                .filter(|&(x, y)| atlas.can_settle(x, y) && atlas.site(x, y).water == Water::River)
-                .take(3);
-            for (x, y) in sites {
+            for (x, y, g) in rivers_of(world) {
                 rivers += 1;
-                let g = atlas.ground(x, y, 6, 2);
-                let across = hash(atlas.site_seed(x, y), 16, 0, 0) & 1 == 1;
                 let (sx, sy, sz) = g.map.size();
                 let top = |x: i32, y: i32| {
                     (0..sz)
                         .rev()
-                        .find(|&z| {
-                            g.map.get(Pos::new(x, y, z)).unwrap().material() != material::AIR
-                        })
+                        .map(|z| Pos::new(x, y, z))
+                        .find(|&p| g.map.get(p).unwrap().material() != material::AIR)
                         .unwrap()
                 };
-                let (length, width) = if across { (sy, sx) } else { (sx, sy) };
-                let cell = |t: i32, w: i32| if across { (w, t) } else { (t, w) };
-                let mut before: Option<i32> = None;
-                for t in 0..length {
-                    let wet: Vec<i32> = (0..width)
-                        .filter(|&w| {
-                            let (x, y) = cell(t, w);
-                            g.map.get(Pos::new(x, y, top(x, y))).unwrap().material() == WATER
-                        })
-                        .collect();
-                    if wet.is_empty() {
-                        continue;
-                    }
-                    let zs: Vec<i32> = wet
-                        .iter()
-                        .map(|&w| top(cell(t, w).0, cell(t, w).1))
-                        .collect();
-                    let z = zs[0];
-                    assert!(zs.iter().all(|&q| q == z), "level across {t}: {zs:?}");
-                    if let Some(b) = before {
-                        assert!(
-                            z <= b && z >= b - 1,
-                            "world {world} {x},{y}: {b} to {z} at {t}"
-                        );
-                    }
-                    before = Some(z);
-                    let (lo, hi) = (wet[0] - 1, wet[wet.len() - 1] + 1);
-                    for bank in [lo, hi].into_iter().filter(|w| (0..width).contains(w)) {
-                        let (bx, by) = cell(t, bank);
-                        assert!(
-                            top(bx, by) >= z,
-                            "world {world} {x},{y}: bank under water at {t}"
-                        );
+                let columns = || (0..sy).flat_map(|y| (0..sx).map(move |x| (x, y)));
+                let wet = |x: i32, y: i32| g.map.get(top(x, y)).unwrap().material() == WATER;
+                // All water lies at one level, the lowest of the ground, so
+                // it runs neither uphill nor over a bank.
+                let level = columns()
+                    .find(|&(x, y)| wet(x, y))
+                    .map(|(x, y)| top(x, y).z)
+                    .expect("water");
+                for (cx, cy) in columns() {
+                    let z = top(cx, cy).z;
+                    if wet(cx, cy) {
+                        assert_eq!(z, level, "world {world} {x},{y}: at {cx},{cy}");
+                    } else {
+                        assert!(z >= level, "world {world} {x},{y}: {cx},{cy} under water");
                     }
                 }
             }
@@ -1426,14 +1189,8 @@ mod tests {
     fn a_river_still_has_banks_level_with_or_one_below_a_walker_to_drink_from() {
         let mut rivers = 0;
         for world in 0..12 {
-            let atlas = Atlas::generate(world, 65);
-            let sites = (0..atlas.size)
-                .flat_map(|y| (0..atlas.size).map(move |x| (x, y)))
-                .filter(|&(x, y)| atlas.can_settle(x, y) && atlas.site(x, y).water == Water::River)
-                .take(3);
-            for (x, y) in sites {
+            for (x, y, g) in rivers_of(world) {
                 rivers += 1;
-                let g = atlas.ground(x, y, 6, 2);
                 let (sx, sy, sz) = g.map.size();
                 let top = |x: i32, y: i32| {
                     (0..sz)
@@ -1477,74 +1234,6 @@ mod tests {
             }
         }
         assert!(rivers >= 6);
-    }
-
-    #[test]
-    fn the_river_level_is_the_lowest_ground_within_two_columns_of_its_span() {
-        let dip = |col: i32, at: i32| move |_: usize, w: i32| if w == col { at } else { 10 };
-        assert_eq!(river_levels(&[(10, 12)], 30, dip(8, 3)), [3]);
-        assert_eq!(river_levels(&[(10, 12)], 30, dip(14, 3)), [3]);
-        assert_eq!(river_levels(&[(10, 12)], 30, dip(7, 3)), [10]);
-        assert_eq!(river_levels(&[(10, 12)], 30, dip(15, 3)), [10]);
-        assert_eq!(river_levels(&[(2, 2)], 30, dip(0, 3)), [3]);
-        assert_eq!(river_levels(&[(1, 1)], 30, dip(3, 3)), [3]);
-        assert_eq!(river_levels(&[(1, 1)], 30, dip(4, 3)), [10]);
-        assert_eq!(river_levels(&[(27, 28)], 30, dip(29, 3)), [3]);
-    }
-
-    #[test]
-    fn the_river_falls_a_level_a_step_and_no_more() {
-        let steps = |lows: &[i32]| {
-            let spans = vec![(5, 5); lows.len()];
-            river_levels(&spans, 12, |t, w| if w == 5 { lows[t] } else { 20 })
-        };
-        assert_eq!(steps(&[9, 8, 7]), [9, 8, 7]);
-        assert_eq!(steps(&[9, 7]), [8, 7]);
-        assert_eq!(steps(&[9, 9, 5]), [7, 6, 5]);
-        assert_eq!(steps(&[5, 9, 9]), [5, 5, 5]);
-    }
-
-    #[test]
-    fn every_wet_column_of_a_river_step_is_carved_to_its_level() {
-        let (sx, sy) = (24, 24);
-        for seed in 0..40 {
-            let mut heights: Vec<i32> = (0..sx * sy)
-                .map(|i| 30 + (hash(seed, 99, i as i64, 0) % 6) as i32)
-                .collect();
-            let before = heights.clone();
-            let wet = water(seed, Water::River, &mut heights, sx, sy);
-            let across = hash(seed, 16, 0, 0) & 1 == 1;
-            let (length, width) = if across { (sy, sx) } else { (sx, sy) };
-            let mut carved = 0;
-            for t in 0..length {
-                let row: Vec<usize> = (0..width)
-                    .map(|w| if across { t * sx + w } else { w * sx + t } as usize)
-                    .filter(|&i| wet[i])
-                    .collect();
-                carved += row.len();
-                assert!(row.iter().all(|&i| heights[i] == heights[row[0]]));
-                assert!(row.iter().all(|&i| heights[i] <= before[i]));
-            }
-            assert!(carved > 20);
-        }
-    }
-
-    #[test]
-    fn fords_join_ground_the_water_cuts_off() {
-        let (sx, sy) = (10, 6);
-        let mut wet = vec![false; (sx * sy) as usize];
-        for y in 0..sy {
-            wet[(y * sx + 4) as usize] = true;
-            wet[(y * sx + 5) as usize] = true;
-        }
-        wet[(2 * sx + 8) as usize] = true;
-        let before = wet.iter().filter(|&&w| w).count();
-        ford(&mut wet, sx, sy);
-        assert_eq!(wet.iter().filter(|&&w| w).count(), before - 2);
-        assert!(wet[(2 * sx + 8) as usize]);
-        let crossing: Vec<i32> = (0..sy).filter(|y| !wet[(y * sx + 4) as usize]).collect();
-        assert_eq!(crossing.len(), 1);
-        assert!(!wet[(crossing[0] * sx + 5) as usize]);
     }
 
     #[test]

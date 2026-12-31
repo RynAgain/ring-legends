@@ -191,7 +191,8 @@ pub struct SiteInfo {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Water {
     River,
-    /// Within [`WATER_REACH`] regions.
+    /// A river within [`WATER_REACH`] regions, or the sea or a lake across
+    /// an edge.
     Lake,
     Coast,
     NearRiver,
@@ -363,9 +364,12 @@ impl Atlas {
                     continue;
                 }
                 let other = self.get(nx as u32, ny as u32);
+                // The ground has a shore only towards a region across
+                // one of its edges (see surface.rs).
+                let edge = dx.abs() + dy.abs() == 1;
                 let found = match other.biome {
-                    Biome::Lake => Water::Lake,
-                    Biome::Ocean => Water::Coast,
+                    Biome::Lake if edge => Water::Lake,
+                    Biome::Ocean if edge => Water::Coast,
                     _ if other.river => Water::NearRiver,
                     _ => Water::Dry,
                 };
