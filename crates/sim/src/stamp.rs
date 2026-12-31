@@ -776,4 +776,27 @@ mod tests {
         );
         assert!(Stamp::from_text("stamp A\nlevel 0\nm\nrooms 0\nX\n").is_err());
     }
+
+    #[test]
+    fn a_stair_stacks_only_with_a_wall_on_its_own_floor() {
+        let mut stair = Cell::at(0, 0, 0);
+        stair.dig = Some(DigKind::Stair);
+        let mut floor = Cell::at(1, 0, 0);
+        floor.floor = true;
+        let mut wall = Cell::at(2, 0, 0);
+        wall.wall = true;
+        let apart = Stamp::new("Apart", [stair.clone(), floor.clone(), wall]).unwrap();
+        assert!(!apart.stacks());
+        floor.wall = true;
+        assert!(Stamp::new("Tower", [stair, floor]).unwrap().stacks());
+    }
+
+    #[test]
+    fn a_stacked_copy_goes_wholly_under_the_one_before() {
+        let two = room();
+        assert_eq!(two.size().2, 2);
+        let six = two.stacked(3);
+        assert_eq!(six.size(), (3, 2, 6));
+        assert_eq!(six.cells().len(), 3 * two.cells().len());
+    }
 }

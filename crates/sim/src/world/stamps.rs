@@ -598,4 +598,84 @@ mod tests {
         assert!(!w.job_at.contains_key(&centre));
         w.check_invariants().unwrap();
     }
+
+    #[test]
+    fn a_wall_waits_for_the_neighbour_with_fewer_places_to_build_it_from() {
+        let p = Pos::new(10, 8, Z);
+        for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let mut w = hall();
+            let q = p.offset(dx, dy, 0);
+            w.planned_sites.insert(p, vec![Piece::Wall]);
+            w.planned_sites.insert(q, vec![Piece::Wall]);
+            assert!(!w.raised_waits(p), "as open as each other");
+            let rock = Tile::new(material::STONE, Shape::Wall);
+            w.map.set(q.offset(dx, dy, 0), rock);
+            assert!(w.raised_waits(p), "{dx} {dy}");
+        }
+    }
+
+    #[test]
+    fn a_waiting_wall_that_goes_up_or_is_given_up_redraws_the_rooms() {
+        let p = Pos::new(10, 8, Z);
+        for blocked in [false, true] {
+            let mut w = hall();
+            w.planned_sites.insert(p, vec![Piece::Wall]);
+            if blocked {
+                w.furniture.insert(p, Furniture::Bed);
+            }
+            let before = w.rooms_version;
+            w.settle_raised();
+            assert!(w.planned_sites.is_empty());
+            assert_eq!(w.sites.is_empty(), blocked);
+            assert_ne!(w.rooms_version, before);
+        }
+    }
+
+    #[test]
+    fn only_a_wall_that_waits_for_its_floor_is_not_sited_at_once() {
+        let mut stair = Cell::at(0, 0, 0);
+        stair.dig = Some(DigKind::Stair);
+        let mut raised = Cell::at(1, 0, 0);
+        raised.floor = true;
+        raised.wall = true;
+        let mut plain = Cell::at(3, 0, 0);
+        plain.wall = true;
+        let stamp = Stamp::new("Tower", [stair, raised, plain]).expect("cells");
+        let place = |w: &mut World, at: Pos| {
+            w.submit(Command::PlaceStamp {
+                stamp: stamp.clone(),
+                at,
+                priority: Priority::DEFAULT,
+                blueprint: false,
+                owner: None,
+                material: None,
+            });
+            w.apply_pending();
+        };
+
+        // On bare ground there is no floor to wait for.
+        let at = Pos::new(10, 8, Z);
+        let wall = at.offset(1, 0, 0);
+        let mut w = hall();
+        let before = w.rooms_version;
+        place(&mut w, at);
+        assert!(w.sites.contains_key(&wall));
+        assert_eq!(w.rooms_version, before + 2, "two walls sited, none waiting");
+        assert!(!w.planned_sites.contains_key(&wall));
+        // A wall with no floor of its own goes up like any other.
+        assert!(w.sites.contains_key(&at.offset(3, 0, 0)));
+
+        // In rock the floor is kept, and the rooms are told.
+        let mut w = hall();
+        let at = at.down();
+        let wall = wall.down();
+        for p in [at, wall] {
+            let rock = Tile::new(material::STONE, Shape::Wall);
+            w.map.set(p, rock.with_revealed(true));
+        }
+        let before = w.rooms_version;
+        place(&mut w, at);
+        assert!(w.planned_sites.contains_key(&wall));
+        assert_eq!(w.rooms_version, before + 1);
+    }
 }

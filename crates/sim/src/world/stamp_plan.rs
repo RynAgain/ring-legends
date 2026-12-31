@@ -804,4 +804,115 @@ mod tests {
             assert!(!w.occupied(p.offset(3, 0, 0)), "{what}: only that tile");
         }
     }
+
+    fn open_cell(z: i32) -> Pos {
+        Pos::new(10, 8, z)
+    }
+
+    fn cell(set: impl FnOnce(&mut Cell)) -> Cell {
+        let mut c = Cell::at(0, 0, 0);
+        set(&mut c);
+        c
+    }
+
+    #[test]
+    fn a_door_with_no_floor_spelled_is_not_walled_up_in_open_air() {
+        let w = yard();
+        let mut plan = StampPlan::default();
+        w.plan_cell(open_cell(Z + 3), cell(|c| c.door = true), true, &mut plan);
+        assert!(plan.steps().iter().all(|(_, c)| !c.wall));
+    }
+
+    #[test]
+    fn only_a_tower_puts_a_wall_and_its_floor_in_open_air() {
+        let w = yard();
+        let both = cell(|c| {
+            c.floor = true;
+            c.wall = true;
+        });
+        let mut plan = StampPlan::default();
+        w.plan_cell(open_cell(Z + 3), both.clone(), false, &mut plan);
+        assert_eq!(plan.refused_at(open_cell(Z + 3)), Some("Needs a floor"));
+        let mut plan = StampPlan::default();
+        w.plan_cell(open_cell(Z + 3), both, true, &mut plan);
+        assert_eq!(plan.refused(), &[]);
+    }
+
+    #[test]
+    fn a_channel_in_open_air_is_not_turned_into_a_tower_wall() {
+        let w = yard();
+        for floor in [false, true] {
+            let mut plan = StampPlan::default();
+            let channel = cell(|c| {
+                c.dig = Some(DigKind::Channel);
+                c.floor = floor;
+            });
+            w.plan_cell(open_cell(Z + 3), channel, true, &mut plan);
+            assert!(plan.steps().iter().all(|(_, c)| !c.wall), "{floor}");
+            assert!(floor || plan.refused().is_empty());
+        }
+    }
+
+    #[test]
+    fn the_preview_counts_stairs_built_in_open_air() {
+        let mut plan = StampPlan::default();
+        plan.stairs.insert(open_cell(Z + 3));
+        plan.count();
+        assert_eq!(plan.counts.text(), "stair 1");
+        plan.stairs.insert(open_cell(Z + 4));
+        plan.count();
+        assert_eq!(plan.counts.text(), "stairs 2");
+    }
+
+    #[test]
+    fn a_wall_or_stair_on_its_way_is_support() {
+        let p = open_cell(Z + 3);
+        let mut w = yard();
+        let mut plan = StampPlan::default();
+        assert!(!w.support_coming(p, &plan));
+        plan.steps.push((p, cell(|c| c.wall = true)));
+        assert!(w.support_coming(p, &plan));
+        assert!(!w.support_coming(p.offset(1, 0, 0), &plan));
+        plan.steps.clear();
+        w.planned_sites.insert(p, vec![Piece::Wall]);
+        assert!(w.support_coming(p, &plan));
+    }
+
+    #[test]
+    fn stairs_that_only_hang_from_each_other_are_refused() {
+        let w = yard();
+        let stair = cell(|c| c.dig = Some(DigKind::Stair));
+        let low = open_cell(Z + 3);
+        let mut plan = StampPlan::default();
+        plan.steps.push((low.down(), cell(|c| c.floor = true)));
+        for p in [low, low.up()] {
+            plan.stairs.insert(p);
+            plan.steps.push((p, stair.clone()));
+        }
+        w.hold_stairs(&mut plan);
+        assert!(plan.stairs().is_empty());
+        assert_eq!(plan.refused().len(), 2);
+    }
+
+    #[test]
+    fn a_tower_floor_rests_on_a_wall_coming_under_or_beside_it() {
+        let w = yard();
+        let under = open_cell(Z + 3);
+        let beside = under.offset(5, 0, 0);
+        let plan = || {
+            let mut plan = StampPlan::default();
+            plan.steps.push((under.down(), cell(|c| c.wall = true)));
+            plan.steps
+                .push((beside.offset(1, 0, 0), cell(|c| c.wall = true)));
+            plan.steps.push((under, cell(|c| c.floor = true)));
+            plan.steps.push((beside, cell(|c| c.floor = true)));
+            plan
+        };
+        let mut tower = plan();
+        w.hold_floors(true, &mut tower);
+        assert_eq!(tower.refused(), &[]);
+        let mut flat = plan();
+        w.hold_floors(false, &mut flat);
+        assert_eq!(flat.refused().len(), 2);
+    }
 }
