@@ -1912,7 +1912,7 @@ pub(crate) fn petition_text(world: &World, petition: &sim::Petition) -> String {
     let why = match petition.reason {
         Some(sim::Reason::Beast) => " A beast ravaged their town.",
         Some(sim::Reason::Battle) => " Their town was fought over.",
-        None => "",
+        Some(sim::Reason::Guest) | None => "",
     };
     let days = petition.days_left;
     let s = if days == 1 { "" } else { "s" };
@@ -1931,6 +1931,12 @@ pub(crate) fn petition_text(world: &World, petition: &sim::Petition) -> String {
         return format!(
             "{who} of {town}, {a}, ask to stay {} days. They leave in {days} day{s}.",
             sim::VISIT_DAYS
+        );
+    }
+    if petition.guest_staying() {
+        return format!(
+            "{who} of {town}, a guest at the tavern, asks to stay for good.{ally} \
+             They leave in {days} day{s}."
         );
     }
     let mark = if petition.defectors() {
@@ -2002,10 +2008,7 @@ pub(crate) fn turn_away_label(world: &World, petition: &sim::Petition) -> String
 
 /// The families that have asked to join and await an answer.
 pub(crate) fn joiners(world: &World) -> impl Iterator<Item = &sim::Petition> {
-    world
-        .petitions()
-        .iter()
-        .filter(|p| p.asked() && p.visitor.is_none())
+    world.petitions().iter().filter(|p| p.asked() && p.family())
 }
 
 pub(crate) fn join_title(count: usize) -> String {

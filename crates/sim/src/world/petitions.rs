@@ -1,7 +1,8 @@
 //! Families who reach the map edge wait there to ask to come in (see 15).
 //! The colony is asked once a season, on its last day, about all who wait.
 //! The player accepts, turns them away, or lets the days run out; migrants
-//! not taken go home, defectors wander on. Guests ask as they arrive.
+//! not taken go home, defectors wander on. Guests ask as they arrive, and a guest who
+//! would stay for good asks apart from the families.
 
 use super::World;
 use crate::{
@@ -18,13 +19,16 @@ pub const TURN_AWAY_ALLY_STANDING: i8 = 4;
 /// Years back from the latest record that still count as a reason to leave.
 const REASON_YEARS: i32 = 10;
 
-/// Why a family left home, taken from the register's history.
+/// Why they ask: what drove a family from home, by the register's history,
+/// or a stay at the tavern.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Reason {
     /// A megabeast fell on their town.
     Beast,
     /// Their town was fought over.
     Battle,
+    /// A guest at the tavern who would stay for good.
+    Guest,
 }
 
 /// A party waiting at the edge.
@@ -43,6 +47,16 @@ impl Petition {
     /// Whether the question has been put to the player.
     pub fn asked(&self) -> bool {
         self.days_left > 0
+    }
+
+    /// A guest of the tavern who asks to stay for good.
+    pub fn guest_staying(&self) -> bool {
+        self.reason == Some(Reason::Guest)
+    }
+
+    /// Asking to join on the season's card, unlike either kind of guest.
+    pub fn family(&self) -> bool {
+        self.visitor.is_none() && !self.guest_staying()
     }
 
     /// Belonging to no realm, they wander on if not taken.
@@ -74,10 +88,22 @@ impl World {
         });
     }
 
-    /// The party asks at once: guests, and a guest who would stay.
+    /// Guests ask at once.
     pub(super) fn raise_petition(&mut self, party: Party, at: Pos) {
         self.wait_at_edge(party, at);
         self.ask(self.petitions.len() - 1);
+    }
+
+    /// A guest of the tavern asks at once to stay for good.
+    pub(super) fn raise_guest_petition(&mut self, party: Party, at: Pos) {
+        self.raise_petition(party, at);
+        let p = self.petitions.last_mut().expect("just raised");
+        p.reason = Some(Reason::Guest);
+    }
+
+    /// [`World::raise_guest_petition`], for tests of the card that asks.
+    pub fn ask_to_stay_for_tests(&mut self, party: Party, at: Pos) {
+        self.raise_guest_petition(party, at);
     }
 
     /// Puts `party`'s question at once, for tests of the cards that ask.
@@ -206,7 +232,7 @@ impl World {
         let asked: Vec<PartyId> = self
             .petitions
             .iter()
-            .filter(|p| p.asked() && p.visitor.is_none())
+            .filter(|p| p.asked() && p.family())
             .map(|p| p.party.id)
             .collect();
         for id in asked {
@@ -624,6 +650,98 @@ mod tests {
         let mut loaded = World::load_bytes(&bytes).expect("loads");
         loaded.answer_petition(id, true);
         assert_eq!(loaded.citizens.len(), 2);
+    }
+
+    /// A guest of town 0 whose stay ended with asking to stay for good.
+    fn guest(w: &mut World) -> PartyId {
+        for _ in 0..64 {
+            let id = waiting(w, Purpose::Visitor(VisitorKind::Scholar));
+            let asked = w.petitions.pop().expect("waiting");
+            assert_eq!(asked.party.id, id);
+            w.begin_stay_for_tests(asked.party, VisitorKind::Scholar, asked.at);
+            w.stay_day();
+            if let Some(p) = w.petitions.iter().find(|p| p.guest_staying()) {
+                return p.party.id;
+            }
+            w.world_map.parties.clear();
+        }
+        panic!("no guest asked to stay");
+    }
+
+    #[test]
+    fn a_guest_who_would_stay_asks_at_once_and_all_answers_skip_them() {
+        for accept in [true, false] {
+            let mut w = world();
+            waiting(&mut w, Purpose::Migrants);
+            waiting(&mut w, Purpose::Migrants);
+            let id = guest(&mut w);
+            let asked: Vec<bool> = w.petitions.iter().map(Petition::asked).collect();
+            assert_eq!(asked, [false, false, true]);
+            assert!(!w.petitions[2].family() && w.petitions[2].visitor.is_none());
+            assert_eq!(w.check_invariants(), Ok(()));
+            ask(&mut w);
+            let before = standing(&w);
+            w.answer_all_petitions(accept);
+            assert_eq!(w.petitions.len(), 1);
+            assert_eq!(w.petitions[0].party.id, id);
+            let (lost, joined) = if accept {
+                (-2 * crate::MIGRANT_GOODWILL, 2)
+            } else {
+                (2 * TURN_AWAY_STANDING, 0)
+            };
+            assert_eq!(standing(&w), before - lost);
+            assert_eq!(w.citizens.len(), 1 + joined);
+        }
+    }
+
+    #[test]
+    fn the_guests_own_answer_takes_them_in_or_sends_them_home() {
+        for accept in [true, false] {
+            let mut w = world();
+            let id = guest(&mut w);
+            let before = standing(&w);
+            assert_eq!(w.turn_away_cost(&[id]), 2);
+            w.answer_petition(id, accept);
+            assert!(w.petitions.is_empty());
+            if accept {
+                assert_eq!(w.citizens.len(), 2);
+            } else {
+                assert_eq!(standing(&w), before - TURN_AWAY_STANDING);
+                walking(&w, id);
+            }
+        }
+    }
+
+    #[test]
+    fn a_guests_question_is_saved_and_hashed() {
+        let mut w = world();
+        waiting(&mut w, Purpose::Migrants);
+        guest(&mut w);
+        let loaded = World::load_bytes(&w.save_bytes()).expect("loads");
+        assert_eq!(loaded.petitions(), w.petitions());
+        assert!(loaded.petitions()[1].guest_staying());
+        assert_eq!(loaded.state_hash(), w.state_hash());
+        let hash = w.state_hash();
+        w.petitions[1].reason = None;
+        assert_ne!(w.state_hash(), hash);
+    }
+
+    #[test]
+    fn the_asks_the_card_tests_use_put_their_question_at_once() {
+        for stays in [false, true] {
+            let mut w = world();
+            waiting(&mut w, Purpose::Migrants);
+            let p = w.petitions.pop().expect("waiting");
+            if stays {
+                w.ask_to_stay_for_tests(p.party, p.at);
+            } else {
+                w.ask_for_tests(p.party, p.at);
+            }
+            let asked: Vec<(bool, bool)> = (w.petitions.iter())
+                .map(|p| (p.asked(), p.guest_staying()))
+                .collect();
+            assert_eq!(asked, [(true, stays)]);
+        }
     }
 
     #[test]

@@ -7840,6 +7840,80 @@ mod m10_click_tests {
         assert!(!actions(&mut app).contains(&Action::AnswerAll(false)));
     }
 
+    /// Adds a guest of the tavern who asks to stay for good, as party 900.
+    fn guest_asks_to_stay(sim: &mut Sim) {
+        let map = sim.world.world_map();
+        let (t, adult, route) = (0..map.settlements.len() as sim::SettlementId)
+            .rev()
+            .find_map(|t| {
+                let town = &map.settlements[usize::from(t)];
+                if map.factions[usize::from(town.faction)].is_warren() {
+                    return None;
+                }
+                let route = map.route((town.x, town.y), map.site)?;
+                let adult = *sim.world.people().adults_at(sim::Home::Town(t)).last()?;
+                Some((t, adult, route))
+            })
+            .expect("a town to visit from");
+        let party = sim::Party::new(900, sim::Purpose::Migrants, vec![adult], t, route, map);
+        let at = sim.world.citizens().iter().next().unwrap().1.pos;
+        sim.world.ask_to_stay_for_tests(party, at);
+    }
+
+    #[test]
+    fn a_guest_who_would_stay_has_a_card_apart_from_the_join_card() {
+        let guest_line = ", a guest at the tavern, asks to stay for good.";
+        for families in [0, 2] {
+            let mut sim = if families == 0 {
+                world_sim()
+            } else {
+                asked_by(families)
+            };
+            guest_asks_to_stay(&mut sim);
+            let world = &sim.world;
+            let guest = world.petitions().last().unwrap();
+            let text = hud::petition_text(world, guest);
+            let no = hud::turn_away_label(world, guest);
+            assert!(text.contains(guest_line), "{text}");
+            assert!(text.ends_with(" They leave in 5 days."), "{text}");
+            assert!(no.starts_with("Turn away (-"), "{no}");
+            assert_eq!(hud::joiners(world).count(), families);
+            let mut app = alert_app(sim);
+            app.update();
+            app.update();
+
+            let words = texts(&mut app);
+            assert_eq!(words.iter().filter(|w| **w == text).count(), 1);
+            assert!(words.contains(&no));
+            let buttons = actions(&mut app);
+            for accept in [true, false] {
+                let own = Action::Answer(900, accept);
+                assert_eq!(buttons.iter().filter(|a| **a == own).count(), 1);
+                assert_eq!(buttons.contains(&Action::AnswerAll(accept)), families > 0);
+            }
+            let title = "2 families ask to join".to_string();
+            assert_eq!(words.contains(&title), families > 0);
+            if families == 0 {
+                assert!(!words.iter().any(|w| w.contains("to join")));
+                continue;
+            }
+            // Turning every family away costs the one that is not a
+            // defector, and leaves the guest's question up.
+            let all = format!("Turn away all (-{} standing)", sim::TURN_AWAY_STANDING);
+            assert!(words.contains(&all), "{words:?}");
+            dispatch(
+                &mut test_view(),
+                &mut app.world_mut().resource_mut::<Sim>(),
+                Action::AnswerAll(false),
+            );
+            app.world_mut().resource_mut::<Sim>().world.apply_pending();
+            app.update();
+            assert!(!actions(&mut app).contains(&Action::AnswerAll(false)));
+            assert!(actions(&mut app).contains(&Action::Answer(900, true)));
+            assert!(texts(&mut app).contains(&text));
+        }
+    }
+
     #[test]
     fn the_combat_log_has_its_own_corner_clear_of_the_alert_column() {
         for (w, h) in [(1280.0, 720.0), (1600.0, 900.0), (1920.0, 1080.0)] {

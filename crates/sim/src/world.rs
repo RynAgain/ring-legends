@@ -2898,6 +2898,9 @@ impl World {
             if p.defectors() {
                 h.write(1);
             }
+            if p.guest_staying() {
+                h.write(2);
+            }
         }
         for t in self.map.tiles() {
             h.write(u64::from(t.bits()));

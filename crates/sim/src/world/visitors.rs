@@ -440,7 +440,7 @@ impl World {
             self.world_map.next_party += 1;
             joiner.members = vec![who];
             joiner.purpose = Purpose::Migrants;
-            self.raise_petition(joiner, stay.at);
+            self.raise_guest_petition(joiner, stay.at);
         }
         if !stay.party.members.is_empty() {
             self.send_home(stay.party);

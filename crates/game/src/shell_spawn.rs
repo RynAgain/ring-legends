@@ -982,7 +982,7 @@ pub(crate) fn alert_list(
         .world
         .petitions()
         .iter()
-        .filter(|p| p.asked() && p.visitor.is_some())
+        .filter(|p| p.asked() && !p.family())
         .map(|p| (p, hud::petition_text(&sim.world, p)))
         .collect();
     let mut asked: Vec<String> = guest_asks.iter().map(|(_, t)| t.clone()).collect();
