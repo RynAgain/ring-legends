@@ -223,8 +223,11 @@ mod governor {
     fn an_old_save_version_is_refused() {
         let w = colony(1);
         let mut bytes = w.save_bytes();
-        bytes[4] = bytes[4].wrapping_sub(3);
-        assert!(World::load_bytes(&bytes).is_err());
+        bytes[4..8].copy_from_slice(&73u32.to_le_bytes());
+        assert_eq!(
+            World::load_bytes(&bytes).err(),
+            Some(sim::LoadError::Version(73))
+        );
     }
 }
 
