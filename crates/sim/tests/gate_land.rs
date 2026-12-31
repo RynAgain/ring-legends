@@ -679,9 +679,7 @@ fn aquifer_marks_sit_only_on_rock_walls_inside_a_band() {
 fn the_sea_has_deep_rock_under_it_magma_in_it_and_mythril_above_it() {
     let atlas = land(3);
     let mut with_sea = 0;
-    // About 1 small site in 200 has its one pocket of mythril opened up by a
-    // cavern; this sample holds none of those.
-    for (x, y) in sites(&atlas).into_iter().step_by(29) {
+    for (x, y) in sites(&atlas) {
         let g = atlas.ground(x, y, 3, 2);
         let (sx, sy, _) = g.map.size();
         if g.magma.is_empty() {

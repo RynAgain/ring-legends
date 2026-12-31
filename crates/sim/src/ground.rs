@@ -416,6 +416,7 @@ impl Atlas {
         }
         soak_band(&mut map, low, self.aquifer(x, y));
         let cave_floors = carve_caverns(&mut map, seed, self.cavern_layers(x, y), low, rock_top);
+        keep_mythril(&mut map, seed, deep);
         map.reveal_from_sky();
         let (cx, cy) = square.camp;
         let start = Pos::new(cx, cy, at(cx, cy));
@@ -579,6 +580,32 @@ fn carve_sea(map: &mut Map, low: i32) -> Vec<Pos> {
         }
     }
     sea
+}
+
+/// A cavern can open up every tile the mythril lies in. Then one tile of
+/// the rock left in its levels holds it instead, drawn apart from the rest
+/// so no other site changes.
+fn keep_mythril(map: &mut Map, seed: u64, deep: i32) {
+    let (sx, sy, _) = map.size();
+    let mut rock = Vec::new();
+    for z in deep..deep + MYTHRIL_LEVELS {
+        for y in 0..sy {
+            for x in 0..sx {
+                let p = Pos::new(x, y, z);
+                let Some(t) = map.get(p) else { continue };
+                if t.material() == MYTHRIL {
+                    return;
+                }
+                if t.shape() == Shape::Wall && is_rock(t.material()) {
+                    rock.push(p);
+                }
+            }
+        }
+    }
+    let mut rng = Rng::mixed(hash(seed, 63, 0, 0));
+    if let Some(&p) = rock.get(rng.range_i32(0, rock.len().max(1) as i32) as usize) {
+        map.set(p, Tile::new(MYTHRIL, Shape::Wall));
+    }
 }
 
 /// Marks the stone in the aquifer band, wherever it is still solid rock.
@@ -1604,6 +1631,46 @@ mod pinned {
         assert_eq!(carve_caverns(&mut snug, 5, 1, 40, |_, _| 32)[0].len(), 9);
         let mut lid = rock(3);
         assert!(carve_caverns(&mut lid, 5, 1, 40, |_, _| 31)[0].is_empty());
+    }
+
+    #[test]
+    fn a_site_whose_mythril_the_caverns_took_gets_one_tile_back_in_the_rock() {
+        let mythril = |m: &Map| -> Vec<Pos> {
+            let (sx, sy, sz) = m.size();
+            (0..sz)
+                .flat_map(|z| (0..sy).flat_map(move |y| (0..sx).map(move |x| Pos::new(x, y, z))))
+                .filter(|&p| m.get(p).unwrap().material() == MYTHRIL)
+                .collect()
+        };
+        let open = Tile::new(material::AIR, Shape::Open);
+        let soil = Tile::new(SOIL, Shape::Wall);
+        let stone = Tile::new(material::STONE, Shape::Wall);
+        let floor = Tile::new(material::STONE, Shape::Floor);
+        // One rock wall among tiles that cannot hold it, in the band.
+        let only = Pos::new(5, 6, DEEP_LEVELS + MYTHRIL_LEVELS - 1);
+        let mut m = rock(1);
+        let (sx, sy, sz) = m.size();
+        for z in 0..sz {
+            for y in 0..sy {
+                for x in 0..sx {
+                    let t = [open, soil, floor][((x + y) % 3) as usize];
+                    let inside = (DEEP_LEVELS..DEEP_LEVELS + MYTHRIL_LEVELS).contains(&z);
+                    m.set(Pos::new(x, y, z), if inside { t } else { stone });
+                }
+            }
+        }
+        let mut none = m.clone();
+        keep_mythril(&mut none, 7, DEEP_LEVELS);
+        assert_eq!(none.tiles(), m.tiles(), "no rock left: nothing to do");
+        m.set(only, stone);
+        keep_mythril(&mut m, 7, DEEP_LEVELS);
+        assert_eq!(mythril(&m), [only]);
+        assert_eq!(m.get(only).unwrap().shape(), Shape::Wall);
+        // A site that still has some is left as it is.
+        let mut kept = rock(1);
+        kept.set(Pos::new(0, 0, 0), Tile::new(MYTHRIL, Shape::Wall));
+        keep_mythril(&mut kept, 7, 0);
+        assert_eq!(mythril(&kept), [Pos::new(0, 0, 0)]);
     }
 
     #[test]
