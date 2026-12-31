@@ -108,7 +108,7 @@ impl World {
         if self.map.get(p).is_none_or(|t| t.shape() != Shape::Open) {
             return false;
         }
-        let through = self.tree_base_at(p).is_some();
+        let through = self.standing_at(p).is_some();
         let held = self.floor_held(p);
         let linked = SIDES
             .iter()
@@ -126,7 +126,7 @@ impl World {
         }
         self.planned_roofs.insert(p);
         self.rooms_version += 1;
-        if let Some(base) = self.tree_base_at(p) {
+        if let Some(base) = self.standing_at(p) {
             self.order_mark(base);
         }
     }

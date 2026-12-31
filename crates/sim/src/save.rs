@@ -68,6 +68,7 @@ impl World {
             assert_eq!(bytes.pop(), Some(0), "nobody is strolling");
         }
         if version < PART_MADE_VERSION {
+            assert_eq!(bytes.pop(), Some(0), "no fruit tree is marked");
             assert_eq!(bytes.pop(), Some(0), "nothing was put together");
         }
         if version < MANNING_VERSION {
@@ -102,8 +103,8 @@ impl World {
             body.to_mut().push(0);
         }
         if version < PART_MADE_VERSION {
-            // No furniture remembers its parts.
-            body.to_mut().push(0);
+            // No furniture remembers its parts, no fruit tree is marked.
+            body.to_mut().extend_from_slice(&[0, 0]);
         }
         let (mut world, rest): (World, _) =
             postcard::take_from_bytes(&body).map_err(|e| LoadError::Corrupt(e.to_string()))?;

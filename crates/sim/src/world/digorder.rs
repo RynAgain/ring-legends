@@ -18,13 +18,14 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::trees::Tree;
-use super::{Job, Store, World};
+use super::{CitizenId, Job, Store, World};
 use crate::{DigKind, JobId, Map, Pos};
 
 /// Where a dig waits on a tree or on its neighbours, from the pieces of
 /// the world a job search already holds.
 pub(super) struct Waits<'a> {
     trees: &'a BTreeMap<Pos, Tree>,
+    orchard: &'a BTreeMap<Pos, Option<CitizenId>>,
     depth: Option<&'a BTreeMap<Pos, u16>>,
     pub job_at: &'a BTreeMap<Pos, JobId>,
 }
@@ -32,10 +33,12 @@ pub(super) struct Waits<'a> {
 impl<'a> Waits<'a> {
     pub fn new(
         trees: &'a BTreeMap<Pos, Tree>,
+        orchard: &'a BTreeMap<Pos, Option<CitizenId>>,
         depth: &'a Option<BTreeMap<Pos, u16>>,
         job_at: &'a BTreeMap<Pos, JobId>,
     ) -> Self {
         Waits {
+            orchard,
             trees,
             job_at,
             depth: depth.as_ref(),
@@ -44,7 +47,9 @@ impl<'a> Waits<'a> {
 
     pub fn holds(&self, job: &Job) -> bool {
         let at = job.target;
-        if matches!(job.kind, DigKind::Stair | DigKind::Channel) && self.trees.contains_key(&at) {
+        if matches!(job.kind, DigKind::Stair | DigKind::Channel)
+            && (self.trees.contains_key(&at) || self.orchard.contains_key(&at))
+        {
             return true;
         }
         let Some(depth) = self.depth else {

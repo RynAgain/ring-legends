@@ -426,10 +426,13 @@ impl World {
             }
             // A pasture needs no clear ground.
             if kind != ZoneKind::Pasture {
+                let fruit = self.plants.keys().copied();
+                let fruit = fruit.filter(|&p| self.fruit_tree_at(p) == Some(p));
                 let trees: Vec<Pos> = self
                     .trees
                     .keys()
                     .copied()
+                    .chain(fruit)
                     .filter(|&p| area.contains(p))
                     .collect();
                 for p in trees {

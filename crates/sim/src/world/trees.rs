@@ -276,6 +276,7 @@ impl World {
             && !self.sites.contains_key(&p)
             && !self.planned_sites.contains_key(&p)
             && !self.planned_farms.contains(&p)
+            && !self.orchard.contains_key(&p)
             && self.planned_bench_over(p).is_none()
             && !self.job_at.contains_key(&p)
     }
@@ -328,6 +329,7 @@ impl World {
                 self.drop_fell(cid);
             }
         }
+        self.mark_orchard(area, on, &awaited);
     }
 
     /// Takes down the whole tree that stands on `p`, base or any level
@@ -361,6 +363,8 @@ impl World {
         citizen.path.clear();
         if let Some(tree) = self.trees.get_mut(&fell.tree) {
             tree.feller = None;
+        } else if let Some(feller) = self.orchard.get_mut(&fell.tree) {
+            *feller = None;
         }
     }
 
@@ -431,11 +435,13 @@ impl World {
         let mut regions = std::collections::BTreeSet::new();
         let mut waited = std::collections::BTreeMap::new();
         let awaited = self.awaited_trees();
-        for (&p, t) in self.trees.iter() {
-            if t.marked
-                && t.feller.is_none()
-                && let Some(r) = self.reach.region(&self.map, p)
-            {
+        let trees = self.trees.iter();
+        let free = trees
+            .filter(|(_, t)| t.marked && t.feller.is_none())
+            .map(|(&p, _)| p);
+        let fruit = self.orchard.iter().filter(|(_, f)| f.is_none());
+        for p in free.chain(fruit.map(|(&p, _)| p)) {
+            if let Some(r) = self.reach.region(&self.map, p) {
                 regions.insert(r);
                 if self.dig_waits_on_tree(p) || awaited.contains(&p) {
                     waited.insert(p, r);
@@ -469,8 +475,8 @@ impl World {
                 continue;
             };
             let mut path = std::mem::take(&mut self.scratch_path);
-            let (trees, citizens, burrows, alert) =
-                (&self.trees, &self.citizens, &self.burrows, &self.alert);
+            let (trees, orchard) = (&self.trees, &self.orchard);
+            let (citizens, burrows, alert) = (&self.citizens, &self.burrows, &self.alert);
             let citizen = citizens.get(cid).expect("live");
             // Without a waited tree in reach, the first marked tree ends the
             // search as before.
@@ -478,9 +484,10 @@ impl World {
                 .iter()
                 .any(|(&p, &r)| r == region && alert.may_work(cid, citizen, burrows, p));
             let found = self.search.best(&self.map, from, &mut path, 0, |p| {
-                let free = trees
+                let free = (trees
                     .get(&p)
                     .is_some_and(|t| t.marked && t.feller.is_none())
+                    || orchard.get(&p) == Some(&None))
                     && alert.may_work(cid, citizen, burrows, p);
                 free.then(|| (u8::from(wanted && !waited.contains_key(&p)), ()))
             });
@@ -490,7 +497,12 @@ impl World {
             };
             trips += 1;
             waited.remove(&p);
-            self.trees.get_mut(&p).expect("listed").feller = Some(cid);
+            match self.trees.get_mut(&p) {
+                Some(tree) => tree.feller = Some(cid),
+                None => {
+                    self.orchard.insert(p, Some(cid));
+                }
+            }
             let citizen = self.citizens.get_mut(cid).expect("live");
             std::mem::swap(&mut citizen.path, &mut path);
             citizen.fell = Some(Fell {
@@ -510,7 +522,8 @@ impl World {
             self.drop_fell(cid);
             return;
         }
-        let grown = self.trees.get(&at).is_some_and(Tree::grown);
+        let fruit = self.orchard.contains_key(&at);
+        let grown = fruit || self.trees.get(&at).is_some_and(Tree::grown);
         if grown && !self.reach_up(cid) {
             return;
         }
@@ -525,6 +538,10 @@ impl World {
             return;
         }
         citizen.fell = None;
+        if fruit {
+            self.fell_fruit_tree(at);
+            return;
+        }
         // Read before the tree is down: what waited for it may change the tile.
         let kind = self.tree_wood(at);
         let (_, levels) = self.remove_tree(at).expect("fells keep their tree");
@@ -558,12 +575,23 @@ impl World {
                 return Err(p);
             }
         }
+        for (&p, &feller) in &self.orchard {
+            let fells = |cid| {
+                let c = self.citizens.get(cid);
+                c.and_then(|c| c.fell).is_some_and(|f| f.tree == p)
+            };
+            let grown = self.plants.get(&p).is_some_and(|b| b.grown());
+            if !grown || !feller.is_none_or(fells) {
+                return Err(p);
+            }
+        }
         for (cid, c) in self.citizens.iter() {
             if let Some(fell) = c.fell
                 && self
                     .trees
                     .get(&fell.tree)
                     .is_none_or(|t| t.feller != Some(cid))
+                && self.orchard.get(&fell.tree) != Some(&Some(cid))
             {
                 return Err(fell.tree);
             }

@@ -991,6 +991,46 @@ mod conveyors {
     }
 
     #[test]
+    fn a_bench_with_wood_or_metal_switched_off_takes_no_kind_of_it() {
+        for (bench, class, kind) in [
+            (WorkshopKind::Saw, material::WOOD, material::OAK),
+            (
+                WorkshopKind::TripHammer,
+                material::METAL,
+                material::IRON_BAR,
+            ),
+        ] {
+            let mut w = yard(0);
+            put(&mut w, at(6, 6), Furniture::Workshop(bench));
+            let recipes = bench.recipes();
+            let recipe = recipes.iter().position(|r| r.input == class).expect("one");
+            w.apply(Command::QueueAdd {
+                at: at(6, 6),
+                recipe: recipe as u8,
+                count: 1,
+            });
+            w.apply(Command::SetIngredient {
+                at: at(6, 6),
+                material: class,
+                allowed: false,
+            });
+            assert!(w.workshops[&at(6, 6)].refused.contains(&class));
+            lay(&mut w, at(5, 6), kind, 5);
+            assert_eq!(
+                w.belt_info(at(5, 6)).unwrap().stalled,
+                "Workshop wants other input",
+                "{bench:?}"
+            );
+            w.drop_goods(at(2, 2), kind, 5);
+            for _ in 0..400 {
+                step(&mut w);
+            }
+            let shop = &w.workshops[&at(6, 6)];
+            assert_eq!((shop.held, shop.orders), (0, 1), "{bench:?}");
+        }
+    }
+
+    #[test]
     fn a_belt_ending_at_a_bench_feeds_the_order_waiting_there() {
         let mut w = bench(0);
         lay(&mut w, at(5, 6), material::SUNROOT, 2);

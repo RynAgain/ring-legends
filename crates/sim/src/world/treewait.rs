@@ -50,7 +50,7 @@ impl World {
         out.extend(
             self.planned_roofs
                 .iter()
-                .filter(|&&p| self.tree_base_at(p).is_some())
+                .filter(|&&p| self.standing_at(p).is_some())
                 .map(|&p| (p, Piece::Floor)),
         );
         out
@@ -60,7 +60,7 @@ impl World {
     pub(super) fn trees_in_way(&self, p: Pos, piece: Piece) -> Vec<Pos> {
         footprint(p, piece)
             .into_iter()
-            .filter_map(|q| self.tree_base_at(q))
+            .filter_map(|q| self.standing_at(q))
             .collect()
     }
 
@@ -122,7 +122,7 @@ impl World {
         trees.extend(
             self.planned_roofs
                 .iter()
-                .filter_map(|&p| self.tree_base_at(p)),
+                .filter_map(|&p| self.standing_at(p)),
         );
         trees
     }
@@ -135,6 +135,9 @@ impl World {
         {
             tree.marked = true;
             self.trees_version += 1;
+            self.order_marks.insert(p);
+        } else if self.fruit_tree_at(p) == Some(p) && !self.orchard.contains_key(&p) {
+            self.mark_fruit_tree(p, true);
             self.order_marks.insert(p);
         }
     }
@@ -162,6 +165,7 @@ impl World {
         for p in done {
             self.order_marks.remove(&p);
             let Some(tree) = self.trees.get_mut(&p) else {
+                self.mark_fruit_tree(p, false);
                 continue;
             };
             tree.marked = false;

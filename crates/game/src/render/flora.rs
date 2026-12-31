@@ -27,6 +27,9 @@ const STALK: Rgb = [214, 208, 196];
 
 /// The pixel a plant shows at (`px`, `py`) of its tile, if any.
 pub(super) fn plant_pixel(look: PlantLook, px: i32, py: i32) -> Option<Rgb> {
+    if let Some(mark) = super::pixel::fell_corner(look.marked, px, py) {
+        return Some(mark);
+    }
     let winter = look.season == Season::Winter;
     match look.kind {
         PlantKind::Grass => grass(look, winter, px, py),
@@ -131,6 +134,7 @@ mod tests {
             grown: true,
             ripe,
             season,
+            marked: false,
         }
     }
 

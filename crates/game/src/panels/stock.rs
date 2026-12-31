@@ -79,13 +79,13 @@ pub(crate) const LEDGER: &[(&str, Goods)] = &[
         "Materials",
         &[
             ("Wood", &[material::WOOD]),
-            ("Oak", &[material::OAK]),
-            ("Birch", &[material::BIRCH]),
-            ("Pine", &[material::PINE]),
-            ("Willow", &[material::WILLOW]),
-            ("Fungus wood", &[material::FUNGUS_WOOD]),
-            ("Applewood", &[material::APPLEWOOD]),
-            ("Pearwood", &[material::PEARWOOD]),
+            ("Wood: oak", &[material::OAK]),
+            ("Wood: birch", &[material::BIRCH]),
+            ("Wood: pine", &[material::PINE]),
+            ("Wood: willow", &[material::WILLOW]),
+            ("Wood: fungus wood", &[material::FUNGUS_WOOD]),
+            ("Wood: applewood", &[material::APPLEWOOD]),
+            ("Wood: pearwood", &[material::PEARWOOD]),
             ("Planks", &[material::PLANKS]),
             ("Charcoal", &[material::CHARCOAL]),
             ("Medicine", &[material::MEDICINE]),
@@ -161,6 +161,9 @@ pub(crate) fn stock_page(sim: &Sim) -> Page {
         blocks.push(Block::Section((*category).to_string()));
         let mut rows: Vec<Row> = goods
             .iter()
+            // A kind of wood is part of the Wood row, so it shows only
+            // when there is some.
+            .filter(|(_, ms)| !material::WOOD_KINDS.contains(&ms[0]) || world.stock(ms[0]) > 0)
             .map(|(name, ms)| goods_row(world, name, ms))
             .collect();
         if *category == "Food and drink" {

@@ -460,9 +460,12 @@ fn fruit_lying_on_a_farm_tile_in_the_zone_is_carried_by_the_gatherer() {
     gather(&mut w, BUSH, true);
     let later = w.tick() + 250 * 3;
     run_to(&mut w, later);
-    assert!(!w.plants().contains_key(&BUSH), "the tree is cleared");
+    assert!(
+        w.plants().contains_key(&BUSH) && w.orchard().contains_key(&BUSH),
+        "the tree waits for a woodcutter"
+    );
     assert!(w.stock(material::PEARS) > 0, "carried off the farm tile");
-    assert!(w.farms().contains_key(&BUSH), "the farm stays");
+    assert!(w.planned_farms().contains(&BUSH), "the farm waits for it");
 }
 
 #[test]

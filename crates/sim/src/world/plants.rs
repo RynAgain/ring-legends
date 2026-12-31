@@ -127,6 +127,15 @@ impl PlantKind {
         }
     }
 
+    /// The wood of a fruit tree; other plants give none.
+    pub fn wood(self) -> Option<crate::MaterialId> {
+        match self {
+            PlantKind::Apple => Some(material::APPLEWOOD),
+            PlantKind::Pear => Some(material::PEARWOOD),
+            _ => None,
+        }
+    }
+
     /// What falls from the tree in autumn.
     pub fn windfall(self) -> Option<crate::MaterialId> {
         match self {
@@ -317,6 +326,12 @@ impl World {
             self.drop_forage(cid);
         }
         self.drop_perches_at(p);
+        if let Some(feller) = self.orchard.remove(&p) {
+            if let Some(cid) = feller {
+                self.drop_fell(cid);
+            }
+            self.settle_felled(p);
+        }
     }
 
     pub(super) fn drop_forage(&mut self, cid: CitizenId) {
@@ -341,7 +356,11 @@ impl World {
         let gone: Vec<Pos> = self
             .plants
             .iter()
-            .filter(|&(&p, plant)| !self.plantable(p, plant.kind) || !self.plant_room(p))
+            // A marked fruit tree waits for its feller, whatever is planned.
+            .filter(|&(&p, plant)| {
+                !self.plantable(p, plant.kind)
+                    || !(self.plant_room(p) || self.orchard.contains_key(&p))
+            })
             .map(|(&p, _)| p)
             .collect();
         changed |= !gone.is_empty();

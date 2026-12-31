@@ -518,5 +518,5 @@ fn a_woodcutter_fells_a_mushroom_tree_in_a_cavern_for_wood() {
     });
     let events = run(&mut w, 2_000, |w| w.trees().is_empty());
     assert!(events.contains(&Event::TreeFelled { at, wood: 3 }));
-    assert_eq!(on_ground(&w, material::WOOD), 3);
+    assert_eq!(on_ground(&w, material::FUNGUS_WOOD), 3);
 }

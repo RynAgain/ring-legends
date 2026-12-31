@@ -926,14 +926,19 @@ pub fn crop_color(kind: CropKind) -> Rgb {
     }
 }
 
+/// The notched corners of what is marked for felling.
+pub(super) fn fell_corner(marked: bool, px: i32, py: i32) -> Option<Rgb> {
+    let edge = |v: i32| !(4..=PX - 5).contains(&v);
+    (marked && edge(px) && edge(py)).then_some(FELL_MARK)
+}
+
 /// A sapling is a small tuft. A grown tree is a column of parts, one a
 /// level: the base with flared roots, bare trunk, trunk with branches, and
 /// a round crown on a trunk stub; one with no room above is a single round
 /// crown over a trunk. Trees marked for felling get notched corners.
 pub(super) fn tree_pixel(look: TreeLook, px: i32, py: i32) -> Option<Rgb> {
-    let edge = |v: i32| !(4..=PX - 5).contains(&v);
-    if look.marked && edge(px) && edge(py) {
-        return Some(FELL_MARK);
+    if let Some(mark) = fell_corner(look.marked, px, py) {
+        return Some(mark);
     }
     if look.cave {
         return mushroom_pixel(look.part, px, py);

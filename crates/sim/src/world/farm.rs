@@ -344,7 +344,7 @@ impl World {
                 && !self.planned_farms.contains(&p)
                 && self.waiting_bench_over(p).is_none();
             if free && self.crop_for(p).is_some() {
-                if self.trees.contains_key(&p) {
+                if self.trees.contains_key(&p) || self.fruit_tree_at(p) == Some(p) {
                     self.planned_farms.insert(p);
                     self.order_mark(p);
                 } else {

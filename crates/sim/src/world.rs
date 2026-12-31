@@ -68,6 +68,7 @@ mod needs_report;
 mod nobles;
 #[cfg(test)]
 mod old_curve;
+mod orchard;
 mod overlay;
 mod perch;
 mod petitions;
@@ -900,6 +901,8 @@ pub struct World {
     /// What each part of a piece of furniture put together from parts was
     /// made of, in the order of its cost.
     part_made: BTreeMap<Pos, Vec<crate::MaterialId>>,
+    /// Fruit trees marked for felling, each with who fells it.
+    orchard: BTreeMap<Pos, Option<CitizenId>>,
 }
 
 impl World {
@@ -954,6 +957,7 @@ impl World {
             placed: BTreeMap::new(),
             door_made: BTreeMap::new(),
             part_made: BTreeMap::new(),
+            orchard: BTreeMap::new(),
             housing: Housing::default(),
             roles: roles::starter_roles(),
             next_role: roles::starter_roles().len() as RoleId,
@@ -1862,7 +1866,7 @@ impl World {
             let mut path = std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
             let held = burrow.and_then(|b| self.burrows.get(&b));
             let (map, reach, jobs, passed) = (&self.map, &self.reach, &self.jobs, &mut self.passed);
-            let waits = Waits::new(&self.trees, &self.dig_depth, &self.job_at);
+            let waits = Waits::new(&self.trees, &self.orchard, &self.dig_depth, &self.job_at);
             passed.clear();
             let found = self.search.best(map, start, &mut path, good_enough, |p| {
                 let before = passed.len();
@@ -2400,7 +2404,7 @@ impl World {
                 missing += 1;
             }
         }
-        let waits = Waits::new(&self.trees, &self.dig_depth, &self.job_at);
+        let waits = Waits::new(&self.trees, &self.orchard, &self.dig_depth, &self.job_at);
         for (_, job) in self
             .jobs
             .iter()
@@ -3438,6 +3442,10 @@ impl World {
                 h.write(u64::from(m));
             }
         }
+        for (&p, feller) in &self.orchard {
+            h.pos(p);
+            h.write(feller.map_or(u64::MAX, |c| u64::from(c.index())));
+        }
         for (&p, t) in &self.trees {
             h.pos(p);
             h.write(pack(&[(u64::from(t.growth), 1), (u64::from(t.marked), 0)]));
@@ -3894,7 +3902,7 @@ mod tests {
     }
 
     fn jobs_above(w: &World, p: Pos, lift: u8) -> Vec<JobId> {
-        let waits = Waits::new(&w.trees, &w.dig_depth, &w.job_at);
+        let waits = Waits::new(&w.trees, &w.orchard, &w.dig_depth, &w.job_at);
         let mut out = Vec::new();
         open_jobs_above(&w.map, &w.reach, &w.jobs, &waits, p, lift, &mut out);
         out.into_iter().map(|(_, id)| id).collect()
@@ -3929,7 +3937,7 @@ mod tests {
         let mut w = testkit::hall();
         let p = Pos::new(10, 8, Z);
         let jobs = channel_block(&mut w, p.up());
-        let waits = Waits::new(&w.trees, &w.dig_depth, &w.job_at);
+        let waits = Waits::new(&w.trees, &w.orchard, &w.dig_depth, &w.job_at);
         let (held, free): (Vec<_>, Vec<_>) = jobs
             .iter()
             .map(|&(_, id)| id)
@@ -3962,7 +3970,7 @@ mod tests {
         let miner = testkit::citizen(&mut w, 3, 3);
         let jobs = channel_block(&mut w, Pos::new(10, 8, Z));
         assert!(miner_regions(&w, miner), "the middle is open");
-        let waits = Waits::new(&w.trees, &w.dig_depth, &w.job_at);
+        let waits = Waits::new(&w.trees, &w.orchard, &w.dig_depth, &w.job_at);
         let free: Vec<JobId> = jobs
             .iter()
             .map(|&(_, id)| id)

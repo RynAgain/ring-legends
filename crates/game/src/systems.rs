@@ -952,6 +952,7 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
                 grown: plant.grown(),
                 ripe: plant.ripe,
                 season: world.season(),
+                marked: world.orchard().contains_key(&p),
             };
             (p, look)
         }),

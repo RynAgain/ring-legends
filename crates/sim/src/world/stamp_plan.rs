@@ -350,7 +350,7 @@ impl World {
     /// Whether all that is at `p` is a tree rooted there, which is felled
     /// first.
     fn only_a_tree(&self, p: Pos) -> bool {
-        self.trees.contains_key(&p)
+        (self.trees.contains_key(&p) || self.fruit_tree_at(p) == Some(p))
             && !self.planned_sites.contains_key(&p)
             && !self.planned_farms.contains(&p)
     }
@@ -360,7 +360,7 @@ impl World {
             || self.mechs.contains_key(&p)
             || self.sites.contains_key(&p)
             || self.planned_sites.contains_key(&p)
-            || self.tree_base_at(p).is_some()
+            || self.standing_at(p).is_some()
             || self.farms.contains_key(&p)
             || self.planned_farms.contains(&p)
     }

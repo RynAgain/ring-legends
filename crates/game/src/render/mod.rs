@@ -266,6 +266,8 @@ pub struct PlantLook {
     pub grown: bool,
     pub ripe: bool,
     pub season: sim::Season,
+    /// A fruit tree marked for felling.
+    pub marked: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -388,7 +390,6 @@ pub fn material_name(m: MaterialId) -> &'static str {
     }
 }
 
-/// A block cut from a stone is named for it.
 fn plank_name(m: MaterialId) -> &'static str {
     match material::wood_kind(m) {
         Some(material::OAK) => "oak planks",
@@ -402,6 +403,7 @@ fn plank_name(m: MaterialId) -> &'static str {
     }
 }
 
+/// A block cut from a stone is named for it.
 fn block_name(m: MaterialId) -> &'static str {
     match material::block_stone(m) {
         Some(material::SANDSTONE) => "sandstone block",

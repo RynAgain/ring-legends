@@ -1498,6 +1498,7 @@ mod dump {
                             grown: plant.grown(),
                             ripe: plant.ripe,
                             season: world.season(),
+                            marked: world.orchard().contains_key(&p),
                         };
                         (p, look)
                     }),

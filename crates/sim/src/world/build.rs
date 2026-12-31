@@ -678,11 +678,11 @@ impl World {
     pub(super) fn fits_site(&self, p: Pos, piece: Piece) -> bool {
         self.fits_but_for_trees(p, piece)
             && self
-                .tree_base_at(p)
+                .standing_at(p)
                 .is_none_or(|base| piece == Piece::Floor && base != p)
-            && footprint(p, piece)
-                .iter()
-                .all(|&q| q == p || !self.trees.contains_key(&q))
+            && footprint(p, piece).iter().all(|&q| {
+                q == p || !(self.trees.contains_key(&q) || self.fruit_tree_at(q) == Some(q))
+            })
     }
 
     fn fits_but_for_trees(&self, p: Pos, piece: Piece) -> bool {

@@ -211,7 +211,7 @@ impl World {
                 Err("A crafter is at the bench")
             } else if shop.orders == 0 {
                 Err("Workshop has no orders")
-            } else if !recipe.uses(material) || shop.refused.contains(&material) {
+            } else if !recipe.uses(material) || shop.refuses(material) {
                 Err("Workshop wants other input")
             } else {
                 let left = if recipe.mixed() {

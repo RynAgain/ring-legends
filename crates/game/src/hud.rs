@@ -1794,6 +1794,13 @@ pub(crate) fn plant_text(world: &World, at: sim::Pos, plant: &sim::Plant) -> Str
     if plant.picker.is_some() {
         s += ", being picked";
     }
+    if let Some(feller) = world.orchard().get(&at) {
+        s += if feller.is_some() {
+            ", being felled"
+        } else {
+            ", marked for felling"
+        };
+    }
     s
 }
 

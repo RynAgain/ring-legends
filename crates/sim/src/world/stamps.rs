@@ -265,16 +265,14 @@ impl World {
                 .collect();
             self.planned_roofs.retain(|p| open.contains(p));
             self.prune_wished();
-            let treed: Vec<Pos> = open.iter().filter_map(|&p| self.tree_base_at(p)).collect();
+            let treed: Vec<Pos> = open.iter().filter_map(|&p| self.standing_at(p)).collect();
             for base in treed {
                 self.order_mark(base);
             }
             let ready: Vec<Pos> = open
                 .into_iter()
                 .filter(|&p| {
-                    self.floor_held(p)
-                        && !self.unfinished_below(p)
-                        && self.tree_base_at(p).is_none()
+                    self.floor_held(p) && !self.unfinished_below(p) && self.standing_at(p).is_none()
                 })
                 .collect();
             if ready.is_empty() {
@@ -299,7 +297,7 @@ impl World {
             .iter()
             .filter(|&(&p, _)| {
                 !self.job_at.contains_key(&p)
-                    && self.tree_base_at(p).is_none()
+                    && self.standing_at(p).is_none()
                     && self.wall_pending(p)
                     && self.map.get(p).is_some_and(|t| t.shape() == Shape::Floor)
                     && !self.raised_waits(p)

@@ -60,14 +60,17 @@ impl World {
     fn tool_work(&self, kind: ItemKind) -> bool {
         match kind {
             ItemKind::Pick => {
-                let waits = Waits::new(&self.trees, &self.dig_depth, &self.job_at);
+                let waits = Waits::new(&self.trees, &self.orchard, &self.dig_depth, &self.job_at);
                 self.open_jobs() > 0
                     && self
                         .jobs
                         .iter()
                         .any(|(_, j)| j.is_open() && !waits.holds(j))
             }
-            _ => self.trees.values().any(|t| t.marked && t.feller.is_none()),
+            _ => {
+                self.trees.values().any(|t| t.marked && t.feller.is_none())
+                    || self.orchard.values().any(Option::is_none)
+            }
         }
     }
 

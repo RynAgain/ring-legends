@@ -257,7 +257,7 @@ impl World {
         self.ensure_dig_depth();
         let mut path = std::mem::take(&mut self.scratch_path);
         let mut hits = Vec::new();
-        let waits = Waits::new(&self.trees, &self.dig_depth, &self.job_at);
+        let waits = Waits::new(&self.trees, &self.orchard, &self.dig_depth, &self.job_at);
         let (map, reach_map, jobs) = (&self.map, &self.reach, &self.jobs);
         let found = self.search.best(map, at, &mut path, 0, |p| {
             hits.clear();

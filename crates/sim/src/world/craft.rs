@@ -785,9 +785,16 @@ impl Workshop {
     }
 
     /// Whether the ingredient is switched off. Metal switched off is every
-    /// metal.
-    fn refuses(&self, m: MaterialId) -> bool {
-        self.refused.contains(&m) || material::is_bar(m) && self.refused.contains(&material::METAL)
+    /// metal; wood and planks switched off are every kind.
+    pub(super) fn refuses(&self, m: MaterialId) -> bool {
+        let class = if material::is_bar(m) {
+            material::METAL
+        } else if material::wood_kind(m).is_some() {
+            material::class(m)
+        } else {
+            m
+        };
+        self.refused.contains(&m) || self.refused.contains(&class)
     }
 
     /// Units of `m` in the batch on the bench, 0 when it is for another
@@ -2486,8 +2493,8 @@ impl World {
     }
 
     /// Puts what a finished order makes on the bench at `shop`, no better
-    /// than `cap`, made of `stuff`, the exact material of the input: a granite table from granite, copper bars from
-    /// copper ore.
+    /// than `cap`, made of `stuff`, the exact material of the input: a
+    /// granite table from granite, copper bars from copper ore.
     pub(super) fn deliver_of(
         &mut self,
         shop: Pos,
