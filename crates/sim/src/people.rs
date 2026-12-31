@@ -1515,8 +1515,9 @@ impl Register {
 
     /// The winner of the challenge for the seat of an orc realm, with the
     /// two best who lost to them: any adult of any folk but goblin who
-    /// lives in the seat town, never `old`, a ruler, or one of the colony.
-    /// The strongest wins; the earlier born, then the lower id, wins a tie.
+    /// lives in the seat town, never `old`, a ruler, one of the colony, or
+    /// an orc who seeks death, who would have to give the seat up again the
+    /// next day. The strongest wins; the earlier born, then the lower id, wins a tie.
     pub(crate) fn challenge(
         &self,
         seat: SettlementId,
@@ -1532,6 +1533,7 @@ impl Register {
                     && !ruling.contains(&c)
                     && p.folk != Folk::Goblin
                     && p.allegiance != Allegiance::Colony
+                    && !p.seeks_death(self.year)
             })
             .collect();
         field.sort_by_cached_key(|&c| (std::cmp::Reverse(self.might(c)), self.get(c).born, c));
@@ -3610,6 +3612,24 @@ mod tests {
         assert_eq!(rulers[0], Some(order[1]), "the strongest but a ruler");
         assert_eq!(rulers[2], Some(top), "a ruler elsewhere keeps the seat");
         assert!(rulers[1].is_some_and(|x| x != top), "and is not won over");
+    }
+
+    #[test]
+    fn two_old_orcs_do_not_trade_the_seat_and_a_younger_one_takes_it() {
+        let old_orcs = || vec![born_at(Folk::Orc, -45), born_at(Folk::Orc, -45)];
+        let mut r = Register::of_people(old_orcs());
+        let mut realms = [orc_realm(&r, SuccessionLaw::Strongest)];
+        assert!(crate::rule::succeed(&mut r, &mut realms).is_empty());
+        assert_eq!(realms[0].ruler, Some(0));
+
+        let mut people = old_orcs();
+        people.push(born_at(Folk::Orc, -20));
+        let mut r = Register::of_people(people);
+        assert!(r.might(1) > r.might(2), "the old one is the stronger");
+        let mut realms = [orc_realm(&r, SuccessionLaw::Strongest)];
+        assert_eq!(crate::rule::succeed(&mut r, &mut realms).len(), 1);
+        assert_eq!(realms[0].ruler, Some(2));
+        assert!(crate::rule::succeed(&mut r, &mut realms).is_empty());
     }
 
     #[test]

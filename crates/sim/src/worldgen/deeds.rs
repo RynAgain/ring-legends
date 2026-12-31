@@ -2593,7 +2593,12 @@ mod tests {
                 Some(DeathCause::Battle { by: warren })
             );
         }
-        let line = sought_line(&atlas);
+        // Another realm's old orcs may have gone after another warren.
+        let line = (atlas.people.history.entries().iter())
+            .rev()
+            .find(|e| matches!(e.what, Happened::SoughtDeath { person, .. } if dead.contains(&person)))
+            .map(|e| crate::plain(&e.sentence(&names(&atlas))))
+            .expect("a death sought");
         let name = atlas.factions[usize::from(warren)].name.clone();
         assert!(line.contains("against the host of the"), "{line}");
         assert!(line.contains(&name), "{line} names {name}");

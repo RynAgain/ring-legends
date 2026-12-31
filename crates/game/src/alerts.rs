@@ -1017,6 +1017,16 @@ fn news(world: &World, e: &Event) -> Option<(Kind, String, Option<Pos>)> {
             ),
             None,
         ),
+        Event::RulerSucceeded { faction, old, new } if world.people().get(old).alive() => (
+            Kind::RulerDead,
+            format!(
+                "{} won the rule of {} from {}",
+                world.people().get(new).name(),
+                world.world_map().factions[usize::from(faction)].name,
+                world.people().get(old).name()
+            ),
+            None,
+        ),
         Event::RulerSucceeded { faction, old, new } => (
             Kind::RulerDead,
             format!(
@@ -1375,6 +1385,26 @@ mod tests {
         assert!(after.auto && after.fix.is_none() && !after.urgent);
         assert_eq!(after.text, format!("{} (auto)", before.text));
         assert!(beds(&watch.stacked(&w)).is_none());
+    }
+
+    #[test]
+    fn a_seat_won_from_a_living_ruler_is_not_told_as_a_death() {
+        let w = storied();
+        let ruler = w.world_map().factions[0].ruler.expect("a ruler");
+        let mut watch = Watch::default();
+        watch.note(
+            &w,
+            &[Event::RulerSucceeded {
+                faction: 0,
+                old: ruler,
+                new: ruler,
+            }],
+        );
+        let said = watch.stacked(&w).remove(0).text;
+        assert!(
+            said.contains(" won the rule of ") && !said.contains("died"),
+            "{said}"
+        );
     }
 
     #[test]
