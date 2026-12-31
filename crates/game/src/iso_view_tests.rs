@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::tests::test_view;
+use bevy::mesh::VertexAttributeValues;
 use bevy::window::PrimaryWindow;
 use sim::{Area, Command, DigKind, DigOrder, Priority, Select};
 
@@ -26,6 +27,8 @@ fn iso_app(sim: Sim, z: i32, at: Pos, screen: (u32, u32)) -> App {
         })
         .init_resource::<IsoArt>()
         .init_resource::<Assets<Image>>()
+        .init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<ColorMaterial>>()
         .add_systems(Update, draw_iso);
     app.world_mut().spawn((
         Window {
@@ -96,50 +99,81 @@ fn on_show(app: &mut App) -> Vec<Chunk> {
     out
 }
 
-/// Every sprite of the layers on show: where it is, its shade and the
-/// pixels it shows.
-fn picture(app: &mut App) -> Vec<([i32; 3], [u32; 4], Vec<u8>)> {
+/// Every quad of the layers on show: its corners, its shade and the pixels
+/// it shows.
+fn picture(app: &mut App) -> Vec<([i32; 5], [u32; 4], Vec<u8>)> {
     let shown = on_show(app);
     let ids: Vec<Entity> = {
         let art = app.world().resource::<IsoArt>();
         shown
             .iter()
-            .flat_map(|k| art.layers.get(k).expect("no hole").pieces.clone())
+            .filter_map(|k| art.layers.get(k).expect("no hole").quads.as_ref())
+            .map(|q| q.0)
             .collect()
     };
     let world = app.world();
     let images = world.resource::<Assets<Image>>();
-    let mut out: Vec<_> = ids
-        .into_iter()
-        .map(|e| {
-            let (s, t) = (
-                world.get::<Sprite>(e).unwrap(),
-                world.get::<Transform>(e).unwrap(),
-            );
-            let image = images.get(&s.image).unwrap();
-            let (r, data) = (s.rect.unwrap(), image.data.as_ref().unwrap());
-            let width = image.width() as usize;
-            let pixels: Vec<u8> = (r.min.y as usize..r.max.y as usize)
-                .flat_map(|y| {
-                    let from = (y * width + r.min.x as usize) * 4;
-                    data[from..from + r.width() as usize * 4].iter().copied()
+    let mut out = Vec::new();
+    for e in ids {
+        let mesh = world.resource::<Assets<Mesh>>();
+        let mesh = mesh.get(&world.get::<Mesh2d>(e).unwrap().0).unwrap();
+        let material = world.get::<MeshMaterial2d<ColorMaterial>>(e).unwrap();
+        let material = world
+            .resource::<Assets<ColorMaterial>>()
+            .get(&material.0)
+            .unwrap();
+        let image = images.get(material.texture.as_ref().unwrap()).unwrap();
+        let data = image.data.as_ref().unwrap();
+        let (width, height) = (image.width(), image.height());
+        let Some(VertexAttributeValues::Float32x3(at)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("positions");
+        };
+        let Some(VertexAttributeValues::Float32x2(uv)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0)
+        else {
+            panic!("uvs");
+        };
+        let c = material.color.to_srgba();
+        for (at, uv) in at.chunks(4).zip(uv.chunks(4)) {
+            let x = |u: f32| (u * width as f32).round() as usize;
+            let y = |v: f32| (v * height as f32).round() as usize;
+            let (l, r) = (x(uv[0][0]), x(uv[2][0]));
+            let pixels: Vec<u8> = (y(uv[0][1])..y(uv[2][1]))
+                .flat_map(|row| {
+                    let row = row * width as usize;
+                    data[(row + l) * 4..(row + r) * 4].iter().copied()
                 })
                 .collect();
-            let at = t.translation;
-            let c = s.color.to_srgba();
-            (
-                [at.x as i32, at.y as i32, (at.z * 1e4) as i32],
+            out.push((
+                [
+                    at[0][0] as i32,
+                    at[0][1] as i32,
+                    at[2][0] as i32,
+                    at[2][1] as i32,
+                    (at[0][2] * 1e6) as i32,
+                ],
                 [c.red, c.green, c.blue, c.alpha].map(f32::to_bits),
                 pixels,
-            )
-        })
-        .collect();
+            ));
+        }
+    }
     out.sort_unstable();
     out
 }
 
+/// Meshes standing in the world, and layers held that have pieces.
+fn meshes(app: &mut App) -> (usize, usize) {
+    let mut q = app.world_mut().query_filtered::<(), With<IsoPiece>>();
+    let spawned = q.iter(app.world()).count();
+    let art = app.world().resource::<IsoArt>();
+    (
+        spawned,
+        art.layers.values().filter(|b| b.pieces > 0).count(),
+    )
+}
+
 /// The picture a bake from nothing gives of the same colony and view.
-fn rebuilt(app: &mut App) -> Vec<([i32; 3], [u32; 4], Vec<u8>)> {
+fn rebuilt(app: &mut App) -> Vec<([i32; 5], [u32; 4], Vec<u8>)> {
     app.world_mut().resource_mut::<View>().iso = false;
     app.update();
     app.world_mut().resource_mut::<View>().iso = true;
@@ -148,7 +182,7 @@ fn rebuilt(app: &mut App) -> Vec<([i32; 3], [u32; 4], Vec<u8>)> {
 }
 
 /// Settles, then holds what is kept against a fresh bake.
-fn same_as_rebuilt(app: &mut App, what: &str) -> Vec<([i32; 3], [u32; 4], Vec<u8>)> {
+fn same_as_rebuilt(app: &mut App, what: &str) -> Vec<([i32; 5], [u32; 4], Vec<u8>)> {
     settle(app);
     let kept = picture(app);
     let z = app.world().resource::<View>().z;
@@ -161,6 +195,8 @@ fn same_as_rebuilt(app: &mut App, what: &str) -> Vec<([i32; 3], [u32; 4], Vec<u8
         let map = app.world().resource::<Sim>().world.map();
         assert!(*tops == iso::column_tops(map), "{what}: old column tops");
     }
+    let (spawned, shown) = meshes(app);
+    assert_eq!(spawned, shown, "{what}: a mesh left behind");
     let fresh = rebuilt(app);
     assert!(
         kept == fresh,
@@ -190,6 +226,11 @@ fn goods_dropped_in_one_chunk_look_at_that_layer_alone() {
     let (looked, ..) = settle(&mut app);
     let held = app.world().resource::<IsoArt>().layers.len();
     assert_eq!(looked, held, "a first pass looks at every layer");
+    let (spawned, shown) = meshes(&mut app);
+    assert_eq!(spawned, shown, "one mesh to a layer, however many pieces");
+    let art = app.world().resource::<IsoArt>();
+    let pieces: usize = art.layers.values().map(|b| b.pieces).sum();
+    assert!(pieces > 20 * spawned, "{pieces} pieces in {spawned} meshes");
     assert_eq!(settle(&mut app), (0, 0, 0), "a still view does nothing");
     send(
         &mut app,
@@ -454,4 +495,34 @@ fn a_jump_or_a_fast_pan_leaves_no_holes_and_the_cache_stays_bounded() {
         jumped == rebuilt(&mut app),
         "a jump shows a fresh bake at once"
     );
+}
+
+#[test]
+fn a_quad_shows_its_art_unscaled_and_writes_depth_the_camera_can_tell_apart() {
+    let sim = new_sim(1, AREA);
+    let at = open_floor(&sim);
+    let mut app = iso_app(sim, SURFACE, at, (640, 360));
+    app.add_systems(Update, iso_camera);
+    settle(&mut app);
+    let mut camera = app
+        .world_mut()
+        .query_filtered::<&Projection, With<MainCamera>>();
+    let Projection::Orthographic(o) = camera.single(app.world()).unwrap() else {
+        panic!("an orthographic camera");
+    };
+    assert_eq!((o.near, o.far), (-DEPTH_RANGE, DEPTH_RANGE));
+    let world = app.world();
+    let materials = world.resource::<Assets<ColorMaterial>>();
+    assert!(
+        materials
+            .iter()
+            .all(|(_, m)| m.alpha_mode == AlphaMode2d::Mask(0.5)),
+        "a blended quad writes no depth"
+    );
+    let quads = picture(&mut app);
+    assert!(!quads.is_empty());
+    for ([x0, y1, x1, y0, _], _, pixels) in quads {
+        assert!(x1 > x0 && y1 > y0, "a quad faces the camera");
+        assert_eq!(pixels.len() as i32, (x1 - x0) * (y1 - y0) * 4);
+    }
 }

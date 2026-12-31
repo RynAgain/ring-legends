@@ -1,15 +1,18 @@
-//! The isometric view in the game: chunks baked once per level and turn,
-//! cut into one sprite per tile piece and sorted with the creatures by
-//! depth. The top-down view is untouched and stays the default.
+//! The isometric view in the game: chunks baked once per level and turn
+//! and drawn as one mesh each, a quad per tile piece at that piece's depth,
+//! so the depth buffer sorts them with the creatures. The top-down view is
+//! untouched and stays the default.
 
 use super::*;
+use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::sprite_render::AlphaMode2d;
 use render::iso::{self, Frame, Stamps};
 
 /// The top-down chunk sprites, hidden while the iso view is on.
 #[derive(Component)]
 pub(crate) struct TopDown;
 
-/// One baked piece (a block or a standing tree) of the iso view.
+/// The mesh of one chunk's level: its blocks and standing trees.
 #[derive(Component)]
 pub(crate) struct IsoPiece;
 
@@ -57,9 +60,9 @@ struct Baked {
     rot: u8,
     fade: f32,
     bytes: usize,
-    pieces: Vec<Entity>,
-    /// Keeps the baked image alive while its sprites show it.
-    _image: Option<Handle<Image>>,
+    pieces: usize,
+    /// The mesh and its material, if the layer has anything to show.
+    quads: Option<(Entity, Handle<ColorMaterial>)>,
 }
 
 /// What the last pass did, for the debug line and the tests.
@@ -71,9 +74,9 @@ pub(crate) struct Stats {
     /// Layers it compared with the map, and levels it worked out marks for.
     pub(crate) looked: usize,
     pub(crate) marked: usize,
-    /// Layers held, their sprites, and their bytes of image.
+    /// Layers held, their pieces, and their bytes of image.
     pub(crate) layers: usize,
-    pub(crate) sprites: usize,
+    pub(crate) pieces: usize,
     pub(crate) bytes: usize,
 }
 
@@ -95,10 +98,10 @@ pub(crate) struct IsoArt {
 }
 
 impl IsoArt {
-    /// Despawns every sprite and forgets everything baked from the map.
+    /// Despawns every mesh and forgets everything baked from the map.
     fn clear(&mut self, commands: &mut Commands) {
         for (_, baked) in self.layers.drain() {
-            for e in baked.pieces {
+            if let Some((e, _)) = baked.quads {
                 commands.entity(e).despawn();
             }
         }
@@ -296,6 +299,11 @@ fn on_screen(frame: Frame, (cx, cy): (i32, i32), z: i32, window: Option<[f32; 4]
     low - margin < r && high + margin > l && bottom - margin < t && top + iso::Z as f32 + margin > b
 }
 
+/// How far in front and behind the camera sees. Neighbouring levels are
+/// under 0.0001 apart in depth, which the default range of 1000 cannot tell
+/// apart in the depth buffer.
+const DEPTH_RANGE: f32 = 100.0;
+
 /// Keeps the middle of the screen on the same tile when the view turns or
 /// switches between top-down and iso.
 pub(crate) fn iso_camera(
@@ -303,7 +311,15 @@ pub(crate) fn iso_camera(
     view: Res<View>,
     mut was: Local<Option<(bool, u8)>>,
     mut camera: Query<&mut Transform, With<MainCamera>>,
+    mut projection: Query<&mut Projection, With<MainCamera>>,
 ) {
+    for mut p in &mut projection {
+        if matches!(p.as_ref(), Projection::Orthographic(o) if o.far != DEPTH_RANGE)
+            && let Projection::Orthographic(o) = p.as_mut()
+        {
+            (o.near, o.far) = (-DEPTH_RANGE, DEPTH_RANGE);
+        }
+    }
     let now = (view.iso, if view.iso { view.rot } else { 0 });
     let before = was.replace(now).unwrap_or(now);
     if before == now {
@@ -330,7 +346,8 @@ pub(crate) fn draw_iso(
     mut images: ResMut<Assets<Image>>,
     windows: Query<&Window>,
     camera: Query<(&Transform, &Projection), With<MainCamera>>,
-    mut sprites: Query<&mut Sprite, With<IsoPiece>>,
+    meshes: Option<ResMut<Assets<Mesh>>>,
+    materials: Option<ResMut<Assets<ColorMaterial>>>,
     mut top: Query<&mut Visibility, With<TopDown>>,
 ) {
     let shown = if view.iso {
@@ -350,6 +367,9 @@ pub(crate) fn draw_iso(
         }
         return;
     }
+    let (Some(mut meshes), Some(mut materials)) = (meshes, materials) else {
+        return;
+    };
     if art.era != sim.era {
         art.clear(&mut commands);
         art.era = sim.era;
@@ -413,10 +433,8 @@ pub(crate) fn draw_iso(
         .map(|(&k, _)| k)
         .collect();
     for k in gone {
-        if let Some(old) = art.layers.remove(&k) {
-            for e in old.pieces {
-                commands.entity(e).despawn();
-            }
+        if let Some((e, _)) = art.layers.remove(&k).and_then(|old| old.quads) {
+            commands.entity(e).despawn();
         }
     }
     let used: std::collections::BTreeSet<i32> =
@@ -467,18 +485,16 @@ pub(crate) fn draw_iso(
             b.seen = seen;
             if b.fade != fade {
                 b.fade = fade;
-                for &e in &b.pieces {
-                    if let Ok(mut s) = sprites.get_mut(e) {
-                        s.color = Color::srgb(fade, fade, fade);
-                    }
+                if let Some((_, handle)) = &b.quads
+                    && let Some(mut material) = materials.get_mut(handle)
+                {
+                    material.color = Color::srgb(fade, fade, fade);
                 }
             }
             continue;
         }
-        if let Some(old) = art.layers.remove(&key) {
-            for e in old.pieces {
-                commands.entity(e).despawn();
-            }
+        if let Some((e, _)) = art.layers.remove(&key).and_then(|old| old.quads) {
+            commands.entity(e).despawn();
         }
         early += usize::from(off);
         let started = std::time::Instant::now();
@@ -509,33 +525,24 @@ pub(crate) fn draw_iso(
             image.sampler = ImageSampler::nearest();
             images.add(image)
         });
-        let mut pieces = Vec::with_capacity(layer.pieces.len());
-        if let Some(handle) = &image {
-            for piece in &layer.pieces {
-                let (l, t, w, h) = layer.rect(piece);
-                let (x, y) = layer.centre(frame, piece);
-                let depth = frame.layer(layer.depth(frame, piece, size.2), size.2);
-                pieces.push(
-                    commands
-                        .spawn((
-                            Sprite {
-                                image: handle.clone(),
-                                rect: Some(Rect::new(
-                                    l as f32,
-                                    t as f32,
-                                    (l + w) as f32,
-                                    (t + h) as f32,
-                                )),
-                                color: Color::srgb(fade, fade, fade),
-                                ..default()
-                            },
-                            Transform::from_xyz(x.round(), y.round(), depth),
-                            IsoPiece,
-                        ))
-                        .id(),
-                );
-            }
-        }
+        let quads = image.map(|texture| {
+            let material = materials.add(ColorMaterial {
+                color: Color::srgb(fade, fade, fade),
+                // Art is wholly clear or wholly solid; masked meshes write
+                // depth, which sorts them against each other and the sprites.
+                alpha_mode: AlphaMode2d::Mask(0.5),
+                texture: Some(texture),
+                ..default()
+            });
+            let mesh = meshes.add(quad_mesh(&layer, frame, size.2));
+            let e = commands.spawn((
+                Mesh2d(mesh),
+                MeshMaterial2d(material.clone()),
+                Transform::default(),
+                IsoPiece,
+            ));
+            (e.id(), material)
+        });
         art.layers.insert(
             key,
             Baked {
@@ -544,26 +551,60 @@ pub(crate) fn draw_iso(
                 rot: view.rot,
                 fade,
                 bytes,
-                pieces,
-                _image: image,
+                pieces: layer.pieces.len(),
+                quads,
             },
         );
     }
     art.stats.millis = spent.as_secs_f32() * 1000.0;
     art.stats.layers = art.layers.len();
-    art.stats.sprites = art.layers.values().map(|b| b.pieces.len()).sum();
+    art.stats.pieces = art.layers.values().map(|b| b.pieces).sum();
     art.stats.bytes = art.layers.values().map(|b| b.bytes).sum();
     if art.stats.baked > 0 {
         debug!(
-            "iso: baked {} layers in {:.1} ms; holding {} layers, {} sprites, {} KB",
+            "iso: baked {} layers in {:.1} ms; holding {} layers, {} pieces, {} KB",
             art.stats.baked,
             art.stats.millis,
             art.stats.layers,
-            art.stats.sprites,
+            art.stats.pieces,
             art.stats.bytes / 1024
         );
     }
     art.drawn = Some(key);
+}
+
+/// One quad per piece of `layer`, in the order they are to be drawn where
+/// two share a depth, each where a sprite of that piece would stand.
+fn quad_mesh(layer: &iso::Layer, frame: Frame, levels: i32) -> Mesh {
+    let count = layer.pieces.len();
+    let (mut at, mut uv) = (Vec::with_capacity(count * 4), Vec::with_capacity(count * 4));
+    let mut indices = Vec::with_capacity(count * 6);
+    for piece in &layer.pieces {
+        let (l, t, w, h) = layer.rect(piece);
+        let (x, y) = layer.centre(frame, piece);
+        let depth = frame.layer(layer.depth(frame, piece, levels), levels);
+        let (x0, y1) = (x.round() - w as f32 / 2.0, y.round() + h as f32 / 2.0);
+        let (x1, y0) = (x0 + w as f32, y1 - h as f32);
+        let (u0, v0) = (l as f32 / layer.w as f32, t as f32 / layer.h as f32);
+        let u1 = (l + w) as f32 / layer.w as f32;
+        let v1 = (t + h) as f32 / layer.h as f32;
+        let from = at.len() as u32;
+        at.extend([
+            [x0, y1, depth],
+            [x0, y0, depth],
+            [x1, y0, depth],
+            [x1, y1, depth],
+        ]);
+        uv.extend([[u0, v0], [u0, v1], [u1, v1], [u1, v0]]);
+        indices.extend([0, 1, 2, 0, 2, 3].map(|i| from + i));
+    }
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, at)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+    .with_inserted_indices(Indices::U32(indices))
 }
 
 /// A tree part standing above the cut: its sprite centre and where its

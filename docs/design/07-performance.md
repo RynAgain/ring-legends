@@ -88,6 +88,27 @@ First numbers, 4 seeds of up to 3 years on an M4 (run p99 per seed; all runs fai
 - **First thing that breaks in the fort.** Beds: no bed is ever made (workshops stay at 0 in every run, so no carpenter), and the "fewer beds than citizens" line fires at month 3 in every run. Defence is next: giant animals maul the founders (`Mauled` is the main cause of death, with `Bled` after it) and a colony of 7 is dead by month 7 to 19 on most small maps. Food and drink are not the limit (most of the 150 food is left at month 7), and tantrums are rare (0 to 12 in a run, up to 38 at 16x16).
 - **Also found.** 4x4 seed 1 broke the lever, bridge and trap invariant at tick 6663. With `--bare true` (no tools) the fort builds nothing and all four seeds die, at 4x4 between tick 11,700 and 35,300.
 
+### Iso view (#173)
+
+The iso view holds one mesh per chunk level, with a quad per tile piece at that piece's depth, so the depth buffer sorts it with the creatures. The camera's depth range is 100 (at the default 1000 neighbouring levels tie). A pan bakes only what comes on screen, plus at most 4 layers a pass from a ring ahead of it, and keeps layers within a wider ring. A change to the map works the level marks out again over the next few passes and hashes only the layers whose marks or chunk moved, so lower levels on screen can lag by a few frames while the colony runs.
+
+Measured headless and offscreen on an Apple M4, 1920x1080, test build at opt-level 3, on a day-145 save (128x128x64, 43 citizens). Times in ms; "in, normal, out" are zoom 0.25, 1 and 4. These are CPU costs, not frame rate.
+
+| Paused, mean / p95 / max | Before: in | normal | out | After: in | normal | out |
+|---|---|---|---|---|---|---|
+| Still, main world | 3.0/5.0/28.9 | 2.5/3.1/3.8 | 4.4/5.0/9.6 | 2.1/2.8/4.5 | 2.2/3.5/5.2 | 2.0/3.0/4.8 |
+| Still, render world | 2.3/3.5/38.5 | 16.0/16.5/19.5 | 145/148/288 | 1.5/2.0/10.3 | 2.4/3.7/5.2 | 5.5/7.7/26.7 |
+| Panning, main world | 6.2/33.4/66.3 | 18.4/49.9/79.9 | 41.6/87.9/96.5 | 2.2/2.9/12.0 | 3.3/7.5/19.5 | 2.5/3.4/8.4 |
+| Panning, render world | 2.2/3.8/17.6 | 16.0/19.2/29.1 | 100/145/157 | 1.4/2.0/5.1 | 2.6/4.0/6.9 | 5.0/6.0/6.7 |
+
+| Other | Before: in / normal / out | After |
+|---|---|---|
+| Frame after goods alone change, main world (median) | 26.5 / 39.4 / 74.9 | 4.4 / 4.3 / 4.4 in the worst of 6 frames (23 over all 6) |
+| Layers compared with the map after that change | 64 / 234 / 693 | at most 1 |
+| First bake | 89 / 213 / 540 | 100 / 215 / 522 |
+| Layer images at first view, MB | 48 / 161 / 461 | 53 / 169 / 463 |
+| Pieces held after panning | 2,880 / 9,838 / 28,307 sprites | 6,571 / 16,681 / 28,609 quads |
+
 ## Why DF slows down, and our answer
 
 | Cause in DF (as widely reported by players) | Our answer |
