@@ -100,14 +100,16 @@ fn area_of(command: &Command) -> Option<Area> {
 }
 
 /// The tiles in `area` with a dig job, a building site, a planned site or
-/// a stairwell.
+/// floor, or a stairwell.
 fn marked(world: &World, area: Area) -> BTreeSet<Pos> {
     let jobs = world.jobs().iter().map(|(_, j)| j.target);
     let sites = world.sites().keys().copied();
     let planned = world.planned_sites().keys().copied();
+    let roofs = world.planned_roofs().iter().copied();
     let wells = world.stairwells().keys().copied();
     jobs.chain(sites)
         .chain(planned)
+        .chain(roofs)
         .chain(wells)
         .filter(|&p| area.contains(p))
         .collect()

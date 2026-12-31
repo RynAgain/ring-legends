@@ -771,11 +771,14 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
         (j.target, mark)
     });
     let mut marks = render::designations(map, jobs, z);
+    let waiting = world.waiting_on_trees();
     let plans: Vec<Pos> = world
         .jobs()
         .iter()
         .map(|(_, j)| j.target)
         .chain(world.sites().keys().copied())
+        .chain(waiting.iter().map(|&(p, _)| p))
+        .chain(world.planned_farms().iter().copied())
         .collect();
     render::lay_above(map, &mut marks, plans_shown(&plans, other_plans), z);
     render::lay_elsewhere(map, &mut marks, plans_shown(&plans, other_plans), z);
@@ -853,19 +856,25 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
         map,
         &mut marks,
         world.furniture().iter().map(|(&p, &f)| (p, f)),
-        world.sites().iter().flat_map(|(&p, s)| {
-            let mut tiles = vec![(p, s.piece)];
-            if let Piece::Furniture(f @ (Furniture::Workshop(_) | Furniture::Ballista)) = s.piece {
-                let annex = Piece::Furniture(Furniture::Annex);
-                tiles.extend(
-                    f.footprint(p)
-                        .into_iter()
-                        .filter(|&q| q != p)
-                        .map(|q| (q, annex)),
-                );
-            }
-            tiles
-        }),
+        world
+            .sites()
+            .iter()
+            .flat_map(|(&p, s)| {
+                let mut tiles = vec![(p, s.piece)];
+                if let Piece::Furniture(f @ (Furniture::Workshop(_) | Furniture::Ballista)) =
+                    s.piece
+                {
+                    let annex = Piece::Furniture(Furniture::Annex);
+                    tiles.extend(
+                        f.footprint(p)
+                            .into_iter()
+                            .filter(|&q| q != p)
+                            .map(|q| (q, annex)),
+                    );
+                }
+                tiles
+            })
+            .chain(waiting.iter().copied()),
         world.zones().iter().map(|(_, z)| (z.area, z.kind)),
         z,
     );
@@ -900,6 +909,20 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
                 crop: plot.crop.map(|c| c.kind),
                 ripe: plot.crop.is_some_and(|c| c.ripe()),
                 fed: world.fertilized_left(p) > 0,
+                soil: false,
+            };
+            (p, look)
+        }),
+        z,
+    );
+    render::lay_plots(
+        map,
+        &mut marks,
+        world.planned_farms().iter().map(|&p| {
+            let look = PlotLook {
+                crop: None,
+                ripe: false,
+                fed: false,
                 soil: false,
             };
             (p, look)

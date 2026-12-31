@@ -3653,38 +3653,79 @@ mod tests {
     fn a_workshop_that_will_not_fit_says_why_and_one_that_fits_is_planned() {
         let mut sim = world_sim();
         let kind = WorkshopKind::Carpenter;
-        let tree = *sim
-            .world
-            .trees()
-            .keys()
-            .next()
-            .expect("the start has trees");
+        let trees: Vec<Pos> = sim.world.trees().keys().copied().collect();
+        let over_tree = trees
+            .iter()
+            .map(|t| t.offset(1, 0, 0))
+            .find(|&p| sim.world.bench_misfit(p, kind).is_none())
+            .expect("a tree alone in the way of a bench");
         let mut view = test_view();
-        view.z = tree.z;
+        view.z = over_tree.z;
         view.act(Action::Pick(Tool::Build(Piece::Furniture(
             Furniture::Workshop(kind),
         ))));
-        view.hover = Some(tree.offset(1, 0, 0));
+        let refused = Pos::new(0, 0, view.z);
+        view.hover = Some(refused);
         let why = ui::map::hover_lines(&sim, &view).pop().expect("a line");
         assert!(why.warn, "{why:?}");
         assert!(why.text.starts_with("Workshop cannot go here: "), "{why:?}");
-        let area = Area::single(tree.offset(1, 0, 0));
-        sim.world.submit(view.command(area).unwrap());
+        sim.world
+            .submit(view.command(Area::single(refused)).unwrap());
         sim.world.apply_pending();
-        assert!(sim.world.sites().get(&tree.offset(1, 0, 0)).is_none());
+        assert!(sim.world.sites().get(&refused).is_none());
+        assert!(hud::place_reason(&sim.world, &view, over_tree).is_none());
+        sim.world
+            .submit(view.command(Area::single(over_tree)).unwrap());
+        sim.world.apply_pending();
+        assert!(sim.world.planned_sites().contains_key(&over_tree));
+        assert!(!sim.world.waiting_on_trees().is_empty());
         let open = sim
             .world
             .citizens()
             .iter()
             .map(|(_, c)| c.pos)
             .flat_map(|c| (-6..=6).flat_map(move |d| (-6..=6).map(move |e| c.offset(d, e, 0))))
-            .find(|&p| sim.world.bench_misfit(p, kind).is_none())
+            .find(|&p| {
+                let clear = trees
+                    .iter()
+                    .all(|t| t.z != p.z || (t.x - p.x).abs().max((t.y - p.y).abs()) > 2);
+                clear && sim.world.bench_misfit(p, kind).is_none()
+            })
             .expect("an open spot near the founders");
         view.hover = Some(open);
         assert!(hud::place_reason(&sim.world, &view, open).is_none());
         sim.world.submit(view.command(Area::single(open)).unwrap());
         sim.world.apply_pending();
         assert!(sim.world.sites().contains_key(&open), "the site is planned");
+    }
+
+    #[test]
+    fn a_wall_over_a_tree_shows_as_planned_and_undo_takes_the_mark_off() {
+        let mut sim = world_sim();
+        let p = *sim
+            .world
+            .trees()
+            .keys()
+            .next()
+            .expect("the start has trees");
+        let marked = |sim: &Sim| sim.world.tree_parts().any(|(q, _, m)| q == p && m);
+        let tile = |sim: &Sim| {
+            let sx = sim.world.map().size().0;
+            systems::level_decor(&sim.world, p.z, false)[(p.y * sx + p.x) as usize]
+        };
+        assert_eq!(tile(&sim).site, None);
+        let mut undo = undo::Undo::default();
+        let command = Command::PlanWall {
+            area: Area::single(p),
+            material: None,
+        };
+        undo.submit(&mut sim.world, 0, command, false);
+        assert!(marked(&sim) && sim.world.planned_sites().contains_key(&p));
+        assert_eq!(tile(&sim).site, Some(Piece::Wall));
+        undo.undo(&mut sim.world, 0);
+        sim.world.apply_pending();
+        assert!(!marked(&sim) && sim.world.planned_sites().is_empty());
+        assert!(undo.is_empty());
     }
 
     #[test]
