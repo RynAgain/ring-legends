@@ -295,6 +295,7 @@ impl Tally {
     /// A row for the world as it stands, from the tick times since the last.
     fn row(&self, world: &World, seed: u64, tick: u64, times: &mut [f64]) -> Row {
         times.sort_by(f64::total_cmp);
+        let stores = world.needs_report();
         Row {
             seed,
             month: tick / MONTH_TICKS,
@@ -310,8 +311,8 @@ impl Tally {
                 .values()
                 .filter(|f| matches!(f, Furniture::Bed))
                 .count(),
-            food: world.stock(material::FOOD),
-            drink: world.stock(material::DRINK),
+            food: stores.food.stock,
+            drink: stores.drink.stock,
             deaths: self.deaths,
             causes: self
                 .causes
@@ -561,6 +562,26 @@ mod tests {
             max_us: 0.0,
             rss_mb: 0.0,
         }
+    }
+
+    #[test]
+    fn a_row_counts_every_food_and_drink_not_only_what_the_founders_brought() {
+        let mut world = World::new(sim::Map::layered(1, 1, 1, 5, &mut Rng::new(3)));
+        for (material, amount) in [
+            (material::FOOD, 3),
+            (material::MEAL, 4),
+            (material::DRINK, 5),
+            (material::BREW, 6),
+        ] {
+            world.submit(Command::AddGoods {
+                at: Pos::new(i32::from(amount), 4, 5),
+                material,
+                amount,
+            });
+        }
+        world.apply_pending();
+        let row = Tally::default().row(&world, 0, 1, &mut []);
+        assert_eq!((row.food, row.drink), (7, 11));
     }
 
     #[test]
