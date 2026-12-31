@@ -104,9 +104,9 @@ const START_TRIAL_SEEDS: u16 = 5;
 const START_TOOLS: u16 = 2;
 /// Ticks per real second at each speed.
 const SPEEDS: [f32; 3] = [10.0, 30.0, 90.0];
-/// A season of play between autosaves. A save takes well under a
+/// Ticks of play between autosaves. A save takes well under a
 /// millisecond, so it runs between steps without a pause.
-const AUTOSAVE_TICKS: u64 = sim::SEASON_TICKS;
+const AUTOSAVE_TICKS: u64 = 5_000;
 /// Longest frame the simulation catches up on, so a stall does not turn
 /// into a burst of fast-forwarded play.
 const MAX_CATCH_UP: f32 = 0.1;
@@ -1508,7 +1508,7 @@ mod tests {
         assert!(sim.world.gather_zone().contains(&bush));
         assert!(sim.world.gather_zone().contains(&tree));
         let mut picked = false;
-        while sim.world.tick() < 4 * 5_000 / 3 + 2_000 {
+        while sim.world.tick() < sim::SEASON_TICKS + 3_667 {
             sim.world.step();
             picked |= sim.world.stock(material::BERRIES) > 0;
         }
@@ -2819,6 +2819,23 @@ mod tests {
         assert!(sim.load(&dir, &name, &mut view).starts_with("Loaded"));
         assert_eq!(sim.watch.settings(), &kept, "loading keeps the settings");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_game_autosaves_every_5000_ticks_not_every_season() {
+        let mut sim = new_sim(1, AREA);
+        let mut view = test_view();
+        let dir = scratch_dir("autosave");
+        sim.dir = Some(dir.clone());
+        for due in [5_000, 10_000] {
+            while sim.world.tick() < due - 1 {
+                systems::advance(&mut sim, &mut view);
+            }
+            assert!(!dir.exists(), "no save before tick {due}");
+            systems::advance(&mut sim, &mut view);
+            assert!(dir.exists(), "a save at tick {due}");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
     }
 
     #[test]

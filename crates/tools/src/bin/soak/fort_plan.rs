@@ -4,7 +4,7 @@
 //! colonists get building the phases one after another.
 
 use super::Args;
-use super::fort_stress::{MONTH_TICKS, admit, embark};
+use super::fort_stress::{MONTH_TICKS, RUN_YEAR, admit, embark};
 use sim::fortplan::{self, Order, Phase};
 use sim::{Command, Event, Furniture, Pos, Preset, Shape, World, material};
 use std::collections::BTreeMap;
@@ -325,7 +325,7 @@ pub fn build(seed: u64, args: &Args) -> Build {
     let dry: Vec<bool> = (0..world.map().volume())
         .map(|i| world.water_depth(world.map().pos_of(i)) == 0)
         .collect();
-    let ticks = args.years * sim::YEAR_TICKS;
+    let ticks = args.years * RUN_YEAR;
     for tick in 0..ticks {
         let run = world.fort_run();
         let placed = run.placed();
@@ -521,7 +521,7 @@ pub fn main(args: &Args) -> std::process::ExitCode {
     }
     println!();
     println!(
-        "BUILD: {} years, auto fort off, phase N+1 ordered when phase N is quiet",
+        "BUILD: {} years of {RUN_YEAR} ticks, auto fort off, phase N+1 ordered when phase N is quiet",
         args.years
     );
     println!("(* = left work that stopped moving for a month)");

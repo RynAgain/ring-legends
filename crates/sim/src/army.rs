@@ -4,12 +4,12 @@
 //! has a time limit and a plan to fall back to, ending in a retreat, so
 //! no army can hang about forever.
 
-use crate::{DAY_TICKS, Rng, SEASON_TICKS};
+use crate::{DAY_TICKS, Rng};
 
 /// Most fighters one army fields.
 pub const ARMY_MAX: u16 = 40;
-/// Longest an army stays on the map: one season.
-pub const ARMY_STAY: u64 = SEASON_TICKS;
+/// Longest an army stays on the map.
+pub const ARMY_STAY: u64 = 20 * DAY_TICKS;
 /// The defenders' edge on home ground.
 pub const DEFENDER_EDGE: f32 = 1.15;
 /// Full morale; at half or less an army breaks.

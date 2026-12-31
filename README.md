@@ -150,7 +150,7 @@ The title screen starts a **New world**: pick a seed and a world size, then a si
 | Shift `X`, Shift `F`, Shift `T` | Fell trees, farm plots, animal orders (tame, slaughter, clear) |
 | Shift `=` / `-`, Shift `]` / `[` | Workshop queue count of the last line, keep line of the recipe worked (the workshop page edits every line) |
 | Shift `J`, Shift `K` / `L` | Workshop profile; link input or product stockpiles |
-| `F5`, `F9` | Quicksave, load the quicksave. The game also autosaves every season. Worlds and their colonies live in `~/.ring-legends/worlds/` |
+| `F5`, `F9` | Quicksave, load the quicksave. The game also autosaves every 5,000 ticks (about 8 minutes at normal speed). Worlds and their colonies live in `~/.ring-legends/worlds/` |
 | `N` | Spawn a citizen (debug) |
 
 ## Build and test

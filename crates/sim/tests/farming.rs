@@ -353,3 +353,26 @@ fn a_farmer_replants_one_of_the_three_seeds_at_once() {
     assert!(w.farms()[&plot].crop.is_some(), "replanted");
     assert_eq!(on_ground(&w, material::DIMCAP_SEED), 2);
 }
+
+#[test]
+fn a_year_on_one_sunroot_plot_brings_seven_harvests_and_none_in_winter() {
+    let z = 10;
+    let mut w = World::new(Map::layered(1, 1, 1, z, &mut Rng::new(1)));
+    w.submit(Command::SpawnCitizen {
+        at: Pos::new(0, 0, z),
+    });
+    for material in [material::FOOD, material::DRINK] {
+        goods(&mut w, Pos::new(1, i32::from(material), z), material, 200);
+    }
+    farm(&mut w, Pos::new(6, 6, z));
+    goods(&mut w, Pos::new(3, 3, z), material::SUNROOT_SEED, 1);
+    let mut harvests = [0; 4];
+    while w.tick() < 4 * SEASON_TICKS {
+        w.step();
+        if w.events().iter().any(harvested) {
+            harvests[w.season() as usize] += 1;
+        }
+    }
+    w.check_invariants().unwrap();
+    assert_eq!(harvests, [3, 3, 1, 0]);
+}

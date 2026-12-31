@@ -34,7 +34,7 @@ pub const PLANT_TICKS: u32 = 15;
 pub const HARVEST_TICKS: u32 = 15;
 /// Farmers one assignment pass sends out.
 pub const FARM_TRIPS_PER_PASS: usize = 4;
-pub const SEASON_TICKS: u64 = 5_000;
+pub const SEASON_TICKS: u64 = 10_000;
 /// Extra growth steps a fertilized crop takes each growth pass.
 pub const FERTILIZED_GROWTH: u16 = 1;
 /// An irrigated crop skips one growth step in this many.
@@ -656,6 +656,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::DAY_TICKS;
     use crate::Tile;
     use crate::world::fight::tests::{M, Z, scene};
 
@@ -741,6 +742,63 @@ mod tests {
             w.ice.frozen = true;
             assert_eq!(w.crop_stalled(p), kind.surface(), "{} roofed", kind.name());
             w.ice.frozen = false;
+        }
+    }
+
+    #[test]
+    fn a_season_is_40_days_and_a_year_160() {
+        let mut w = crate::world::testkit::hall();
+        assert_eq!((DAY_TICKS, crate::DAYS_PER_YEAR), (250, 160));
+        assert_eq!((SEASON_TICKS, crate::YEAR_TICKS), (10_000, 40_000));
+        w.tick = 40 * DAY_TICKS - 1;
+        assert_eq!((w.season(), w.day()), (Season::Spring, 40));
+        w.step();
+        assert_eq!((w.season(), w.day()), (Season::Summer, 1));
+        let year = w.year();
+        w.tick = 160 * DAY_TICKS - 1;
+        assert_eq!((w.season(), w.day(), w.year()), (Season::Winter, 40, year));
+        w.step();
+        assert_eq!(
+            (w.season(), w.day(), w.year()),
+            (Season::Spring, 1, year + 1)
+        );
+    }
+
+    #[test]
+    fn pregnancy_and_compost_grow_with_the_season_and_gore_and_armies_do_not() {
+        assert_eq!(crate::PREGNANCY_TICKS, 30_000);
+        assert_eq!(crate::FERTILIZED_TICKS, 10_000);
+        assert_eq!((crate::GORE_FADE, crate::ARMY_STAY), (5_000, 5_000));
+        assert_eq!(crate::FORT_TIMEOUT, 4_998);
+    }
+
+    #[test]
+    fn an_older_save_keeps_its_year_and_ages_and_turns_one_year_next() {
+        // Day 146 of a colony's time: the second year of an 80-day calendar.
+        for version in [74, 81] {
+            let mut w = crate::world::testkit::hall();
+            let folk = crate::world::testkit::folk(&mut w, 2);
+            w.tick = 36_250;
+            let year = w.year();
+            let ages = |w: &World| -> Vec<i32> {
+                folk.iter()
+                    .map(|&(_, p)| w.people.get(p).age(w.year()))
+                    .collect()
+            };
+            let before = ages(&w);
+            let mut old = World::load_bytes(&w.save_bytes_as(version)).expect("an old save loads");
+            assert_eq!((old.year(), ages(&old)), (year, before.clone()));
+            assert_eq!((old.season(), old.day()), (Season::Winter, 26));
+            assert!(old.in_grace_year());
+            while old.tick() < 39_999 {
+                old.step();
+            }
+            assert_eq!(old.year(), year);
+            old.step();
+            assert_eq!(old.year(), year + 1);
+            assert!(!old.in_grace_year());
+            let older: Vec<i32> = before.iter().map(|a| a + 1).collect();
+            assert_eq!(ages(&old), older);
         }
     }
 }

@@ -21,7 +21,7 @@ Kept with the world and copied into each colony's save at founding. A colony add
 
 ## One clock
 
-A colony year is 4 seasons of 5,000 ticks (20,000 ticks, about 33 minutes at normal speed). History counts in whole years. The lineage pass and the colony use the same rules for pairing, births and deaths, at a year at a time and a tick at a time, so a family looks the same whichever ran it.
+A colony year is 4 seasons of 10,000 ticks (40,000 ticks, about 67 minutes at normal speed). History counts in whole years. The lineage pass and the colony use the same rules for pairing, births and deaths, at a year at a time and a tick at a time, so a family looks the same whichever ran it.
 
 ## Life stages
 

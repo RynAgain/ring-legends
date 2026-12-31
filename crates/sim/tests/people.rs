@@ -805,7 +805,8 @@ fn a_post_holder_who_dies_in_the_day_pass_leaves_the_post_empty_that_step() {
     let mut hit = 0;
     // The day pass draws the same dice every run, so which holder dies
     // on which day depends on the age odds; scan ages for a death at tick 500.
-    for extra in 0..400 {
+    // A day's odds are a 160th of the year's, so the ages go up two at a time.
+    for extra in (0..800).step_by(2) {
         let mut w = surface();
         let mut people = w.people().clone();
         let mut old = people.living();

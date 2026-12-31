@@ -17,7 +17,7 @@
 //! age, pair and have children, and friendly towns send migrants, and
 //! reports how many.
 //! `--background true` implies `--births`, runs the world beyond the colony
-//! for more than a year (use `--ticks 20100`) and reports tick mean, max and
+//! for more than a year (use `--ticks 40100`) and reports tick mean, max and
 //! the slowest tick that ran the year's deeds; `--world-size 65|129|257`
 //! sets the world map (default 257). The century soak the milestone gate
 //! runs is `--background true --world-size 129 --ticks 2000100 --seeds N`.
@@ -29,8 +29,8 @@
 //! least once a day) or any invariant breaks, and reports the ways the
 //! army tried and how it ended; use `--ticks 700000` or so.
 //! `--fort-stress true` runs the Full auto preset from a real embark (`--founders`,
-//! default 7; `--bare true` leaves out the pick, axe and building-goods kit; `--depth` chunks deep, default 4; `--years`, default 3) and logs
-//! one CSV row a month. It fails if the fort dies, stalls for a year or breaks
+//! default 7; `--bare true` leaves out the pick, axe and building-goods kit; `--depth` chunks deep, default 4; `--years` of 20,000 ticks each, not game years, default 3) and logs
+//! one CSV row a month of 1,666 ticks. It fails if the fort dies, stalls for 20,000 ticks or breaks
 //! the 07 tick limits. See 07 "Fort stress".
 //! `--mechanisms true` places levers, bridges, spike traps and piston walls
 //! (reach, facing and safety set at random), links and
@@ -102,7 +102,7 @@ struct Args {
     /// Places and runs the M8 machines: power, pumps, mills, belts, lifts, carts.
     machines: bool,
     /// Builds a loom and a tannery and sends them cloth and leather each
-    /// season, as a player who keeps the colony clothed would.
+    /// 5,000 ticks, as a player who keeps the colony clothed would.
     tailor: bool,
     /// Trains casters, puts The One in the colony and queues magic at a forge.
     magic: bool,
@@ -321,6 +321,8 @@ fn parse_args() -> Result<Args, String> {
 const SURFACE: i32 = 12;
 /// Ticks per row of the timings CSV.
 const WINDOW: u64 = 100;
+/// How often the soak refills goods and samples clothes.
+const GOODS_TICKS: u64 = 5_000;
 
 /// The magic recipes of the forge, in order.
 fn magic_recipes() -> Vec<(u8, sim::Recipe)> {
@@ -372,7 +374,7 @@ fn drive_magic(world: &mut World, tick: u64, size: (i32, i32), orders: &mut u64)
 }
 
 /// A loom and a tannery, set to keep clothes in stock for those due a set
-/// and sent cloth and leather each season, as a player who keeps the
+/// and sent cloth and leather every 5,000 ticks, as a player who keeps the
 /// colony clothed would.
 /// Where the tailor's benches stand.
 fn tailor_benches(size: (i32, i32)) -> [(Pos, WorkshopKind, sim::MaterialId); 2] {
@@ -417,7 +419,7 @@ fn drive_tailor(world: &mut World, tick: u64, size: (i32, i32)) {
                 furniture: Furniture::Workshop(kind),
             });
         }
-        if tick >= 5 && tick % sim::SEASON_TICKS == 5 {
+        if tick >= 5 && tick % GOODS_TICKS == 5 {
             let people = world.citizens().len() as u16;
             world.submit(Command::AddGoods {
                 at,
@@ -502,13 +504,13 @@ struct Report {
     causes: BTreeMap<String, u64>,
     /// Tantrums with nothing to smash (not deaths).
     tantrums: u64,
-    /// Every tantrum by year (20000 ticks each) and the bad thoughts held
+    /// Every tantrum by year (40000 ticks each) and the bad thoughts held
     /// at the time, one count per thought.
     tantrum_years: BTreeMap<u64, u64>,
     tantrum_thoughts: BTreeMap<String, u64>,
     /// The same, by the whole set of bad thoughts held at once.
     tantrum_sets: BTreeMap<String, u64>,
-    /// At each season's end: citizens with no clothes left, citizens, and
+    /// Every [`GOODS_TICKS`]: citizens with no clothes left, citizens, and
     /// spare sets in the colony.
     clothes: Vec<(usize, usize, usize)>,
     /// Citizens alive at the end.
@@ -1877,7 +1879,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             });
             world = loaded;
         }
-        if tick % sim::SEASON_TICKS == sim::SEASON_TICKS - 1 {
+        if tick % GOODS_TICKS == GOODS_TICKS - 1 {
             let ragged = world
                 .citizens()
                 .iter()
@@ -2194,7 +2196,7 @@ fn main() -> ExitCode {
         Ok(a) => a,
         Err(e) => {
             eprintln!(
-                "{e}\nusage: soak [--seeds N] [--first-seed N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true] [--raids true] [--siege true [--siege-ballistas N]] [--background true] [--world-size N] [--mechanisms true] [--machines true] [--magic true] [--tailor true] [--auto-fort true] [--cpu-time true] [--perf true] [--fort-plan true [--founders N] [--years N]] [--fort-stress true [--founders N] [--years N] [--depth N] [--bare true]] [--water N] [--fires N]"
+                "{e}\nusage: soak [--seeds N] [--first-seed N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true] [--raids true] [--siege true [--siege-ballistas N]] [--background true] [--world-size N] [--mechanisms true] [--machines true] [--magic true] [--tailor true] [--auto-fort true] [--cpu-time true] [--perf true] [--fort-plan true [--founders N] [--years N]] [--fort-stress true [--founders N] [--years N] [--depth N] [--bare true]] (--years counts 20000 ticks each, not game years) [--water N] [--fires N]"
             );
             return ExitCode::from(2);
         }
@@ -2297,7 +2299,7 @@ fn main() -> ExitCode {
                     r.tantrum_sets
                 );
                 eprintln!(
-                    "seed {seed}: clothes at each season's end (ragged, citizens, spare sets) {:?}",
+                    "seed {seed}: clothes every 5000 ticks (ragged, citizens, spare sets) {:?}",
                     r.clothes
                 );
                 if args.mechanisms {

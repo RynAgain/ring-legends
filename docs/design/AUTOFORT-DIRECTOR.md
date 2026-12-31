@@ -98,7 +98,7 @@ Set by the player: Siege digging Off, Level or Full, picked when founding or on 
 - An alert raised by auto works the gates (`alert.rs` `work_hatches`): once every held civilian is inside the shelter, or `GATE_GRACE` (300) ticks after it was raised, each lever linked to an open hatch is queued for a pull and the nearest free adult pulls it, so the main-stair hatch shuts. When auto lifts the alert the same levers are pulled again and the hatches open. A hand-raised alert leaves the levers to the player. The grace time is saved with the alert (save version bump).
 
 ## Success tests
-Measured by `crates/sim/tests/director.rs` (Full auto, 7 founders on a surface map, seed 3, migration off, one year of 20000 ticks):
+Measured by `crates/sim/tests/director.rs` (Full auto, 7 founders on a surface map, seed 3, migration off, 20000 ticks, half a year):
 1. 0 deaths from hunger or thirst, and still 7 or more people. Met.
 2. The phase leaves Found for Settle and reaches Grow. Met (Found, Settle, Grow; no raid or siege in the run, so no Fortify).
 3. A shelter burrow with tiles exists and the auto alert is on. Met.

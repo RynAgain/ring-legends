@@ -57,9 +57,9 @@ pub const HISTORY_YEARS: i32 = 250;
 pub const HISTORY_LENGTHS: [i32; 4] = [50, 125, 250, 500];
 /// Three seasons from conception to birth.
 pub const PREGNANCY_TICKS: u64 = crate::SEASON_TICKS * 3;
-/// Four seasons of 5,000 ticks.
+/// Four seasons of 10,000 ticks.
 pub const YEAR_TICKS: u64 = crate::SEASON_TICKS * 4;
-/// The world steps once a day: 20 days a season (see 14).
+/// The world steps once a day: 40 days a season (see 14).
 pub const DAY_TICKS: u64 = 250;
 pub const DAYS_PER_YEAR: u64 = YEAR_TICKS / DAY_TICKS;
 /// Living people a town holds before its births slow to nothing.

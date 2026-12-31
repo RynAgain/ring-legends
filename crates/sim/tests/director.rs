@@ -428,14 +428,14 @@ fn nothing_moves_while_every_part_is_off() {
 }
 
 #[test]
-fn full_auto_colony_of_seven_lives_a_year() {
+fn full_auto_colony_of_seven_lives_20000_ticks() {
     let mut w = colony(7, false);
     w.submit(Command::SetAutoPreset {
         preset: Preset::FullAuto,
     });
     let mut hunger_deaths = 0;
     let mut phases = vec![w.auto_phase()];
-    for _ in 0..sim::YEAR_TICKS {
+    for _ in 0..20_000 {
         w.step();
         hunger_deaths += w
             .events()

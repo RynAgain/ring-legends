@@ -1,14 +1,14 @@
-//! Gore. A mark left where folk were crushed fades after a season. A
+//! Gore. A mark left where folk were crushed fades after 20 days. A
 //! Clean order on marked tiles sends citizens with the hauling labor to
 //! scrub them off, one citizen to a tile.
 
 use std::collections::BTreeSet;
 
 use super::{CitizenId, World};
-use crate::{Area, Labors, Pos, SEASON_TICKS};
+use crate::{Area, DAY_TICKS, Labors, Pos};
 
-/// Ticks a gore mark lasts if nobody cleans it: a season.
-pub const GORE_FADE: u64 = SEASON_TICKS;
+/// Ticks a gore mark lasts if nobody cleans it.
+pub const GORE_FADE: u64 = 20 * DAY_TICKS;
 /// Ticks of work to scrub one tile clean.
 pub const CLEAN_TICKS: u32 = 20;
 /// Cleaners one assignment pass sends out.

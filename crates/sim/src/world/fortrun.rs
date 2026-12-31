@@ -9,11 +9,10 @@ use std::collections::BTreeMap;
 use super::{Fnv, World};
 use crate::fortplan::{self, Order, Phase, Step};
 use crate::{
-    Area, Command, DigKind, DigOrder, Furniture, ItemKind, Pos, Priority, Shape, YEAR_TICKS,
-    material,
+    Area, Command, DigKind, DigOrder, Furniture, ItemKind, Pos, Priority, Shape, material,
 };
 
-const MONTH_TICKS: u64 = YEAR_TICKS / 12;
+const MONTH_TICKS: u64 = 1_666;
 /// A phase that has not moved for this long is given up on and reported.
 pub const TIMEOUT: u64 = 3 * MONTH_TICKS;
 /// Half-months a phase waits for its trees to be felled before it goes on.

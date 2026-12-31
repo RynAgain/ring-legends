@@ -1,12 +1,11 @@
 //! `--fort-stress true`: the Full auto preset on a real embark (founders,
-//! then the migrants a friendly town sends) for `--years` in-game years,
-//! with nothing fed in by the soak. One CSV row per in-game month; the run
-//! fails if the fort dies, stalls for a year, or goes over the 07 limits.
+//! then the migrants a friendly town sends) for `--years` run years of
+//! 20,000 ticks (not game years), with nothing fed in by the soak. One CSV
+//! row per run month; the run fails if the fort dies, stalls for a run year,
+//! or goes over the 07 limits.
 
 use super::{Args, Clock, Instant, P99_FAIL_MS, P99_WARN_MS, peak_rss_bytes};
-use sim::{
-    Atlas, Command, Death, Event, Furniture, Pos, Rng, World, WorldMap, YEAR_TICKS, material,
-};
+use sim::{Atlas, Command, Death, Event, Furniture, Pos, Rng, World, WorldMap, material};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
@@ -17,15 +16,18 @@ pub fn depth(args: &Args) -> i32 {
 
 /// A tick over this many ms breaks the 07 worst-tick limit.
 pub const MAX_TICK_MS: f64 = 16.0;
-/// Ticks in one in-game month (a year is twelve).
-pub const MONTH_TICKS: u64 = YEAR_TICKS / 12;
+/// Ticks in one run year, the unit of `--years`. Not a game year, which is
+/// longer.
+pub const RUN_YEAR: u64 = 20_000;
+/// Ticks in one run month (a run year is twelve).
+pub const MONTH_TICKS: u64 = RUN_YEAR / 12;
 /// What the game's embark brings: food and drink each, and each seed.
 const START_SUPPLIES: u16 = 150;
 const START_SEEDS: u16 = 20;
 
 pub const CSV_HEADER: &str = "seed,month,tick,citizens,rooms,built,levels_dug,workshops,items,beds,food,drink,deaths,causes,tantrums,phase,p50_us,p99_us,max_us,rss_mb\n";
 
-/// One in-game month of one run.
+/// One run month of one run.
 pub struct Row {
     pub seed: u64,
     pub month: u64,
@@ -94,7 +96,7 @@ pub struct Outcome {
 }
 
 /// Fails a run whose fort stops growing: no new peak of any measure and no
-/// phase change for a year.
+/// phase change for a run year.
 #[derive(Default)]
 pub struct StallWatch {
     peaks: [u64; 6],
@@ -103,7 +105,7 @@ pub struct StallWatch {
 }
 
 impl StallWatch {
-    /// Takes one month's row; true when a year has gone with no growth.
+    /// Takes one month's row; true when a run year has gone with no growth.
     pub fn stalled(&mut self, row: &Row) -> bool {
         let now = [
             row.citizens as u64,
@@ -124,7 +126,7 @@ impl StallWatch {
         if moved {
             self.moved_at = row.tick;
         }
-        row.tick - self.moved_at >= YEAR_TICKS
+        row.tick - self.moved_at >= RUN_YEAR
     }
 }
 
@@ -370,7 +372,7 @@ impl Tally {
 /// the month it ended in.
 pub fn run(seed: u64, args: &Args) -> Outcome {
     let (mut world, _levels) = embark(seed, args);
-    let ticks = args.years * YEAR_TICKS;
+    let ticks = args.years * RUN_YEAR;
     let mut out = Outcome {
         seed,
         rows: Vec::new(),
@@ -433,7 +435,7 @@ pub fn run(seed: u64, args: &Args) -> Outcome {
         out.rows.push(row);
         if stalled {
             out.failure = Some(format!(
-                "no growth and no phase change for a year by tick {}",
+                "no growth and no phase change for {RUN_YEAR} ticks by tick {}",
                 tick + 1
             ));
             break;
@@ -488,7 +490,7 @@ pub fn summary(outcomes: &[Outcome], args: &Args) -> String {
     let mut s = String::new();
     let _ = writeln!(
         s,
-        "fort stress: {0}x{0} chunks, {1} deep, {2} founders, {3} years",
+        "fort stress: {0}x{0} chunks, {1} deep, {2} founders, {3} years of {RUN_YEAR} ticks",
         args.chunks,
         depth(args),
         args.founders,
@@ -605,28 +607,33 @@ mod tests {
     }
 
     #[test]
+    fn a_run_year_is_20000_ticks_whatever_a_game_year_is() {
+        assert_eq!((RUN_YEAR, MONTH_TICKS), (20_000, 1_666));
+    }
+
+    #[test]
     fn a_year_with_no_new_peak_and_no_phase_change_is_a_stall() {
         let mut watch = StallWatch::default();
         assert!(!watch.stalled(&row(MONTH_TICKS, 5, "Found")));
-        assert!(!watch.stalled(&row(YEAR_TICKS, 5, "Found")));
-        assert!(watch.stalled(&row(MONTH_TICKS + YEAR_TICKS, 5, "Found")));
+        assert!(!watch.stalled(&row(RUN_YEAR, 5, "Found")));
+        assert!(watch.stalled(&row(MONTH_TICKS + RUN_YEAR, 5, "Found")));
     }
 
     #[test]
     fn growth_or_a_phase_change_restarts_the_year() {
         let mut watch = StallWatch::default();
         watch.stalled(&row(MONTH_TICKS, 5, "Found"));
-        assert!(!watch.stalled(&row(YEAR_TICKS, 6, "Found")));
-        assert!(!watch.stalled(&row(YEAR_TICKS + MONTH_TICKS, 6, "Settle")));
-        assert!(!watch.stalled(&row(2 * YEAR_TICKS, 6, "Settle")));
-        assert!(watch.stalled(&row(2 * YEAR_TICKS + MONTH_TICKS, 6, "Settle")));
+        assert!(!watch.stalled(&row(RUN_YEAR, 6, "Found")));
+        assert!(!watch.stalled(&row(RUN_YEAR + MONTH_TICKS, 6, "Settle")));
+        assert!(!watch.stalled(&row(2 * RUN_YEAR, 6, "Settle")));
+        assert!(watch.stalled(&row(2 * RUN_YEAR + MONTH_TICKS, 6, "Settle")));
     }
 
     #[test]
     fn a_fall_in_citizens_is_not_growth() {
         let mut watch = StallWatch::default();
         watch.stalled(&row(MONTH_TICKS, 9, "Deep"));
-        assert!(watch.stalled(&row(MONTH_TICKS + YEAR_TICKS, 3, "Deep")));
+        assert!(watch.stalled(&row(MONTH_TICKS + RUN_YEAR, 3, "Deep")));
     }
 
     #[test]
