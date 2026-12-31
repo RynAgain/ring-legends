@@ -437,3 +437,251 @@ impl World {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::Site;
+    use crate::world::haul::Pile;
+    use crate::{Aquifer, Furniture, Map, Rng, Tile};
+
+    const GROUND: i32 = 5;
+    const X: i32 = 10;
+    const Y: i32 = 10;
+
+    fn at(z: i32) -> Pos {
+        Pos::new(X, Y, z)
+    }
+
+    fn yard() -> World {
+        World::new(Map::layered(1, 1, 1, GROUND, &mut Rng::new(3)))
+    }
+
+    fn set(w: &mut World, p: Pos, mat: crate::MaterialId, shape: Shape) {
+        w.map.set(p, Tile::new(mat, shape).with_revealed(true));
+    }
+
+    fn pile(w: &mut World, mat: crate::MaterialId, amount: u16, reserved: u16) {
+        w.piles.insert(
+            Pos::new(1, 1, GROUND),
+            Pile {
+                material: mat,
+                amount,
+                reserved,
+                incoming: 0,
+                age: 0,
+            },
+        );
+    }
+
+    #[test]
+    fn a_new_flatten_replaces_the_old_one_over_the_same_column() {
+        let mut w = yard();
+        set(&mut w, at(GROUND), material::STONE, Shape::Wall);
+        w.plan_flatten(Area::single(at(GROUND)));
+        assert_eq!(w.flatten_level(at(0)), Some(GROUND));
+        w.plan_flatten(Area::single(at(GROUND + 2)));
+        assert_eq!(w.flatten_level(at(0)), Some(GROUND + 2));
+        assert_eq!(w.flattens().len(), 1);
+    }
+
+    #[test]
+    fn a_flatten_says_it_waits_for_material_only_when_it_does() {
+        let mut w = yard();
+        let note = |w: &World| w.flatten_note(at(0)).expect("a plan");
+        let waiting = format!("flatten to level {}, Waiting for material", GROUND + 1);
+        let plain = format!("flatten to level {}", GROUND + 1);
+
+        // A wall is next to be built.
+        w.flatten.insert(at(GROUND + 1));
+        assert_eq!(note(&w), waiting);
+        pile(&mut w, material::STONE, 1, 0);
+        assert_eq!(note(&w), plain);
+
+        // Its site is planned.
+        w.add_site(at(GROUND), Piece::Wall);
+        assert!(w.sites.contains_key(&at(GROUND)));
+        w.flatten = BTreeSet::from([at(GROUND)]);
+        let plain = format!("flatten to level {GROUND}");
+        assert_eq!(note(&w), plain);
+        w.piles.clear();
+        assert_eq!(note(&w), format!("{plain}, Waiting for material"));
+
+        // Held up by something else: a tree, with nothing to be built.
+        w.sites.clear();
+        w.plant_tree(at(GROUND), true);
+        assert!(w.trees.contains_key(&at(GROUND)));
+        assert_eq!(note(&w), plain);
+    }
+
+    #[test]
+    fn only_unclaimed_building_stone_counts_as_material_on_hand() {
+        let mut w = yard();
+        assert!(!w.free_build_material());
+        pile(&mut w, material::STONE, 3, 0);
+        assert!(w.free_build_material());
+        pile(&mut w, material::STONE, 3, 3);
+        assert!(!w.free_build_material());
+        pile(&mut w, material::SOIL, 3, 0);
+        assert!(!w.free_build_material());
+    }
+
+    #[test]
+    fn only_a_column_under_a_plan_is_being_flattened() {
+        let mut w = yard();
+        assert!(!w.flattening(at(GROUND)));
+        w.flatten.insert(at(GROUND));
+        assert!(w.flattening(at(GROUND + 3)));
+        assert!(!w.flattening(Pos::new(X + 1, Y, GROUND)));
+    }
+
+    #[test]
+    fn marking_the_trees_of_a_flatten_redraws_them() {
+        let mut w = yard();
+        set(&mut w, at(GROUND), material::SOIL, Shape::Floor);
+        w.plant_tree(at(GROUND), true);
+        let before = w.trees_version;
+        w.flatten.insert(at(GROUND));
+        w.advance_flattens();
+        assert!(w.trees[&at(GROUND)].marked);
+        assert_eq!(w.trees_version, before + 1);
+    }
+
+    #[test]
+    fn a_flatten_is_ordered_from_the_rim_inwards() {
+        let mut w = yard();
+        for y in 10..15 {
+            for x in [10, 12, 14] {
+                set(&mut w, Pos::new(x, y, GROUND), material::STONE, Shape::Wall);
+            }
+        }
+        w.plan_flatten(Area::new(
+            Pos::new(10, 10, GROUND),
+            Pos::new(14, 14, GROUND),
+        ));
+        let rim = |p: &Pos| (p.x - 10).min(14 - p.x).min(p.y - 10).min(14 - p.y);
+        let ordered: Vec<Pos> = w.jobs.iter().map(|(_, job)| job.target).collect();
+        let mut want = ordered.clone();
+        want.sort_by_key(|p| (rim(p), p.x, p.y));
+        assert_eq!(ordered.len(), 15);
+        assert_eq!(ordered, want);
+    }
+
+    #[test]
+    fn a_tile_is_worked_only_from_ground_beside_it() {
+        let mut w = yard();
+        let p = at(2);
+        assert!(!w.workable_spot(p));
+        set(&mut w, p, material::SOIL, Shape::Floor);
+        assert!(!w.workable_spot(p), "standing on the tile itself");
+        set(&mut w, Pos::new(X + 1, Y, 1), material::SOIL, Shape::Floor);
+        assert!(w.workable_spot(p), "from a step below, beside it");
+    }
+
+    #[test]
+    fn water_magma_aquifers_and_deep_rock_block_a_column() {
+        let p = at(2);
+        let beside = Pos::new(X + 1, Y, 2);
+        let why = |f: &dyn Fn(&mut World)| {
+            let mut w = yard();
+            set(&mut w, p, material::STONE, Shape::Wall);
+            set(&mut w, beside, material::STONE, Shape::Wall);
+            f(&mut w);
+            w.flatten_block(p)
+        };
+        assert_eq!(why(&|_| {}), None);
+        assert_eq!(
+            why(&|w| set(w, p, material::WATER, Shape::Liquid)),
+            Some(FlatBlock::Water)
+        );
+        assert_eq!(
+            why(&|w| set(w, p, material::DEEP_ROCK, Shape::Wall)),
+            Some(FlatBlock::DeepRock)
+        );
+        for q in [p, beside] {
+            assert_eq!(
+                why(&|w| {
+                    w.fluid.magma.insert(q, 7);
+                }),
+                Some(FlatBlock::Magma)
+            );
+        }
+        assert_eq!(
+            why(&|w| {
+                let wet = w.map.get(p).expect("tile").with_aquifer(Aquifer::Light);
+                w.map.set(p, wet);
+            }),
+            Some(FlatBlock::Flood)
+        );
+        assert_eq!(
+            why(&|w| set(w, beside, material::WATER, Shape::Liquid)),
+            Some(FlatBlock::Flood)
+        );
+    }
+
+    #[test]
+    fn walls_above_and_built_things_on_the_level_come_down() {
+        let mut w = yard();
+        let next = |w: &World| w.flatten_next(X, Y, GROUND);
+        set(&mut w, at(GROUND), material::SOIL, Shape::Floor);
+        assert_eq!(next(&w), Next::Done);
+        w.furniture.insert(at(GROUND), Furniture::Bed);
+        assert_eq!(next(&w), Next::Dig(at(GROUND), DigKind::Deconstruct));
+        set(&mut w, at(GROUND + 2), material::STONE, Shape::Wall);
+        assert_eq!(next(&w), Next::Dig(at(GROUND + 2), DigKind::Floor));
+    }
+
+    #[test]
+    fn a_hole_is_filled_from_the_bottom_one_piece_at_a_time() {
+        let level = GROUND + 3;
+        let mut w = yard();
+        set(&mut w, at(GROUND), material::SOIL, Shape::Floor);
+        assert_eq!(w.flatten_fill(X, Y, level), Next::Wall(at(GROUND)));
+        // Nothing more is ordered while a piece is being built.
+        for z in [GROUND, GROUND + 1] {
+            w.sites.clear();
+            w.sites.insert(
+                at(z),
+                Site {
+                    piece: Piece::Wall,
+                    delivered: Default::default(),
+                    builder: None,
+                    progress: 0,
+                    item: None,
+                    material: None,
+                    lead: Default::default(),
+                },
+            );
+            assert_eq!(w.flatten_fill(X, Y, level), Next::Hold);
+        }
+        w.sites.clear();
+        w.furniture.insert(at(GROUND), Furniture::Bed);
+        assert_eq!(
+            w.flatten_fill(X, Y, level),
+            Next::Dig(at(GROUND), DigKind::Deconstruct)
+        );
+        w.furniture.clear();
+        set(&mut w, at(GROUND), material::WATER, Shape::Liquid);
+        assert_eq!(w.flatten_fill(X, Y, level), Next::Blocked(FlatBlock::Water));
+    }
+
+    #[test]
+    fn a_ramp_gives_stone_back_only_while_its_column_is_flattened() {
+        let gained = |shape: Shape, flat: bool| {
+            let mut w = yard();
+            set(&mut w, at(GROUND), material::STONE, shape);
+            if flat {
+                w.flatten.insert(at(GROUND));
+            }
+            assert!(w.add_job(at(GROUND), DigOrder::new(DigKind::Remove)));
+            let job = w.job_at[&at(GROUND)];
+            let cid = w.add_citizen(Pos::new(X + 1, Y, GROUND), None);
+            w.finish(cid, job);
+            w.piles.values().map(|p| u32::from(p.amount)).sum::<u32>()
+        };
+        assert_eq!(gained(Shape::Ramp, false), 0);
+        assert_eq!(gained(Shape::Ramp, true), 1);
+        // A stair taken out of the same column gives nothing.
+        assert_eq!(gained(Shape::Stair, true), 0);
+    }
+}

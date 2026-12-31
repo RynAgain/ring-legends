@@ -688,4 +688,26 @@ mod tests {
         assert!(plan_one(&mut w, Pos::new(6, 8, GROUND)));
         assert_eq!(w.check_invariants(), Ok(()));
     }
+
+    #[test]
+    fn what_waited_on_a_floor_that_falls_is_forgotten() {
+        let mut w = yard();
+        let p = Pos::new(10, 10, GROUND + 3);
+        w.sites.insert(
+            p,
+            Site {
+                piece: Piece::Floor,
+                delivered: Default::default(),
+                builder: None,
+                progress: 0,
+                item: None,
+                material: None,
+                lead: Default::default(),
+            },
+        );
+        w.planned_sites.insert(p, vec![Piece::Wall]);
+        w.drop_unheld_floor_sites();
+        assert!(!w.sites.contains_key(&p));
+        assert!(!w.planned_sites.contains_key(&p));
+    }
 }
