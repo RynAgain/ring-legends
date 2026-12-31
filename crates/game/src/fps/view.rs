@@ -2,9 +2,10 @@
 
 use super::atlas::{Atlas, SIDE, uv};
 use super::cards::{Backs, Side, facing, frame, side, spot};
+use super::hud::{self, hud};
 use super::mesh::{self, Layer, Quads};
 use super::scene::{self, Chunk, Grid, LEVEL};
-use super::walk::{Eye, PACE};
+use super::walk::Eye;
 use crate::action::{Action, dispatch};
 use crate::motion::Glide;
 use crate::render::{Art, Baked, CitizenLook};
@@ -14,7 +15,7 @@ use crate::shell_spawn::{
 };
 use crate::systems::{citizen_look, level_decor, sim_time, sync_monsters};
 use crate::view::View;
-use crate::{Screen, Sim};
+use crate::{SPEEDS, Screen, Sim};
 use bevy::asset::RenderAssetUsages;
 use bevy::ecs::system::SystemParam;
 use bevy::image::ImageSampler;
@@ -25,7 +26,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::ui::{IsDefaultUiCamera, UiTargetCamera};
 use bevy::window::{CursorGrabMode, CursorOptions};
-use sim::{CHUNK, CitizenId, DAY_TICKS, LifeStage, Pos, World};
+use sim::{CHUNK, CitizenId, Command, DAY_TICKS, LifeStage, Pos, World};
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
@@ -38,6 +39,13 @@ const EVERY: u32 = 3;
 /// Time a frame may spend painting textures.
 const PAINT_BUDGET: Duration = Duration::from_millis(6);
 const TURN: f32 = 0.003;
+/// Tiles a second the eye may go, however fast the fort runs.
+const TOP_PACE: f32 = 10.0;
+/// Steps the body may be behind before the eye waits for it.
+const LEASH: i32 = 3;
+/// Seconds the body may stand still short of the eye before the eye goes
+/// back to it.
+const PATIENCE: f32 = 0.5;
 
 pub(crate) fn plugin(app: &mut App) {
     app.add_systems(
@@ -52,6 +60,7 @@ pub(crate) fn plugin(app: &mut App) {
             creatures,
             doors,
             light,
+            hud,
         )
             .chain()
             .after(sync_monsters)
@@ -86,8 +95,13 @@ pub(super) struct Session {
     /// Whether the player has let the pointer go, to click the buttons.
     /// Otherwise the mouse turns the head.
     free: bool,
-    /// The left button is held to walk.
-    walking: bool,
+    /// The citizen lives on their own, and the eye goes where they go.
+    pub(super) auto: bool,
+    /// The tile the body was last sent to.
+    sent: Option<Pos>,
+    /// Seconds the body has stood still short of the eye.
+    apart: f32,
+    pub(super) hud: Entity,
     art: Box<dyn Art + Send + Sync>,
     pub(super) atlas: Atlas,
     painted: usize,
@@ -130,11 +144,6 @@ struct Standing;
 /// A door's tile, and the jamb it draws back to.
 #[derive(Component)]
 pub(super) struct Door(pub(super) Pos, pub(super) Vec3);
-
-fn adult(world: &World, id: CitizenId) -> bool {
-    world.citizens().contains(id)
-        && matches!(world.stage_of(id), LifeStage::Adult | LifeStage::Elder)
-}
 
 /// Turns toward the longest way open, so the eye does not start at a wall.
 fn open_way(grid: &Grid, at: Pos) -> f32 {
@@ -182,18 +191,13 @@ fn enter_or_leave(
     mut cursor: Query<&mut CursorOptions>,
 ) {
     if let (Some(id), Some(session)) = (view.first_person, session.as_deref()) {
-        let paged = view.site_page.is_some()
-            || view.world_page.is_some()
+        // A great monster's page waits for the return to the fort.
+        let paged = view.world_page.is_some()
             || view.panel.is_some()
             || view.menu
             || view.help
             || view.keys_page;
-        let news = sim.paused
-            && view
-                .status
-                .as_ref()
-                .is_some_and(|s| s.starts_with("Paused: "));
-        if session.era != sim.era || !sim.world.citizens().contains(id) || paged || news {
+        if session.era != sim.era || !sim.world.may_play(id) || paged {
             view.first_person = None;
         }
     }
@@ -203,7 +207,7 @@ fn enter_or_leave(
                 view.first_person = None;
                 return;
             }
-            if !adult(&sim.world, id) {
+            if !sim.world.may_play(id) {
                 view.first_person = None;
                 return;
             }
@@ -218,12 +222,12 @@ fn enter_or_leave(
             view.painted = None;
             view.editing = None;
             view.status = None;
-            // Paused news left standing would send the eye straight back.
-            let sim = &mut *sim;
-            let session = start(&mut commands, sim, id, &mut stores);
+            sim.world.submit(Command::Play { citizen: Some(id) });
+            let session = start(&mut commands, &sim, id, &mut stores);
             commands.insert_resource(session);
         }
         (None, Some(session)) => {
+            sim.world.submit(Command::Play { citizen: None });
             leave(&mut commands, session, &fort, &scenery, &mut cursor);
         }
         _ => {}
@@ -242,6 +246,7 @@ fn leave(
     }
     commands.entity(session.camera).despawn();
     commands.entity(session.bar).despawn();
+    commands.entity(session.hud).despawn();
     for camera2d in fort {
         commands
             .entity(camera2d)
@@ -257,6 +262,7 @@ fn leave(
 fn close(
     mut commands: Commands,
     view: Option<ResMut<View>>,
+    sim: Option<ResMut<Sim>>,
     session: Option<Res<Session>>,
     fort: Query<Entity, With<MainCamera>>,
     scenery: Query<Entity, With<Scenery>>,
@@ -266,6 +272,9 @@ fn close(
         view.first_person = None;
     }
     if let Some(session) = session {
+        if let Some(mut sim) = sim {
+            sim.world.submit(Command::Play { citizen: None });
+        }
         leave(&mut commands, &session, &fort, &scenery, &mut cursor);
     }
 }
@@ -369,6 +378,7 @@ fn start(commands: &mut Commands, sim: &Sim, who: CitizenId, stores: &mut Stores
         &row,
         &[
             (Action::FirstPerson, "Back to fort (Esc)"),
+            (Action::PlayAuto, "Auto (R)"),
             (Action::TogglePause, "Pause (Space)"),
             (Action::Speed(0), "1"),
             (Action::Speed(1), "2"),
@@ -386,7 +396,10 @@ fn start(commands: &mut Commands, sim: &Sim, who: CitizenId, stores: &mut Stores
         camera,
         bar,
         free: false,
-        walking: false,
+        auto: false,
+        sent: None,
+        apart: 0.0,
+        hud: hud::spawn(commands, camera),
         art: Box::new(Baked::new()),
         atlas: Atlas::default(),
         painted: 0,
@@ -420,6 +433,7 @@ fn controls(
     mut buttons: Query<(&Hovered, &UiButton, &mut BackgroundColor, &ChildOf)>,
     mut cursor: Query<&mut CursorOptions>,
     windows: Query<&Window>,
+    walkers: Query<(&CitizenSprite, &Glide)>,
     mut camera: Query<&mut Transform, With<Camera3d>>,
 ) {
     let Some(mut session) = session else {
@@ -455,12 +469,16 @@ fn controls(
         let active = match button.0 {
             Action::TogglePause => sim.paused,
             Action::Speed(i) => sim.speed == i,
+            Action::PlayAuto => session.auto,
             _ => false,
         };
         *color = BackgroundColor(button_color(active, hovered));
     }
     if back {
         view.first_person = None;
+    } else if clicked == Some(Action::PlayAuto) || keys.just_pressed(KeyCode::KeyR) {
+        let auto = !session.auto;
+        session.set_auto(&mut sim, auto);
     } else if let Some(action) = clicked {
         dispatch(&mut view, &mut sim, action);
     }
@@ -468,14 +486,15 @@ fn controls(
     if looking {
         session.yaw -= motion.delta.x * TURN;
         session.pitch = (session.pitch - motion.delta.y * TURN).clamp(-1.4, 1.4);
-        session.walking |= mouse.just_pressed(MouseButton::Left);
+        if mouse.just_pressed(MouseButton::Left) {
+            session.set_auto(&mut sim, false);
+        }
     } else if mouse.just_pressed(MouseButton::Left) && !on_bar {
         session.free = false;
     }
     if looking && mouse.just_pressed(MouseButton::Right) || windows.iter().any(|w| !w.focused) {
         session.free = true;
     }
-    session.walking &= mouse.pressed(MouseButton::Left) && !session.free;
     point(
         &mut cursor,
         session.shown && !session.free && view.first_person.is_some(),
@@ -483,24 +502,107 @@ fn controls(
     let axis = |plus: [KeyCode; 2], minus: [KeyCode; 2]| {
         f32::from(u8::from(keys.any_pressed(plus))) - f32::from(u8::from(keys.any_pressed(minus)))
     };
-    let mut ahead = axis(
+    let ahead = axis(
         [KeyCode::KeyW, KeyCode::ArrowUp],
         [KeyCode::KeyS, KeyCode::ArrowDown],
     );
-    if session.walking {
-        ahead = 1.0;
-    }
     let aside = axis(
         [KeyCode::KeyD, KeyCode::ArrowRight],
         [KeyCode::KeyA, KeyCode::ArrowLeft],
     );
-    let (sin, cos) = session.yaw.sin_cos();
-    let way = Vec2::new(-sin * ahead + cos * aside, -cos * ahead - sin * aside).normalize_or_zero()
-        * PACE
-        * time.delta_secs().min(0.1);
-    session.eye.walk(&session.grid, way.x, way.y, session.pitch);
+    if view.first_person.is_some() {
+        if ahead != 0.0 || aside != 0.0 {
+            session.set_auto(&mut sim, false);
+        }
+        let (sin, cos) = session.yaw.sin_cos();
+        let way = Vec2::new(-sin * ahead + cos * aside, -cos * ahead - sin * aside);
+        let seconds = time.delta_secs().min(0.1);
+        if session.auto {
+            session.ride(&sim, &walkers);
+        } else {
+            session.walk(&mut sim, way.normalize_or_zero(), seconds);
+        }
+    }
     if let Ok(mut transform) = camera.get_mut(session.camera) {
         *transform = eye_transform(session);
+    }
+}
+
+impl Session {
+    fn set_auto(&mut self, sim: &mut Sim, auto: bool) {
+        if self.auto == auto {
+            return;
+        }
+        self.auto = auto;
+        self.sent = None;
+        self.apart = 0.0;
+        sim.world.submit(Command::Play {
+            citizen: (!auto).then_some(self.who),
+        });
+    }
+
+    /// Puts the eye where the fort view draws the citizen.
+    fn ride(&mut self, sim: &Sim, walkers: &Query<(&CitizenSprite, &Glide)>) {
+        let Some(c) = sim.world.citizens().get(self.who) else {
+            return;
+        };
+        self.eye = Eye::at(c.pos);
+        if let Some((_, glide)) = walkers.iter().find(|(sprite, _)| sprite.0 == self.who)
+            && glide.tile() == c.pos
+        {
+            let at = spot(glide, sim_time(sim), sim.world.map().size());
+            (self.eye.x, self.eye.y) = (at.x, at.y);
+        }
+    }
+
+    /// Walks the eye, and has the citizen come after it at their own pace.
+    fn walk(&mut self, sim: &mut Sim, way: Vec2, seconds: f32) {
+        if sim.paused {
+            return;
+        }
+        let Some(c) = sim.world.citizens().get(self.who) else {
+            return;
+        };
+        let (body, still) = (c.pos, c.path.is_empty());
+        if c.errand.is_some() {
+            self.go_back_to(body);
+            return;
+        }
+        let steps = |p: Pos| {
+            let level = (p.x - body.x).abs().max((p.y - body.y).abs());
+            level + (p.z - body.z).abs()
+        };
+        let behind = steps(self.eye.tile());
+        self.apart = if still && behind > 0 {
+            self.apart + seconds
+        } else {
+            0.0
+        };
+        if behind > LEASH + 1 || self.apart > PATIENCE {
+            self.go_back_to(body);
+            return;
+        }
+        let ease = match LEASH - behind {
+            ..=0 => 0.0,
+            1 => 0.6,
+            _ => 1.0,
+        };
+        let pace = (SPEEDS[sim.speed] / sim.world.stride(self.who) as f32).min(TOP_PACE);
+        let way = way * pace * ease * seconds;
+        self.eye.walk(&self.grid, way.x, way.y, self.pitch);
+        let to = self.eye.tile();
+        if self.sent.unwrap_or(body) != to {
+            self.sent = Some(to);
+            sim.world.submit(Command::Walk { to });
+        }
+    }
+
+    fn go_back_to(&mut self, body: Pos) {
+        if self.eye.tile() != body {
+            self.eye = Eye::at(body);
+        }
+        self.sent = None;
+        self.apart = 0.0;
     }
 }
 
@@ -813,10 +915,7 @@ fn creatures(
         }
         let at = spot(glide, now, world.map().size());
         // The eye does not see the back of its own head.
-        if citizen.is_some_and(|c| c.0 == session.who)
-            && tile.z == session.eye.z
-            && at.distance(Vec2::new(eye.x, eye.z)) < 0.6
-        {
+        if citizen.is_some_and(|c| c.0 == session.who) {
             continue;
         }
         let Some(image) = stores.images.get(&sprite.image) else {

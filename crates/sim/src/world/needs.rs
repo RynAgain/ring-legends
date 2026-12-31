@@ -344,7 +344,7 @@ impl World {
                 continue;
             };
             let c = self.citizens.get(cid).expect("live");
-            if c.errand.is_some() {
+            if c.errand.is_some() || c.played {
                 continue;
             }
             let (start, busy) = (c.pos, !c.idle());

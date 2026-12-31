@@ -699,6 +699,12 @@ impl World {
             let fights = able
                 && !down
                 && (squad || friends >= threat || self.alert.level == AlertLevel::Fight);
+            if self.citizens.get(cid).expect("live").played {
+                if able {
+                    fighting.push(cid);
+                }
+                continue;
+            }
             if (!fights && self.holds_still(cid, able))
                 || self.citizens.get(cid).expect("live").perch.is_some()
             {
@@ -792,6 +798,12 @@ impl World {
             let fights = able
                 && !down
                 && (squad || friends >= threat || self.alert.level == AlertLevel::Fight);
+            if self.citizens.get(cid).expect("live").played {
+                if able {
+                    fighting.push(cid);
+                }
+                continue;
+            }
             if (!fights && self.holds_still(cid, able))
                 || self.citizens.get(cid).expect("live").perch.is_some()
             {

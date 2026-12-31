@@ -356,8 +356,9 @@ impl World {
                 };
                 self.abandon(culprit);
                 let until = self.tick + u64::from(days) * DAY_TICKS;
-                self.citizens.get_mut(culprit).expect("live").jail =
-                    Some(Jail { cell, until, crime });
+                let c = self.citizens.get_mut(culprit).expect("live");
+                c.played = false;
+                c.jail = Some(Jail { cell, until, crime });
                 Fate::Jailed(days)
             }
             Verdict::Exile => {

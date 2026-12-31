@@ -557,7 +557,7 @@ impl World {
                 continue;
             };
             let c = self.citizens.get(cid).expect("live");
-            if c.care.is_some() || c.errand.is_some() || !c.needs_care() {
+            if c.care.is_some() || c.errand.is_some() || !c.needs_care() || c.played {
                 continue;
             }
             let start = c.pos;
@@ -599,7 +599,7 @@ impl World {
                 continue;
             };
             let d = self.citizens.get(doc).expect("live");
-            let free = d.care.is_none() && d.errand.is_none();
+            let free = d.care.is_none() && d.errand.is_none() && !d.played;
             let healer = !d.is_doctor() && d.idle() && Self::is_healer(d) && d.body.hands_free();
             if !(d.is_doctor() || healer)
                 || !free

@@ -189,6 +189,12 @@ impl World {
                     || seeker
                     || friends >= close.len()
                     || self.alert.level == AlertLevel::Fight);
+            if self.citizens.get(cid).expect("live").played {
+                if able {
+                    fighting.push(cid);
+                }
+                continue;
+            }
             if !fights && self.holds_still(cid, able) {
                 continue;
             }

@@ -73,6 +73,7 @@ mod overlay;
 mod perch;
 mod petitions;
 mod plants;
+mod play;
 mod plumb;
 mod posts;
 mod power;
@@ -401,6 +402,9 @@ pub struct Citizen {
     pub curse: Option<curses::Curse>,
     /// Corruption, 0 to 100; see [`curses`].
     pub corruption: u8,
+    /// The player lives as them; see [`play`].
+    #[serde(skip)]
+    pub played: bool,
 }
 
 /// A child on the way.
@@ -446,6 +450,7 @@ impl Citizen {
             && self.care.is_none()
             && self.jail.is_none()
             && self.feelings.sulk == 0
+            && !self.played
     }
 
     /// The item the citizen has claimed, and whether they carry it.
@@ -1489,6 +1494,8 @@ impl World {
                 hold_fire,
             } => self.config_engine(at, turn, hold_fire),
             Command::ManEngine { at, edit } => self.man_edit(at, edit),
+            Command::Play { citizen } => self.play(citizen),
+            Command::Walk { to } => self.walk_played(to),
             Command::QueueAdd { at, recipe, count } => {
                 self.queue_add(self.bench_of(at), recipe, count)
             }
@@ -2051,7 +2058,7 @@ impl World {
                 self.work_crew(cid);
                 continue;
             }
-            if citizen.envoy.is_some() {
+            if citizen.envoy.is_some() && !citizen.played {
                 self.work_envoy(cid);
                 continue;
             }
@@ -3428,6 +3435,9 @@ impl World {
         self.hash_relics(&mut h);
         self.hash_postings(&mut h);
         self.hash_strolls(&mut h);
+        if let Some(cid) = self.played() {
+            h.write(u64::from(cid.index()));
+        }
         for (&p, &i) in &self.placed {
             h.pos(p);
             h.write(u64::from(i.index()));

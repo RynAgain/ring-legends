@@ -672,6 +672,9 @@ impl World {
                 && self.alert.raised
                 && matches!(squad.schedule, Schedule::Station(_)));
         let c = self.citizens.get(cid).expect("live");
+        if c.played {
+            return;
+        }
         let current = c.arms.duty;
         let idle = c.idle();
         if current.is_none() && !idle && !forced {

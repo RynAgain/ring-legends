@@ -459,6 +459,7 @@ impl World {
             && c.crew.is_none_or(|k| k.engine != at)
             && c.care.is_none()
             && c.feelings.sulk == 0
+            && !c.played
             && (c.perch.is_none() || !self.raider_near(c.pos))
             && Need::ALL.into_iter().all(|n| c.needs.stage(n) < limit)
             && !self.is_blocked(&self.posted[&at], cid)

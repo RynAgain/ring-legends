@@ -128,10 +128,7 @@ pub(crate) fn citizen_page(sim: &Sim, view: &View) -> Option<Page> {
         Cell::new(Some(Action::ToggleFollow), "Follow"),
         Cell::new(Some(Action::CloseCard), "<"),
     ];
-    if view
-        .selected
-        .is_some_and(|id| sim.world.stage_of(id) >= sim::LifeStage::Adult)
-    {
+    if view.selected.is_some_and(|id| sim.world.may_play(id)) {
         head.insert(1, Cell::new(Some(Action::FirstPerson), "First person"));
     }
     let mut blocks = vec![

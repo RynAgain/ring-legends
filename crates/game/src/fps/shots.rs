@@ -615,3 +615,23 @@ fn costs_of_the_view() {
     }
     average(&mut walk, "running, 250 cards");
 }
+
+#[test]
+#[ignore = "draws with the GPU"]
+fn picture_of_the_words_over_it() {
+    let mut walk = Walk::new(true);
+    walk.hour(sim::DAY_TICKS / 2);
+    walk.enter();
+    let who = walk.session().who;
+    let at = walk.sim().world.citizens().get(who).expect("live").pos;
+    walk.app
+        .world_mut()
+        .resource_mut::<crate::view::View>()
+        .status = Some("A caravan from Bruckhaven is here to trade".into());
+    let grid = walk.session().grid.clone();
+    let way = WAYS
+        .into_iter()
+        .max_by_key(|&w| run(&grid, at, w))
+        .expect("four ways");
+    walk.picture(at, ahead(at, way, 5), -0.1, "hud.png");
+}

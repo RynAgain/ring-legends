@@ -447,6 +447,7 @@ impl World {
         let held: BTreeSet<CitizenId> = self
             .citizens
             .iter()
+            .filter(|(_, c)| !c.played)
             .map(|(id, _)| id)
             .filter(|&id| {
                 self.is_civilian(id) && !self.due_on_post(id) && !(giant && self.giant_hunter(id))
@@ -595,6 +596,27 @@ mod tests {
             assert!(w.alert.held.is_empty());
             assert!(!shut(&w, stair), "shut with no one to keep in");
         }
+    }
+
+    #[test]
+    fn the_gate_does_not_wait_for_the_played_who_stay_out() {
+        let (mut w, stair, shelter) = gated();
+        let c = w.citizens().iter().next().expect("two").0;
+        w.submit(Command::PaintBurrow {
+            burrow: shelter,
+            area: Area::single(Pos::new(7, 0, Z)),
+            on: false,
+        });
+        w.apply_pending();
+        w.citizens.get_mut(c).expect("live").pos = Pos::new(7, 0, Z);
+        w.play(Some(c));
+        w.raise_alert(shelter, true);
+        assert!(!w.sheltered(c));
+        assert!(w.held_outside(shelter).is_empty());
+        w.play(None);
+        w.hold_civilians();
+        assert_eq!(w.held_outside(shelter), [c]);
+        assert!(!shut(&w, stair));
     }
 
     #[test]

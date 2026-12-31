@@ -167,6 +167,7 @@ impl World {
             charms: Vec::new(),
             curse: None,
             corruption: 0,
+            played: false,
         });
         self.spawned += 1;
         self.reach_version += 1;

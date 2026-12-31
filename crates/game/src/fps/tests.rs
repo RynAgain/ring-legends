@@ -1,5 +1,6 @@
 use super::atlas::Atlas;
 use super::cards::{Side, facing, side, turn_round};
+use super::hud::{Gauge, News, gauges};
 use super::mesh::{self, ChunkMesh};
 use super::scene::LEVEL;
 use super::scene::{Grid, Kind};
@@ -9,6 +10,7 @@ use crate::action::{Action, dispatch};
 use crate::render::Decor;
 use crate::shell_spawn::MainCamera;
 use crate::shell_spawn::UiButton;
+use crate::ui::theme;
 use crate::view::View;
 use crate::{Screen, Sim};
 use bevy::input::mouse::AccumulatedMouseMotion;
@@ -316,16 +318,26 @@ fn tap(app: &mut App, key: KeyCode) {
     app.update();
 }
 
-#[test]
-fn a_child_is_not_looked_through() {
-    let (mut app, ..) = app();
+/// Moves the year so that the selected citizen is `age` years old.
+fn aged(app: &mut App, age: impl Fn(Folk) -> i32) {
     let id = app.world().resource::<View>().selected.expect("selected");
     let mut sim = app.world_mut().resource_mut::<Sim>();
     let person = sim.world.citizens().get(id).and_then(|c| c.person);
     let mut people = sim.world.people().clone();
-    let child = people.get(person.expect("registered"));
-    people.year = child.born + child.folk.adult_age() - 1;
+    let who = people.get(person.expect("registered"));
+    people.year = who.born + age(who.folk);
     sim.world.set_people(people);
+}
+
+#[test]
+fn a_child_is_played_and_a_baby_is_not() {
+    let (mut app, ..) = app();
+    aged(&mut app, |folk| folk.adult_age() - 1);
+    enter(&mut app);
+    press(&mut app, Action::FirstPerson);
+    app.update();
+    assert!(!inside(&app));
+    aged(&mut app, |_| 0);
     press(&mut app, Action::FirstPerson);
     app.update();
     assert!(!inside(&app));
@@ -382,23 +394,178 @@ fn leaving_gives_the_fort_view_back_as_it_was() {
     assert_eq!(drawn.iter(app.world()).count(), 0);
 }
 
-#[test]
-fn going_in_and_out_leaves_the_fort_as_it_would_have_been() {
-    let (mut app, ..) = app();
-    let mut alone = crate::new_sim(3, 2);
-    for step in 0..400 {
-        if step % 100 == 10 {
-            enter(&mut app);
+/// One frame of the game: the player's orders, a tenth of a second and
+/// the ticks in it.
+fn frame(app: &mut App) {
+    let mut sim = app.world_mut().resource_mut::<Sim>();
+    sim.world.apply_pending();
+    if !sim.paused {
+        for _ in 0..crate::SPEEDS[sim.speed] as u32 / 10 {
+            sim.world.step();
         }
-        if step % 100 == 60 {
-            press(&mut app, Action::FirstPerson);
-        }
-        app.world_mut().resource_mut::<Sim>().world.step();
-        alone.world.step();
-        app.update();
     }
-    let seen = &app.world().resource::<Sim>().world;
-    assert_eq!(seen.state_hash(), alone.world.state_hash());
+    app.update();
+}
+
+/// The view with time running, a tenth of a second a frame.
+fn running() -> App {
+    let (mut app, ..) = app();
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(
+        std::time::Duration::from_millis(100),
+    ));
+    enter(&mut app);
+    frame(&mut app);
+    app
+}
+
+fn hold(app: &mut App, key: KeyCode, down: bool) {
+    let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+    if down {
+        keys.press(key);
+    } else {
+        keys.release(key);
+    }
+    keys.clear();
+}
+
+fn body(app: &App) -> Pos {
+    let who = app.world().resource::<Session>().who;
+    let sim = app.world().resource::<Sim>();
+    sim.world.citizens().get(who).expect("alive").pos
+}
+
+fn played(app: &App) -> Option<sim::CitizenId> {
+    app.world().resource::<Sim>().world.played()
+}
+
+#[test]
+fn going_in_plays_the_citizen_and_leaving_lets_them_go() {
+    let mut app = running();
+    let who = app.world().resource::<Session>().who;
+    assert_eq!(played(&app), Some(who));
+    tap(&mut app, KeyCode::Escape);
+    frame(&mut app);
+    assert!(!inside(&app));
+    assert_eq!(played(&app), None);
+    enter(&mut app);
+    frame(&mut app);
+    assert_eq!(played(&app), Some(who));
+    // Leaving the play screen lets them go too.
+    app.world_mut()
+        .resource_mut::<NextState<Screen>>()
+        .set(Screen::Title);
+    app.update();
+    app.world_mut().resource_mut::<Sim>().world.apply_pending();
+    assert_eq!(played(&app), None);
+}
+
+#[test]
+fn the_body_follows_the_eye_and_the_eye_does_not_run_ahead() {
+    let mut app = running();
+    let start = body(&app);
+    hold(&mut app, KeyCode::KeyW, true);
+    let mut far = 0;
+    for _ in 0..30 {
+        frame(&mut app);
+        let (eye, at) = (app.world().resource::<Session>().eye.tile(), body(&app));
+        let apart = (eye.x - at.x).abs().max((eye.y - at.y).abs());
+        assert!(apart <= 3, "{eye:?} {at:?}");
+        far = far.max((at.x - start.x).abs().max((at.y - start.y).abs()));
+    }
+    assert!(far >= 3, "only {far} tiles");
+    hold(&mut app, KeyCode::KeyW, false);
+    for _ in 0..20 {
+        frame(&mut app);
+    }
+    assert_eq!(app.world().resource::<Session>().eye.tile(), body(&app));
+}
+
+#[test]
+fn nobody_walks_while_the_fort_is_paused() {
+    let mut app = running();
+    app.world_mut().resource_mut::<Sim>().paused = true;
+    let start = app.world().resource::<Session>().eye;
+    hold(&mut app, KeyCode::KeyW, true);
+    for _ in 0..10 {
+        frame(&mut app);
+    }
+    assert_eq!(app.world().resource::<Session>().eye, start);
+    assert_ne!(turned(&mut app), Vec2::ZERO);
+}
+
+#[test]
+fn an_eye_the_body_cannot_follow_goes_back() {
+    let mut app = running();
+    let at = body(&app);
+    // The fort has a wall where the eye was let through.
+    app.world_mut().resource_mut::<Session>().eye = Eye::at(at.offset(0, 0, 2));
+    for _ in 0..10 {
+        frame(&mut app);
+    }
+    let session = app.world().resource::<Session>();
+    assert_eq!(session.eye.tile(), body(&app));
+}
+
+#[test]
+fn on_auto_the_citizen_lives_and_the_eye_rides_along() {
+    let mut app = running();
+    let who = app.world().resource::<Session>().who;
+    tap(&mut app, KeyCode::KeyR);
+    frame(&mut app);
+    assert!(app.world().resource::<Session>().auto);
+    assert_eq!(played(&app), None);
+    app.world_mut().resource_mut::<Session>().eye = at(1, 1);
+    frame(&mut app);
+    assert_eq!(app.world().resource::<Session>().eye.tile(), body(&app));
+    // A step takes over again.
+    hold(&mut app, KeyCode::KeyW, true);
+    frame(&mut app);
+    frame(&mut app);
+    assert!(!app.world().resource::<Session>().auto);
+    assert_eq!(played(&app), Some(who));
+    hold(&mut app, KeyCode::KeyW, false);
+    // So does a click, and the button turns it on.
+    app.world_mut().resource_mut::<Session>().auto = true;
+    click(&mut app, MouseButton::Left);
+    assert!(!app.world().resource::<Session>().auto);
+    click(&mut app, MouseButton::Right);
+    let button = app
+        .world_mut()
+        .query::<(Entity, &UiButton)>()
+        .iter(app.world())
+        .find(|(_, b)| b.0 == Action::PlayAuto)
+        .expect("a button")
+        .0;
+    app.world_mut().entity_mut(button).insert(Hovered(true));
+    app.update();
+    click(&mut app, MouseButton::Left);
+    assert!(app.world().resource::<Session>().auto);
+}
+
+#[test]
+fn the_gauges_follow_needs_and_wounds() {
+    let mut app = running();
+    let who = app.world().resource::<Session>().who;
+    let sim = app.world_mut().resource_mut::<Sim>().into_inner();
+    let before = gauges(&sim.world, who);
+    assert_eq!(before[0], (1.0, theme::GOOD));
+    for _ in 0..sim::Need::Thirst.def().urgent {
+        sim.world.step();
+    }
+    let after = gauges(&sim.world, who);
+    assert!(after[2].0 < before[2].0);
+    assert_eq!(after[2].1, theme::BAD);
+    app.update();
+    let mut bars = app.world_mut().query::<(&Gauge, &Node)>();
+    let mut drawn: Vec<_> = bars
+        .iter(app.world())
+        .map(|(g, node)| (g.0, node.width))
+        .collect();
+    drawn.sort_by_key(|&(i, _)| i);
+    let wanted: Vec<_> = (0..4)
+        .map(|i| (i, Val::Percent((after[i].0 * 100.0).round())))
+        .collect();
+    assert_eq!(drawn, wanted);
 }
 
 #[test]
@@ -534,22 +701,16 @@ fn leaving_or_another_window_frees_the_pointer() {
 }
 
 #[test]
-fn holding_the_left_button_walks() {
-    let (mut app, ..) = app();
-    enter(&mut app);
+fn holding_the_left_button_does_not_walk() {
+    let mut app = running();
     let start = app.world().resource::<Session>().eye;
     app.world_mut()
         .resource_mut::<ButtonInput<MouseButton>>()
         .press(MouseButton::Left);
-    for _ in 0..30 {
-        std::thread::sleep(std::time::Duration::from_millis(10));
-        app.update();
+    for _ in 0..10 {
+        frame(&mut app);
     }
-    let now = app.world().resource::<Session>().eye;
-    assert!(
-        Vec2::new(now.x - start.x, now.y - start.y).length() > 0.4,
-        "{start:?} {now:?}"
-    );
+    assert_eq!(app.world().resource::<Session>().eye, start);
 }
 
 #[test]
@@ -569,15 +730,27 @@ fn a_death_or_a_load_brings_the_player_back() {
 }
 
 #[test]
-fn news_that_pauses_brings_the_player_back() {
-    let (mut app, ..) = app();
-    enter(&mut app);
+fn news_shows_in_the_view_and_goes_away_by_itself() {
+    let mut app = running();
+    let shown = |app: &mut App| {
+        let mut news = app.world_mut().query::<(&News, &Visibility)>();
+        *news.single(app.world()).expect("one").1 != Visibility::Hidden
+    };
+    assert!(!shown(&mut app));
     app.world_mut().resource_mut::<Sim>().paused = true;
-    app.update();
-    assert!(inside(&app), "the player's own pause");
     app.world_mut().resource_mut::<View>().status = Some("Paused: a raid".into());
-    app.update();
-    assert!(!inside(&app));
+    for _ in 0..200 {
+        app.update();
+    }
+    assert!(inside(&app));
+    assert!(shown(&mut app), "gone before time ran");
+    let mut texts = app.world_mut().query::<&Text>();
+    assert!(texts.iter(app.world()).any(|t| t.0 == "Paused: a raid"));
+    app.world_mut().resource_mut::<Sim>().paused = false;
+    for _ in 0..100 {
+        app.update();
+    }
+    assert!(!shown(&mut app));
 }
 
 /// Steps the fort until the sky is a few steps on.

@@ -675,7 +675,7 @@ impl View {
             Action::CycleOverlay => self.overlay = self.overlay.next(),
             Action::Menu => self.menu = !self.menu,
             // `dispatch` takes it, needing the sim.
-            Action::FirstPerson => {}
+            Action::FirstPerson | Action::PlayAuto => {}
             Action::CloseCard => {
                 self.selected = None;
                 self.units.tracked = None;
@@ -1484,6 +1484,7 @@ impl View {
             | Action::AutoAcceptAll
             | Action::AutoUndo(_)
             | Action::FirstPerson
+            | Action::PlayAuto
             | Action::CycleDifficulty
             | Action::Chip(_)
             | Action::TogglePauseThreats => false,

@@ -1015,6 +1015,14 @@ pub enum Command {
         at: Pos,
         edit: crate::ManEdit,
     },
+    /// The player becomes this citizen, or nobody.
+    Play {
+        citizen: Option<CitizenId>,
+    },
+    /// Walks the citizen the player is to a tile near them.
+    Walk {
+        to: Pos,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]

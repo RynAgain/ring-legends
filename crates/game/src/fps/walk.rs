@@ -3,8 +3,6 @@
 use super::scene::{Grid, Kind, LEVEL};
 use sim::Pos;
 
-/// Tiles a second, about a citizen's pace at normal speed.
-pub const PACE: f32 = 3.0;
 /// How close the eye comes to a wall.
 const RADIUS: f32 = 0.25;
 const EYE: f32 = 0.85;
