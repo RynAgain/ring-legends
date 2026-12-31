@@ -8,9 +8,11 @@ use super::walk::Eye;
 use crate::action::{Action, dispatch};
 use crate::render::Decor;
 use crate::shell_spawn::MainCamera;
+use crate::shell_spawn::UiButton;
 use crate::view::View;
 use crate::{Screen, Sim};
 use bevy::input::mouse::AccumulatedMouseMotion;
+use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::state::app::StatesPlugin;
 use bevy::time::TimeUpdateStrategy;
@@ -411,47 +413,124 @@ fn pause_and_speed_keys_work_in_the_view() {
     assert!(inside(&app));
 }
 
+fn grab(app: &App, cursor: Entity) -> CursorGrabMode {
+    let options = app.world().entity(cursor).get::<CursorOptions>();
+    options.expect("cursor").grab_mode
+}
+
+fn click(app: &mut App, button: MouseButton) {
+    let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+    mouse.press(button);
+    app.update();
+    let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+    mouse.clear();
+    mouse.release(button);
+    app.update();
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .clear();
+}
+
+/// Moves the mouse for one frame and says how far the head turned.
+fn turned(app: &mut App) -> Vec2 {
+    let head = |app: &App| {
+        let s = app.world().resource::<Session>();
+        Vec2::new(s.yaw, s.pitch)
+    };
+    let before = head(app);
+    app.world_mut()
+        .resource_mut::<AccumulatedMouseMotion>()
+        .delta = Vec2::new(40.0, 20.0);
+    app.update();
+    app.world_mut()
+        .resource_mut::<AccumulatedMouseMotion>()
+        .delta = Vec2::ZERO;
+    head(app) - before
+}
+
 #[test]
-fn the_pointer_is_held_only_while_looking() {
+fn the_mouse_turns_the_head_with_no_button_and_does_not_walk() {
     let (mut app, _, cursor) = app();
-    let grab = |app: &App| {
-        let options = app.world().entity(cursor).get::<CursorOptions>();
-        options.expect("cursor").grab_mode
-    };
-    let mouse = |app: &mut App, down: bool| {
-        let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
-        if down {
-            mouse.press(MouseButton::Right);
-        } else {
-            mouse.release(MouseButton::Right);
-        }
-        app.update();
-        app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .clear();
-    };
     enter(&mut app);
-    assert_eq!(grab(&app), CursorGrabMode::None);
-    mouse(&mut app, true);
-    assert_eq!(grab(&app), CursorGrabMode::Locked);
-    mouse(&mut app, false);
-    assert_eq!(grab(&app), CursorGrabMode::None);
-    // A menu opening takes the player back with the pointer free.
-    mouse(&mut app, true);
+    app.update();
+    assert_eq!(grab(&app, cursor), CursorGrabMode::Locked);
+    let start = app.world().resource::<Session>().eye;
+    let by = turned(&mut app);
+    assert!(by.x < -0.1 && by.y < -0.05, "{by}");
+    let now = app.world().resource::<Session>().eye;
+    assert_eq!((now.x, now.y), (start.x, start.y));
+}
+
+#[test]
+fn a_right_click_frees_the_pointer_and_a_click_on_the_fort_takes_it_back() {
+    let (mut app, _, cursor) = app();
+    enter(&mut app);
+    click(&mut app, MouseButton::Right);
+    assert_eq!(grab(&app, cursor), CursorGrabMode::None);
+    assert_eq!(turned(&mut app), Vec2::ZERO);
+    let start = app.world().resource::<Session>().eye;
+    click(&mut app, MouseButton::Left);
+    assert_eq!(grab(&app, cursor), CursorGrabMode::Locked);
+    let now = app.world().resource::<Session>().eye;
+    assert_eq!((now.x, now.y), (start.x, start.y), "that click walked");
+    assert_ne!(turned(&mut app), Vec2::ZERO);
+}
+
+#[test]
+fn buttons_are_clicked_only_with_the_pointer_free() {
+    let (mut app, _, cursor) = app();
+    enter(&mut app);
+    let pause = app
+        .world_mut()
+        .query::<(Entity, &UiButton)>()
+        .iter(app.world())
+        .find(|(_, b)| b.0 == Action::TogglePause)
+        .expect("a pause button")
+        .0;
+    app.world_mut().entity_mut(pause).insert(Hovered(true));
+    app.update();
+    click(&mut app, MouseButton::Left);
+    assert!(!app.world().resource::<Sim>().paused);
+    click(&mut app, MouseButton::Right);
+    click(&mut app, MouseButton::Left);
+    assert!(app.world().resource::<Sim>().paused);
+    assert_eq!(grab(&app, cursor), CursorGrabMode::None);
+}
+
+#[test]
+fn leaving_or_another_window_frees_the_pointer() {
+    let (mut app, _, cursor) = app();
+    enter(&mut app);
+    app.update();
+    tap(&mut app, KeyCode::Escape);
+    assert_eq!(grab(&app, cursor), CursorGrabMode::None);
+    enter(&mut app);
+    app.update();
+    // A menu opening takes the player back.
     app.world_mut().resource_mut::<View>().menu = true;
     app.update();
     assert!(!inside(&app));
-    assert_eq!(grab(&app), CursorGrabMode::None);
+    assert_eq!(grab(&app, cursor), CursorGrabMode::None);
     // Closing it does not go back in by itself.
     app.world_mut().resource_mut::<View>().menu = false;
     app.update();
     assert!(!inside(&app));
-    // Leaving by key while looking frees it too.
-    mouse(&mut app, false);
     enter(&mut app);
-    mouse(&mut app, true);
-    tap(&mut app, KeyCode::Escape);
-    assert_eq!(grab(&app), CursorGrabMode::None);
+    app.update();
+    let window = app.world_mut().spawn(Window::default()).id();
+    app.world_mut()
+        .get_mut::<Window>(window)
+        .expect("window")
+        .focused = false;
+    app.update();
+    assert_eq!(grab(&app, cursor), CursorGrabMode::None);
+    app.world_mut()
+        .get_mut::<Window>(window)
+        .expect("window")
+        .focused = true;
+    app.update();
+    assert_eq!(grab(&app, cursor), CursorGrabMode::None);
+    assert!(inside(&app));
 }
 
 #[test]

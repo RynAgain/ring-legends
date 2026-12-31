@@ -83,8 +83,11 @@ pub(super) struct Session {
     pub(super) pitch: f32,
     pub(super) camera: Entity,
     bar: Entity,
-    /// The button that was pressed on the fort, while still held.
-    held: Option<MouseButton>,
+    /// Whether the player has let the pointer go, to click the buttons.
+    /// Otherwise the mouse turns the head.
+    free: bool,
+    /// The left button is held to walk.
+    walking: bool,
     art: Box<dyn Art + Send + Sync>,
     pub(super) atlas: Atlas,
     painted: usize,
@@ -267,7 +270,7 @@ fn close(
     }
 }
 
-/// Holds the pointer while looking, or gives it back.
+/// Hides and holds the pointer, or gives it back.
 fn point(cursor: &mut Query<&mut CursorOptions>, held: bool) {
     for mut options in cursor {
         let (visible, grab) = if held {
@@ -365,7 +368,7 @@ fn start(commands: &mut Commands, sim: &Sim, who: CitizenId, stores: &mut Stores
         commands,
         &row,
         &[
-            (Action::FirstPerson, "Back to fort"),
+            (Action::FirstPerson, "Back to fort (Esc)"),
             (Action::TogglePause, "Pause (Space)"),
             (Action::Speed(0), "1"),
             (Action::Speed(1), "2"),
@@ -382,7 +385,8 @@ fn start(commands: &mut Commands, sim: &Sim, who: CitizenId, stores: &mut Stores
         eye,
         camera,
         bar,
-        held: None,
+        free: false,
+        walking: false,
         art: Box::new(Baked::new()),
         atlas: Atlas::default(),
         painted: 0,
@@ -415,6 +419,7 @@ fn controls(
     session: Option<ResMut<Session>>,
     mut buttons: Query<(&Hovered, &UiButton, &mut BackgroundColor, &ChildOf)>,
     mut cursor: Query<&mut CursorOptions>,
+    windows: Query<&Window>,
     mut camera: Query<&mut Transform, With<Camera3d>>,
 ) {
     let Some(mut session) = session else {
@@ -434,11 +439,14 @@ fn controls(
     let back = keys.just_pressed(KeyCode::Escape) || pressed.contains(&Action::Back);
     let mut clicked = speed;
     let mut on_bar = false;
+    let looking = session.shown && !session.free;
     for (hovered, button, mut color, parent) in &mut buttons {
         if parent.parent() != session.bar {
             continue;
         }
-        if hovered.get() {
+        // A held pointer still rests somewhere, maybe on a button.
+        let hovered = hovered.get() && !looking;
+        if hovered {
             on_bar = true;
             if mouse.just_pressed(MouseButton::Left) {
                 clicked = Some(button.0);
@@ -449,7 +457,7 @@ fn controls(
             Action::Speed(i) => sim.speed == i,
             _ => false,
         };
-        *color = BackgroundColor(button_color(active, hovered.get()));
+        *color = BackgroundColor(button_color(active, hovered));
     }
     if back {
         view.first_person = None;
@@ -457,19 +465,21 @@ fn controls(
         dispatch(&mut view, &mut sim, action);
     }
 
-    for button in [MouseButton::Left, MouseButton::Right] {
-        if mouse.just_pressed(button) && !on_bar {
-            session.held = Some(button);
-        }
-    }
-    if session.held.is_some_and(|b| !mouse.pressed(b)) || view.first_person.is_none() {
-        session.held = None;
-    }
-    point(&mut cursor, session.held.is_some());
-    if session.held.is_some() {
+    if looking {
         session.yaw -= motion.delta.x * TURN;
         session.pitch = (session.pitch - motion.delta.y * TURN).clamp(-1.4, 1.4);
+        session.walking |= mouse.just_pressed(MouseButton::Left);
+    } else if mouse.just_pressed(MouseButton::Left) && !on_bar {
+        session.free = false;
     }
+    if looking && mouse.just_pressed(MouseButton::Right) || windows.iter().any(|w| !w.focused) {
+        session.free = true;
+    }
+    session.walking &= mouse.pressed(MouseButton::Left) && !session.free;
+    point(
+        &mut cursor,
+        session.shown && !session.free && view.first_person.is_some(),
+    );
     let axis = |plus: [KeyCode; 2], minus: [KeyCode; 2]| {
         f32::from(u8::from(keys.any_pressed(plus))) - f32::from(u8::from(keys.any_pressed(minus)))
     };
@@ -477,7 +487,7 @@ fn controls(
         [KeyCode::KeyW, KeyCode::ArrowUp],
         [KeyCode::KeyS, KeyCode::ArrowDown],
     );
-    if session.held == Some(MouseButton::Left) {
+    if session.walking {
         ahead = 1.0;
     }
     let aside = axis(
