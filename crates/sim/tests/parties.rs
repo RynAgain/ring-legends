@@ -160,7 +160,7 @@ fn friendly_towns_send_families_who_walk_in_from_their_side() {
     let faction = usize::from(town.faction);
     let mut arrived = None;
     let mut before = 0;
-    for _ in 0..(u64::from(days) + 1) * sim::DAY_TICKS {
+    for _ in 0..(u64::from(days) + 1) * sim::DAY_TICKS + SEASON_TICKS {
         before = world.world_map().standing[faction];
         world.step();
         assert_eq!(world.check_invariants(), Ok(()));
@@ -332,6 +332,10 @@ fn defectors_keep_their_ancestry_and_join_the_colony_or_another_faction() {
         world.step();
         for event in world.events().to_vec() {
             match event {
+                Event::PetitionRaised { party, .. } => world.submit(Command::AnswerPetition {
+                    party,
+                    accept: true,
+                }),
                 Event::PartySetOut {
                     party,
                     purpose: Purpose::Defectors(Shelter::Wandering),

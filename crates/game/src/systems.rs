@@ -1948,6 +1948,7 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
         | Action::AlertPause(_)
         | Action::AlertShown(_)
         | Action::Answer(..)
+        | Action::AnswerAll(_)
         | Action::RingAnswer(_)
         | Action::Pan(_)
         | Action::PanAlt(_)

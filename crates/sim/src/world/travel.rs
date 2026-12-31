@@ -297,7 +297,8 @@ impl World {
                     self.world_map.parties.push(party);
                 }
             }
-            Purpose::Migrants | Purpose::Visitor(_) => self.raise_petition(party, at),
+            Purpose::Migrants => self.wait_at_edge(party, at),
+            Purpose::Visitor(_) => self.raise_petition(party, at),
             Purpose::Noble => self.noble_arrives(&party, at),
             _ => self.welcome_party(&party, at),
         }
@@ -337,11 +338,11 @@ impl World {
         self.events.push(event);
     }
 
-    fn finish_defector_leg(&mut self, mut party: Party, destination: Shelter) {
+    fn finish_defector_leg(&mut self, party: Party, destination: Shelter) {
         match destination {
-            Shelter::Colony if !self.lost && !self.citizens.is_empty() => {
+            Shelter::Colony if !self.lost && !self.citizens.is_empty() && !self.under_raid() => {
                 if let Some(at) = self.entry(party.last_step()) {
-                    self.welcome_party(&party, at);
+                    self.wait_at_edge(party, at);
                     return;
                 }
             }
@@ -360,7 +361,11 @@ impl World {
             }
             _ => {}
         }
+        self.seek_shelter(party);
+    }
 
+    /// Defectors with nowhere to stop head for another home, or wander.
+    pub(super) fn seek_shelter(&mut self, mut party: Party) {
         let at = party.at();
         let map = &self.world_map;
         if let Some((next, route)) = self.find_shelter(&party) {
@@ -383,7 +388,7 @@ impl World {
         self.people.living_at(Home::Town(town)) + count <= TOWN_ROOM
     }
 
-    fn find_shelter(&self, party: &Party) -> Option<(Shelter, Vec<(u32, u32)>)> {
+    pub(super) fn find_shelter(&self, party: &Party) -> Option<(Shelter, Vec<(u32, u32)>)> {
         let map = &self.world_map;
         let at = party.at();
         let old_faction = map.settlements[usize::from(party.from)].faction;
@@ -412,6 +417,7 @@ impl World {
         let colony = || {
             if !self.lost
                 && !self.citizens.is_empty()
+                && party.agreed != Some(false)
                 && at != map.site
                 && let Some(route) = map.route(at, map.site)
                 && self.entry(route[route.len() - 2]).is_some()

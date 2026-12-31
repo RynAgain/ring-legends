@@ -266,6 +266,8 @@ pub(crate) enum Action {
     Goto(Pos),
     /// Accepts (true) or turns away (false) the migrants of a petition.
     Answer(sim::PartyId, bool),
+    /// The same answer to every family that has asked to join.
+    AnswerAll(bool),
     /// Give The One to the envoy, or refuse.
     RingAnswer(bool),
     /// The wealth meter in the top bar; a click opens the stock panel.

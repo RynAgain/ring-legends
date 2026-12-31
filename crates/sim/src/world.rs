@@ -1479,6 +1479,7 @@ impl World {
             Command::SpreadSoil { area, on } => self.set_soil(area, on),
             Command::SpawnPerson { at, person } => self.spawn_arrival(at, person),
             Command::AnswerPetition { party, accept } => self.answer_petition(party, accept),
+            Command::AnswerAllPetitions { accept } => self.answer_all_petitions(accept),
             Command::AnswerRingDemand { give } => self.answer_ring_demand(give),
             Command::TakeBook { index } => self.take_visitor_book(usize::from(index)),
             Command::SendEnvoy {
@@ -2882,6 +2883,9 @@ impl World {
             h.write(p.party.members.len() as u64);
             h.pos(p.at);
             h.write(u64::from(p.days_left));
+            if p.defectors() {
+                h.write(1);
+            }
         }
         for t in self.map.tiles() {
             h.write(u64::from(t.bits()));

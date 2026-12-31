@@ -243,7 +243,7 @@ fn accepting_spawns_them_and_raises_standing() {
         ev.iter()
             .any(|e| matches!(e, Event::MigrantsArrived { count, .. } if usize::from(*count) == n))
     );
-    assert!(w.petitions().is_empty());
+    assert!(w.petitions().iter().all(|p| p.party.id != id));
     assert_eq!(w.citizens().len(), 1 + n);
     assert!(w.world_map().standing[faction] > before);
 }
@@ -295,6 +295,9 @@ fn an_unanswered_petition_lapses_after_its_days_with_no_loss() {
     let (mut w, _) = petition(&a);
     let members = w.petitions()[0].party.members.clone();
     let faction = faction_of(&w);
+    // Asked on the last day of a season: let the season turn, and standing
+    // ease toward neutral, before taking the measure.
+    run(&mut w, DAY_TICKS);
     let before = w.world_map().standing[faction];
     let mut lapsed = false;
     for _ in 0..u64::from(PETITION_DAYS + 1) * DAY_TICKS {
@@ -324,12 +327,13 @@ fn an_unanswered_petition_lapses_after_its_days_with_no_loss() {
 fn answering_an_unknown_party_changes_nothing() {
     let a = atlas();
     let (mut w, id) = petition(&a);
+    let waiting = w.petitions().len();
     w.submit(Command::AnswerPetition {
         party: id + 1000,
         accept: true,
     });
     run(&mut w, 2);
-    assert_eq!(w.petitions().len(), 1);
+    assert_eq!(w.petitions().len(), waiting);
     assert_eq!(w.citizens().len(), 1);
 }
 

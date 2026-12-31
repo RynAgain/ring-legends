@@ -1917,7 +1917,7 @@ pub(crate) fn petition_text(world: &World, petition: &sim::Petition) -> String {
     let days = petition.days_left;
     let s = if days == 1 { "" } else { "s" };
     let faction = map.settlements[usize::from(party.from)].faction;
-    let ally = if map.holds(faction, sim::TreatyKind::Alliance) {
+    let ally = if !petition.defectors() && map.holds(faction, sim::TreatyKind::Alliance) {
         format!(" Allies of {}.", map.factions[usize::from(faction)].name)
     } else {
         String::new()
@@ -1933,7 +1933,12 @@ pub(crate) fn petition_text(world: &World, petition: &sim::Petition) -> String {
             sim::VISIT_DAYS
         );
     }
-    format!("{who} of {town} ask to join.{ally}{why} They leave in {days} day{s}.")
+    let mark = if petition.defectors() {
+        "Defectors: "
+    } else {
+        ""
+    };
+    format!("{mark}{who} of {town} ask to join.{ally}{why} They leave in {days} day{s}.")
 }
 
 /// The guests at the tavern: who, where from and how long they stay.
@@ -1983,16 +1988,41 @@ pub(crate) fn stay_text(world: &World) -> Option<String> {
 
 /// The Turn away button, with what it costs.
 pub(crate) fn turn_away_label(world: &World, petition: &sim::Petition) -> String {
-    if petition.visitor.is_some() {
+    let cost = world.turn_away_cost(&[petition.party.id]);
+    if cost == 0 {
         return "Turn away".to_string();
     }
     let map = world.world_map();
     let faction = map.settlements[usize::from(petition.party.from)].faction;
     format!(
-        "Turn away (-{} with {})",
-        sim::TURN_AWAY_STANDING,
+        "Turn away (-{cost} with {})",
         map.factions[usize::from(faction)].name
     )
+}
+
+/// The families that have asked to join and await an answer.
+pub(crate) fn joiners(world: &World) -> impl Iterator<Item = &sim::Petition> {
+    world
+        .petitions()
+        .iter()
+        .filter(|p| p.asked() && p.visitor.is_none())
+}
+
+pub(crate) fn join_title(count: usize) -> String {
+    if count == 1 {
+        "1 family asks to join".to_string()
+    } else {
+        format!("{count} families ask to join")
+    }
+}
+
+/// The Turn away all button, with the standing it costs over every realm.
+pub(crate) fn turn_away_all_label(world: &World) -> String {
+    let asked: Vec<sim::PartyId> = joiners(world).map(|p| p.party.id).collect();
+    match world.turn_away_cost(&asked) {
+        0 => "Turn away all".to_string(),
+        cost => format!("Turn away all (-{cost} standing)"),
+    }
 }
 
 /// What the envoy asking for The One says, while one waits.

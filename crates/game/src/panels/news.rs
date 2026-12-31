@@ -40,8 +40,14 @@ pub(crate) fn life_news(world: &World, e: &Event) -> Option<String> {
             world.world_map().settlements[usize::from(from)].name,
             place(at)
         ),
-        Event::PetitionRaised { from, count, .. } => format!(
-            "{count} migrant{} from {} wait at the edge for an answer",
+        Event::PetitionRaised {
+            from,
+            count,
+            defectors,
+            ..
+        } => format!(
+            "{count} {}{} from {} wait at the edge for an answer",
+            if defectors { "defector" } else { "migrant" },
             if count == 1 { "" } else { "s" },
             world.world_map().settlements[usize::from(from)].name
         ),
@@ -62,6 +68,11 @@ pub(crate) fn life_news(world: &World, e: &Event) -> Option<String> {
             if count == 1 { "" } else { "s" },
             world.world_map().settlements[usize::from(from)].name,
             world.world_map().settlements[usize::from(to)].name
+        ),
+        Event::DefectorsMovedOn { from, count } => format!(
+            "{count} defector{} from {} wandered on",
+            if count == 1 { "" } else { "s" },
+            world.world_map().settlements[usize::from(from)].name
         ),
         Event::DefectorsArrived { from, at, count } => format!(
             "{count} independent settler{} from {} arrived {}",

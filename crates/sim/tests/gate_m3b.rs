@@ -223,7 +223,7 @@ mod governor {
     fn an_old_save_version_is_refused() {
         let w = colony(1);
         let mut bytes = w.save_bytes();
-        bytes[4] = bytes[4].wrapping_sub(2);
+        bytes[4] = bytes[4].wrapping_sub(3);
         assert!(World::load_bytes(&bytes).is_err());
     }
 }

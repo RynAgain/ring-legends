@@ -289,9 +289,13 @@ pub enum Command {
         faction: FactionId,
         reply: crate::TermsReply,
     },
-    /// The answer to a petition by migrants waiting at the edge (see 15).
+    /// The answer to a petition by a party waiting at the edge (see 15).
     AnswerPetition {
         party: PartyId,
+        accept: bool,
+    },
+    /// The same answer to every family that has asked to join.
+    AnswerAllPetitions {
         accept: bool,
     },
     /// The answer to an envoy who asks the colony for The One.
@@ -1255,6 +1259,7 @@ pub enum Event {
         party: PartyId,
         from: SettlementId,
         count: u16,
+        defectors: bool,
     },
     /// The player turned migrants away; they walk home.
     MigrantsTurnedAway {
@@ -1332,6 +1337,11 @@ pub enum Event {
     DefectorsSettled {
         from: SettlementId,
         town: SettlementId,
+        count: u16,
+    },
+    /// Defectors not taken in at the edge went looking elsewhere.
+    DefectorsMovedOn {
+        from: SettlementId,
         count: u16,
     },
     /// An envoy walked back onto the map with the town's answer. The

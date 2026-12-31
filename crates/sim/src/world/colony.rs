@@ -240,6 +240,7 @@ impl World {
         self.age_petitions();
         self.stay_day();
         self.travel();
+        self.ask_the_waiting();
         self.visit_day();
         self.expire_treaties();
         self.keep_hostile();

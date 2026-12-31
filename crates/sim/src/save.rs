@@ -9,8 +9,9 @@ use crate::{Atlas, World};
 pub(crate) const MAGIC: &[u8; 4] = b"RLSV";
 /// Bump whenever a saved type changes shape, so old saves are refused
 /// instead of misread.
-pub const SAVE_VERSION: u32 = 75;
-/// Laid out as today, but its labor experience counts on the old curve.
+pub const SAVE_VERSION: u32 = 76;
+/// The oldest save still read. Versions since are laid out as today; this
+/// one's labor experience counts on the old curve.
 pub(crate) const OLD_CURVE_VERSION: u32 = 74;
 pub(crate) const HEADER: usize = MAGIC.len() + 4;
 const ATLAS_MAGIC: &[u8; 4] = b"RLWD";
@@ -53,7 +54,7 @@ impl World {
             return Err(LoadError::NotASave);
         }
         let version = u32::from_le_bytes(bytes[MAGIC.len()..HEADER].try_into().unwrap());
-        if version != SAVE_VERSION && version != OLD_CURVE_VERSION {
+        if !(OLD_CURVE_VERSION..=SAVE_VERSION).contains(&version) {
             return Err(LoadError::Version(version));
         }
         let (mut world, rest): (World, _) = postcard::take_from_bytes(&bytes[HEADER..])

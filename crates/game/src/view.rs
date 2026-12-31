@@ -396,6 +396,7 @@ impl View {
             | Action::MakePeace(_)
             | Action::Terms(..)
             | Action::Answer(..)
+            | Action::AnswerAll(_)
             | Action::RingAnswer(_) => {}
             Action::ToggleCombatLog => self.combat_log_open = !self.combat_log_open,
             Action::WealthMeter => {
@@ -678,6 +679,7 @@ impl View {
         match action {
             Action::Reclaim => world.lost().then(reclaim),
             Action::Answer(party, accept) => Some(Command::AnswerPetition { party, accept }),
+            Action::AnswerAll(accept) => Some(Command::AnswerAllPetitions { accept }),
             Action::RingAnswer(give) => Some(Command::AnswerRingDemand { give }),
             Action::TakeBook(index) => Some(Command::TakeBook { index }),
             Action::Declare(faction) => Some(Command::DeclareHostile { faction }),
@@ -1431,6 +1433,7 @@ impl View {
             | Action::AlertPause(_)
             | Action::AlertShown(_)
             | Action::Answer(..)
+            | Action::AnswerAll(_)
             | Action::RingAnswer(_)
             | Action::WealthMeter
             | Action::Link(_) => false,

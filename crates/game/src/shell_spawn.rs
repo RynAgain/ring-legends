@@ -954,25 +954,46 @@ pub(crate) const LOUD_EDGE: Color = Color::srgb(1.0, 0.85, 0.8);
 
 /// Rebuilds the alert stack when what it says changes. An alert with a
 /// place is a button that looks there.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn alert_list(
     mut commands: Commands,
     sim: Res<Sim>,
     view: Res<View>,
+    layout: Res<ui::shell::Layout>,
     mut shown: Local<(Option<Entity>, Vec<alerts::Alert>, Vec<String>)>,
-    list: Query<Entity, With<AlertList>>,
+    mut join: Local<Option<JoinCard>>,
+    list: Query<(Entity, Option<&Children>), With<AlertList>>,
     log: Query<Entity, With<CombatLogDock>>,
 ) {
-    let (Ok(list), Ok(log)) = (list.single(), log.single()) else {
+    let (Ok((list, kids)), Ok(log)) = (list.single(), log.single()) else {
         return;
     };
     let now = sim.watch.stacked(&sim.world);
-    let asking: Vec<(sim::PartyId, String)> = sim
+    let families: Vec<FamilyRow> = hud::joiners(&sim.world)
+        .map(|p| {
+            (
+                p.party.id,
+                hud::petition_text(&sim.world, p),
+                hud::turn_away_label(&sim.world, p),
+            )
+        })
+        .collect();
+    let guest_asks: Vec<(&sim::Petition, String)> = sim
         .world
         .petitions()
         .iter()
-        .map(|p| (p.party.id, hud::petition_text(&sim.world, p)))
+        .filter(|p| p.asked() && p.visitor.is_some())
+        .map(|p| (p, hud::petition_text(&sim.world, p)))
         .collect();
-    let mut asked: Vec<String> = asking.iter().map(|(_, t)| t.clone()).collect();
+    let mut asked: Vec<String> = guest_asks.iter().map(|(_, t)| t.clone()).collect();
+    if !families.is_empty() {
+        for (_, text, label) in &families {
+            asked.push(text.clone());
+            asked.push(label.clone());
+        }
+        asked.push(hud::turn_away_all_label(&sim.world));
+        asked.push(layout.alerts.h.to_string());
+    }
     let ring_ask = hud::ring_demand_text(&sim.world);
     asked.extend(ring_ask.clone());
     let guests = hud::stay_text(&sim.world);
@@ -986,10 +1007,26 @@ pub(crate) fn alert_list(
     if shown.0 == Some(list) && shown.1 == now && shown.2 == asked {
         return;
     }
-    commands.entity(list).despawn_related::<Children>();
+    // The join card outlives a rebuild, so its list keeps its place.
+    let keep = join.filter(|j| !families.is_empty() && kids.is_some_and(|k| k.contains(&j.card)));
+    for &child in kids.into_iter().flatten() {
+        if keep.is_none_or(|j| j.card != child) {
+            commands.entity(child).despawn();
+        }
+    }
+    *join = None;
+    if !families.is_empty() {
+        let card = keep.unwrap_or_else(|| {
+            let card = spawn_join_card(&mut commands);
+            commands.entity(list).add_child(card.card);
+            card
+        });
+        fill_join_card(&mut commands, &sim.world, card, layout.alerts.h, &families);
+        *join = Some(card);
+    }
     commands.entity(log).despawn_related::<Children>();
-    for (petition, (id, text)) in sim.world.petitions().iter().zip(&asking) {
-        let card = petition_card(&mut commands, &sim.world, petition, *id, text);
+    for (petition, text) in &guest_asks {
+        let card = petition_card(&mut commands, &sim.world, petition, petition.party.id, text);
         commands.entity(list).add_child(card);
     }
     if let Some(text) = ring_ask {
@@ -1183,6 +1220,83 @@ pub(crate) fn petition_card(
     ];
     answer_card(commands, text, buttons)
 }
+
+/// A family's id, what the card says of it and its Turn away label.
+pub(crate) type FamilyRow = (sim::PartyId, String, String);
+
+/// The one card asking about every family that waits to join.
+#[derive(Clone, Copy)]
+pub(crate) struct JoinCard {
+    pub(crate) card: Entity,
+    header: Entity,
+    pub(crate) rows: Entity,
+}
+
+pub(crate) fn spawn_join_card(commands: &mut Commands) -> JoinCard {
+    let column = || Node {
+        flex_direction: FlexDirection::Column,
+        ..default()
+    };
+    let header = commands.spawn(column()).id();
+    let list = scroll::spawn(commands, Node::default(), column(), Val::Px(0.0), ());
+    let card = commands
+        .spawn((
+            Node {
+                flex_shrink: 0.0,
+                max_width: Val::Px(460.0),
+                ..column()
+            },
+            BackgroundColor(PANEL),
+        ))
+        .add_children(&[header, list.wrapper])
+        .id();
+    JoinCard {
+        card,
+        header,
+        rows: list.viewport,
+    }
+}
+
+/// Accept all and Turn away all over a row for each family. The rows
+/// scroll past the room the alerts have.
+pub(crate) fn fill_join_card(
+    commands: &mut Commands,
+    world: &World,
+    card: JoinCard,
+    room: f32,
+    families: &[FamilyRow],
+) {
+    commands.entity(card.header).despawn_related::<Children>();
+    let all = answer_card(
+        commands,
+        &hud::join_title(families.len()),
+        [
+            (Action::AnswerAll(true), "Accept all".to_string()),
+            (Action::AnswerAll(false), hud::turn_away_all_label(world)),
+        ],
+    );
+    commands.entity(card.header).add_child(all);
+    let height = (room - JOIN_HEADER).max(room / 2.0).floor();
+    commands
+        .entity(card.rows)
+        .entry::<Node>()
+        .and_modify(move |mut n| n.max_height = Val::Px(height));
+    commands.entity(card.rows).despawn_related::<Children>();
+    for (id, text, turn_away) in families {
+        let row = answer_card(
+            commands,
+            text,
+            [
+                (Action::Answer(*id, true), "Accept".to_string()),
+                (Action::Answer(*id, false), turn_away.clone()),
+            ],
+        );
+        commands.entity(card.rows).add_child(row);
+    }
+}
+
+/// Room the join card leaves for its own header and another alert.
+const JOIN_HEADER: f32 = 130.0;
 
 /// The envoy asking for The One: give it, or refuse and bear the cost.
 pub(crate) fn ring_card(commands: &mut Commands, world: &World, text: &str) -> Entity {

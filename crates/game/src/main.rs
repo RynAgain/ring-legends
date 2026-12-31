@@ -7646,6 +7646,197 @@ mod m10_click_tests {
         assert!(!view.combat_log_open);
     }
 
+    /// A colony asked by `n` families at once, one a town, the last of
+    /// them defectors.
+    fn asked_by(n: usize) -> Sim {
+        let mut sim = world_sim();
+        let map = sim.world.world_map();
+        let towns = map.settlements.len() as sim::SettlementId;
+        let families: Vec<sim::Party> = (0..towns)
+            .filter_map(|t| {
+                let town = &map.settlements[usize::from(t)];
+                let route = map.route((town.x, town.y), map.site)?;
+                let adult = *sim.world.people().adults_at(sim::Home::Town(t)).first()?;
+                Some((t, adult, route))
+            })
+            .take(n)
+            .enumerate()
+            .map(|(i, (t, adult, route))| {
+                let purpose = if i + 1 == n {
+                    sim::Purpose::Defectors(sim::Shelter::Colony)
+                } else {
+                    sim::Purpose::Migrants
+                };
+                sim::Party::new(i as u32 + 500, purpose, vec![adult], t, route, map)
+            })
+            .collect();
+        assert_eq!(families.len(), n);
+        let at = sim.world.citizens().iter().next().unwrap().1.pos;
+        for party in families {
+            sim.world.ask_for_tests(party, at);
+        }
+        sim
+    }
+
+    fn texts(app: &mut App) -> Vec<String> {
+        app.world_mut()
+            .query::<&Text>()
+            .iter(app.world())
+            .map(|t| t.0.clone())
+            .collect()
+    }
+
+    fn actions(app: &mut App) -> Vec<Action> {
+        app.world_mut()
+            .query::<&UiButton>()
+            .iter(app.world())
+            .map(|b| b.0)
+            .collect()
+    }
+
+    fn alert_app(sim: Sim) -> App {
+        let mut app = App::new();
+        app.insert_resource(test_view())
+            .insert_resource(sim)
+            .init_resource::<Layout>()
+            .add_systems(Update, alert_list);
+        app.world_mut().spawn((AlertList, Node::default()));
+        app.world_mut()
+            .spawn((ui::shell::CombatLogDock, Node::default()));
+        app
+    }
+
+    #[test]
+    fn one_card_asks_about_thirteen_families_and_its_list_scrolls() {
+        use bevy::input::mouse::AccumulatedMouseScroll;
+        let mut app = alert_app(asked_by(13));
+        app.add_plugins(scroll::plugin)
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<AccumulatedMouseScroll>();
+        let mut window = Window::default();
+        window.set_physical_cursor_position(Some(bevy::math::DVec2::new(300.0, 195.0)));
+        app.world_mut().spawn((window, bevy::window::PrimaryWindow));
+        app.update();
+
+        let words = texts(&mut app);
+        assert!(
+            words.contains(&"13 families ask to join".to_string()),
+            "{words:?}"
+        );
+        assert!(words.contains(&"Accept all".to_string()));
+        let asked = words.iter().filter(|w| w.contains(" ask to join.")).count();
+        assert_eq!(asked, 13, "a row each");
+        let marked = words
+            .iter()
+            .filter(|w| w.starts_with("Defectors: "))
+            .count();
+        assert_eq!(marked, 1);
+        let world = &app.world().resource::<Sim>().world;
+        let all = hud::turn_away_all_label(world);
+        let total: i32 = 12 * i32::from(sim::TURN_AWAY_STANDING);
+        assert_eq!(all, format!("Turn away all (-{total} standing)"));
+        assert!(words.contains(&all));
+        assert!(
+            words.contains(&"Turn away".to_string()),
+            "defectors cost nothing"
+        );
+        assert!(words.iter().all(|w| w.is_ascii()));
+        let buttons = actions(&mut app);
+        for accept in [true, false] {
+            assert!(buttons.contains(&Action::AnswerAll(accept)));
+            for id in 500..513 {
+                assert!(buttons.contains(&Action::Answer(id, accept)), "{id}");
+            }
+        }
+
+        let (viewport, height) = app
+            .world_mut()
+            .query_filtered::<(Entity, &Node), With<scroll::Scroll>>()
+            .single(app.world())
+            .map(|(e, n)| (e, n.max_height))
+            .unwrap();
+        let room = app.world().resource::<Layout>().alerts.h;
+        assert!(
+            matches!(height, Val::Px(h) if h > 0.0 && h < room),
+            "{height:?}"
+        );
+        assert_eq!(app.world().get::<Children>(viewport).unwrap().len(), 13);
+        // Layout needs a renderer, so say what it would: a box 100 tall
+        // holding 400, and the track beside it.
+        let node = bevy::ui::ComputedNode {
+            size: Vec2::new(12.0, 100.0),
+            content_size: Vec2::new(12.0, 400.0),
+            inverse_scale_factor: 1.0,
+            ..default()
+        };
+        let wrapper = app.world().get::<ChildOf>(viewport).unwrap().parent();
+        let track = app.world().get::<Children>(wrapper).unwrap()[1];
+        app.world_mut().entity_mut(viewport).insert(node);
+        app.world_mut().entity_mut(track).insert((
+            node,
+            bevy::ui::UiGlobalTransform::from(bevy::math::Affine2::from_translation(Vec2::new(
+                300.0, 150.0,
+            ))),
+            bevy::picking::hover::Hovered(true),
+        ));
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.update();
+        let offset = |app: &App| app.world().get::<ScrollPosition>(viewport).unwrap().0.y;
+        assert_eq!(offset(&app), 100.0, "a click below the thumb pages down");
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .reset_all();
+
+        // Answering one family keeps the list where it was.
+        let mut view = test_view();
+        let before = app.world().resource::<Sim>().world.citizens().len();
+        dispatch(
+            &mut view,
+            &mut app.world_mut().resource_mut::<Sim>(),
+            Action::Answer(500, true),
+        );
+        app.world_mut().resource_mut::<Sim>().world.apply_pending();
+        app.update();
+        assert_eq!(app.world().get::<Children>(viewport).unwrap().len(), 12);
+        assert_eq!(offset(&app), 100.0);
+        let world = &app.world().resource::<Sim>().world;
+        assert_eq!(world.citizens().len(), before + 1);
+
+        dispatch(
+            &mut view,
+            &mut app.world_mut().resource_mut::<Sim>(),
+            Action::AnswerAll(true),
+        );
+        app.world_mut().resource_mut::<Sim>().world.apply_pending();
+        app.update();
+        let world = &app.world().resource::<Sim>().world;
+        assert_eq!(world.citizens().len(), before + 13);
+        assert!(!texts(&mut app).iter().any(|w| w.contains("ask to join")));
+        assert!(!actions(&mut app).contains(&Action::AnswerAll(true)));
+    }
+
+    #[test]
+    fn nobody_waiting_means_no_card_and_one_family_still_has_one() {
+        let mut app = alert_app(world_sim());
+        app.update();
+        assert!(!actions(&mut app).contains(&Action::AnswerAll(true)));
+        let mut app = alert_app(asked_by(1));
+        app.update();
+        app.update();
+        assert!(texts(&mut app).contains(&"1 family asks to join".to_string()));
+        let mut view = test_view();
+        dispatch(
+            &mut view,
+            &mut app.world_mut().resource_mut::<Sim>(),
+            Action::AnswerAll(false),
+        );
+        app.world_mut().resource_mut::<Sim>().world.apply_pending();
+        app.update();
+        assert!(!actions(&mut app).contains(&Action::AnswerAll(false)));
+    }
+
     #[test]
     fn the_combat_log_has_its_own_corner_clear_of_the_alert_column() {
         for (w, h) in [(1280.0, 720.0), (1600.0, 900.0), (1920.0, 1080.0)] {
