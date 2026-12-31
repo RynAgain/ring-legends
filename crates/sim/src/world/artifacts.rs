@@ -61,7 +61,7 @@ fn mood_takes(m: MaterialId) -> bool {
             material::is_bar(m)
                 || material::block_stone(m).is_some()
                 || matches!(
-                    m,
+                    material::class(m),
                     material::WOOD
                         | material::PLANKS
                         | material::CLOTH

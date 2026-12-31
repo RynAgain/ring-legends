@@ -425,8 +425,8 @@ const SHEET: Shape = ["kkkkk.", "kllllk", "kmmmmk", "kmmmmk", "kddddk", ".kkkkk"
 fn goods_shape(material: MaterialId) -> &'static Shape {
     match material {
         m if material::is_bar(m) => &INGOT,
-        material::WOOD => &LOG,
-        material::PLANKS => &PLANK,
+        m if material::class(m) == material::WOOD => &LOG,
+        m if material::class(m) == material::PLANKS => &PLANK,
         material::DRINK
         | material::BREW
         | material::MEDICINE

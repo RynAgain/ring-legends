@@ -69,6 +69,12 @@ impl World {
             }
             let shop = self.workshops.get_mut(&p).expect("listed");
             shop.progress = 0;
+            // Planks are of the logs' kind.
+            let stuff = if super::craft::woody(recipe.input) {
+                shop.stuff()
+            } else {
+                recipe.input
+            };
             shop.held -= recipe.cost;
             shop.finish_one();
             let cap = shop.kind.machine_cap();
@@ -76,7 +82,7 @@ impl World {
             if cast {
                 self.draw_cast(p);
             }
-            self.deliver(p, recipe, (0, 0), None, cap);
+            self.deliver_of(p, recipe, stuff, (0, 0), None, cap);
         }
     }
 

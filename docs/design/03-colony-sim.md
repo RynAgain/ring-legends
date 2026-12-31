@@ -93,6 +93,12 @@ One screen lists every good the settlement has, where it is, how much is reserve
 - Alloys are made when ordered: 1 copper bar and 1 tin bar make 2 bronze bars; 1 iron bar and 1 charcoal make 1 steel bar. The smelter burns 1 wood into 1 charcoal.
 - A forge order takes any metal or one named metal. Steel arms are better than iron or bronze, and mythril better than steel.
 
+### Wood
+
+- Each tree is of one kind, set by the site's climate and where it stands: oak, birch, pine or willow, and fungus wood from a cavern's mushroom trees. Felling gives that kind, and logs, planks, goods, walls, floors, doors and furniture made from it keep it.
+- Anything that asks for wood or planks takes any kind, and kinds can share a batch at a bench. A wall or door can be asked of one kind.
+- Kinds differ in looks only. Wood from older saves is wood of no kind.
+
 ## Fluids, temperature and environment
 
 - Water and magma use cellular automata with sleep regions. Only chunks with moving fluid run.

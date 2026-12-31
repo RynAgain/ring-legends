@@ -971,6 +971,26 @@ mod conveyors {
     }
 
     #[test]
+    fn a_saw_fed_oak_by_belt_cuts_oak_planks() {
+        let mut w = yard(0);
+        put(&mut w, at(6, 6), Furniture::Workshop(WorkshopKind::Saw));
+        w.submit(Command::QueueAdd {
+            at: at(6, 6),
+            recipe: 0,
+            count: 1,
+        });
+        w.apply_pending();
+        let cost = w.workshops[&at(6, 6)].recipe().cost;
+        lay(&mut w, at(5, 6), material::OAK, cost);
+        let oak = material::planks_of(material::OAK);
+        for _ in 0..400 {
+            step(&mut w);
+        }
+        assert!(w.piles().values().any(|p| p.material == oak));
+        assert!(w.piles().values().all(|p| p.material != material::PLANKS));
+    }
+
+    #[test]
     fn a_belt_ending_at_a_bench_feeds_the_order_waiting_there() {
         let mut w = bench(0);
         lay(&mut w, at(5, 6), material::SUNROOT, 2);

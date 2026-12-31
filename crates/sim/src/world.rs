@@ -108,6 +108,8 @@ mod water;
 mod wealth;
 mod weather;
 mod wells;
+#[cfg(test)]
+mod woods;
 mod word;
 mod writing;
 
@@ -895,6 +897,9 @@ pub struct World {
     posted: BTreeMap<Pos, manning::Posting>,
     /// The steps left of those out for a stroll; see `gather`.
     strolls: gather::Strolls,
+    /// What each part of a piece of furniture put together from parts was
+    /// made of, in the order of its cost.
+    part_made: BTreeMap<Pos, Vec<crate::MaterialId>>,
 }
 
 impl World {
@@ -948,6 +953,7 @@ impl World {
             items_bound: BTreeMap::new(),
             placed: BTreeMap::new(),
             door_made: BTreeMap::new(),
+            part_made: BTreeMap::new(),
             housing: Housing::default(),
             roles: roles::starter_roles(),
             next_role: roles::starter_roles().len() as RoleId,
@@ -3425,6 +3431,12 @@ impl World {
         for (&p, &m) in &self.door_made {
             h.pos(p);
             h.write(u64::from(m));
+        }
+        for (&p, parts) in &self.part_made {
+            h.pos(p);
+            for &m in parts {
+                h.write(u64::from(m));
+            }
         }
         for (&p, t) in &self.trees {
             h.pos(p);

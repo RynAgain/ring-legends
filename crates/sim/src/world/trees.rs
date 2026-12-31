@@ -24,13 +24,16 @@
 //! three levels at most. They never seed saplings, and they fall to the
 //! axe for plain wood like any tree.
 //!
+//! Each tree is of one kind (see [`World::tree_wood`]) and gives that
+//! kind of wood. The kinds differ in looks only.
+//!
 //! A citizen with the woodcutting labor fells the nearest marked tree for
 //! wood (marking any level of a tree marks the tree), holding an axe. A
 //! grown tree is felled from above: the woodcutter climbs it first (see
 //! `perch`), and chopping from the top takes half the time.
 
 use super::{CitizenId, ItemKind, World};
-use crate::{Area, Event, Labors, Pos, Rng, Shape, material};
+use crate::{Area, Biome, Event, Labors, MaterialId, Pos, Rng, Shape, material};
 
 /// Ticks between growth passes.
 pub const GROW_PERIOD: u64 = 100;
@@ -56,6 +59,33 @@ pub const FELL_TRIPS_PER_PASS: usize = 8;
 /// Levels a sapling stands on.
 const SAPLING_LEVELS: u16 = 1;
 const GROW_SALT: u64 = 0x7f4a_7c15_9e37_79b9;
+/// Mixed into a tile to pick its tree's kind, and whether it goes its
+/// grove's way or its own.
+const GROVE_SALT: u64 = 0x9ae1_6a3b_2f90_404f;
+const STRAY_SALT: u64 = 0xc3a5_c85c_97cb_3127;
+/// Tiles across a grove of one kind.
+const GROVE: i32 = 5;
+/// One tree in this many takes a kind of its own.
+const STRAY: i32 = 4;
+
+/// The kinds of tree a site grows, a kind listed twice twice as common.
+/// Below -4 degrees only the hardy ones grow.
+fn site_kinds(biome: Option<Biome>, temperature: i8) -> &'static [MaterialId] {
+    use material::{BIRCH, OAK, PINE, WILLOW};
+    if temperature < -4 {
+        return &[PINE, PINE, BIRCH];
+    }
+    match biome {
+        Some(Biome::Forest) => &[OAK, OAK, BIRCH, PINE],
+        Some(Biome::Meadow) => &[OAK, OAK, BIRCH, WILLOW],
+        Some(Biome::Wetland) => &[WILLOW, WILLOW, BIRCH],
+        Some(Biome::Steppe) => &[PINE, PINE, OAK],
+        Some(Biome::Desert) => &[PINE],
+        Some(Biome::Tundra | Biome::Mountains) => &[PINE, PINE, BIRCH],
+        Some(Biome::Hills) => &[OAK, PINE, BIRCH],
+        _ => &[OAK, BIRCH],
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Tree {
@@ -120,6 +150,34 @@ pub struct Fell {
 impl World {
     pub fn trees(&self) -> &std::collections::BTreeMap<Pos, Tree> {
         &self.trees
+    }
+
+    /// The wood of a tree based at `base`: fungus wood for a mushroom on
+    /// a cavern floor, else one of the kinds the site's climate grows, by
+    /// where it stands. Plain wood with no climate to go by. Nothing about
+    /// it is saved: it follows from the tile and the site.
+    pub fn tree_wood(&self, base: Pos) -> MaterialId {
+        if self.cave_ground(base) {
+            return material::FUNGUS_WOOD;
+        }
+        let Some(climate) = self.world_map.climate else {
+            return material::WOOD;
+        };
+        let (sx, sy) = self.world_map.site;
+        let kinds = site_kinds(self.world_map.biome(sx, sy), climate.temperature);
+        let roll = |x: i32, y: i32, salt: u64| {
+            let site = u64::from(sx) << 48 | u64::from(sy) << 32;
+            Rng::mixed(salt ^ site ^ (u64::from(x as u32) << 16) ^ u64::from(y as u32))
+        };
+        let stray = roll(base.x, base.y, STRAY_SALT).range_i32(0, STRAY) == 0;
+        let (x, y) = if stray {
+            (base.x, base.y)
+        } else {
+            (base.x.div_euclid(GROVE), base.y.div_euclid(GROVE))
+        };
+        let salt = if stray { STRAY_SALT } else { GROVE_SALT };
+        let mut rng = roll(x, y, salt);
+        kinds[rng.range_i32(0, kinds.len() as i32) as usize]
     }
 
     /// Changes when a tree appears, grows up, is marked or is gone, so
@@ -467,10 +525,12 @@ impl World {
             return;
         }
         citizen.fell = None;
+        // Read before the tree is down: what waited for it may change the tile.
+        let kind = self.tree_wood(at);
         let (_, levels) = self.remove_tree(at).expect("fells keep their tree");
         self.goods_version += 1;
         let wood = levels;
-        self.drop_goods(at, material::WOOD, wood);
+        self.drop_goods(at, kind, wood);
         self.events.push(Event::TreeFelled { at, wood });
     }
 

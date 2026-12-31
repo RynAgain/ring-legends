@@ -70,7 +70,7 @@ const BED_STUFF: &[MaterialId] = &[
 /// bare rock or soil.
 fn built_stuff(m: MaterialId) -> bool {
     m == material::BLOCK
-        || m == material::WOOD
+        || material::class(m) == material::WOOD
         || material::block_stone(m).is_some()
         || material::is_bar(m)
 }
@@ -564,7 +564,8 @@ impl Site {
         if keep_lead
             && slot(class).is_some_and(|i| {
                 let lead = self.lead[i];
-                lead != 0 && lead != m && !(class_wide && material::matches(m, lead))
+                let same_wood = class == material::WOOD && material::class(lead) == material::WOOD;
+                lead != 0 && lead != m && !(class_wide && (same_wood || material::matches(m, lead)))
             })
         {
             return 0;
@@ -584,6 +585,25 @@ impl Site {
             .map(|i| self.lead[i])
             .filter(|&m| m != 0)
             .unwrap_or(class)
+    }
+
+    /// What each part of the cost was made of: the material brought most.
+    fn parts_made(&self) -> Vec<MaterialId> {
+        self.piece
+            .cost()
+            .iter()
+            .map(|part| {
+                part.materials
+                    .iter()
+                    .filter_map(|&m| slot(m))
+                    .filter(|&i| self.delivered[i] > 0)
+                    .max_by_key(|&i| self.delivered[i])
+                    .map_or(part.materials[0], |i| match self.lead[i] {
+                        0 => BUILD_MATERIALS[i],
+                        lead => lead,
+                    })
+            })
+            .collect()
     }
 
     /// No part over its amount and nothing outside the cost.
@@ -651,7 +671,7 @@ impl World {
         let free = self
             .piles
             .values()
-            .any(|pile| pile.material == only && pile.amount > pile.reserved);
+            .any(|pile| material::matches(only, pile.material) && pile.amount > pile.reserved);
         (!free).then_some(only)
     }
 
@@ -1259,6 +1279,7 @@ impl World {
                     return;
                 }
                 let (piece, item, made) = (site.piece, site.item, site.made());
+                let parts = site.parts_made();
                 let floor = super::floor::floor_material(site);
                 if piece == Piece::Floor
                     && !self.floor_held(build.site)
@@ -1325,6 +1346,9 @@ impl World {
                         self.power_changed(furniture);
                         if let Some(item) = item {
                             self.placed.insert(build.site, item);
+                            self.part_made.remove(&build.site);
+                        } else {
+                            self.part_made.insert(build.site, parts);
                         }
                     }
                     Piece::Wall if replaced => {
@@ -1558,7 +1582,12 @@ impl World {
                 if !self.placed.contains_key(&anchor)
                     && let Some(&furniture) = self.furniture.get(&anchor)
                 {
-                    self.drop_parts(anchor, Piece::Furniture(furniture));
+                    let parts = self.part_made.remove(&anchor).unwrap_or_default();
+                    let cost = Piece::Furniture(furniture).cost();
+                    for (i, part) in cost.iter().enumerate() {
+                        let m = parts.get(i).copied().unwrap_or(part.materials[0]);
+                        self.drop_goods(anchor, m, part.amount);
+                    }
                 }
                 self.drop_furniture(p);
             }
@@ -1599,7 +1628,7 @@ impl World {
 
     /// Drops `amount` of what a wall or slope of `m` was built from.
     fn drop_built(&mut self, p: Pos, m: MaterialId, amount: u16) {
-        let goods = material::dug(m).unwrap_or(if m == material::WOOD {
+        let goods = material::dug(m).unwrap_or(if material::class(m) == material::WOOD {
             m
         } else {
             material::BLOCK
@@ -1612,7 +1641,10 @@ impl World {
     fn drop_old_floor(&mut self, p: Pos) {
         let old = self.map.get(p).expect("sites are inside the map");
         let m = old.material();
-        if BUILD_MATERIALS.contains(&m) || material::block_stone(m).is_some() || material::is_bar(m)
+        if BUILD_MATERIALS.contains(&m)
+            || material::wood_kind(m).is_some()
+            || material::block_stone(m).is_some()
+            || material::is_bar(m)
         {
             self.drop_goods(p, m, 1);
         }

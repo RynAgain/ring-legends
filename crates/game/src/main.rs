@@ -1773,6 +1773,7 @@ mod tests {
             (sim::material::GRANITE, 7),
             (granite_block, 3),
             (sim::material::WOOD, 5),
+            (sim::material::OAK, 4),
             (sim::material::FOOD, 9),
         ] {
             sim.world.submit(Command::AddGoods {
@@ -1792,6 +1793,7 @@ mod tests {
         assert!(joined.contains("granite"), "{joined}");
         assert!(joined.contains("granite block"), "{joined}");
         assert!(joined.contains("wood"), "{joined}");
+        assert!(joined.contains("oak wood"), "{joined}");
         assert!(!joined.contains("food"), "{joined}");
         let list = panels::materials::in_stock(&sim.world, None);
         assert!(list.contains(&(sim::material::GRANITE, 7)));

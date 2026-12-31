@@ -173,6 +173,39 @@ pub mod material {
     pub const STEEL_BAR: MaterialId = 64;
     /// Burned from wood at a smelter.
     pub const CHARCOAL: MaterialId = 65;
+    // Wood of one kind of tree. WOOD is wood of no kind.
+    pub const OAK: MaterialId = 87;
+    pub const BIRCH: MaterialId = 88;
+    pub const PINE: MaterialId = 89;
+    pub const WILLOW: MaterialId = 90;
+    pub const FUNGUS_WOOD: MaterialId = 91;
+    pub const APPLEWOOD: MaterialId = 92;
+    pub const PEARWOOD: MaterialId = 93;
+    pub const WOOD_KINDS: [MaterialId; 7] =
+        [OAK, BIRCH, PINE, WILLOW, FUNGUS_WOOD, APPLEWOOD, PEARWOOD];
+    /// The planks of a kind of wood are its id plus this; plain wood saws
+    /// plain `PLANKS`.
+    const PLANK_OFFSET: MaterialId = 42;
+
+    /// The planks sawn from wood `m`.
+    pub fn planks_of(m: MaterialId) -> MaterialId {
+        if WOOD_KINDS.contains(&m) {
+            m + PLANK_OFFSET
+        } else {
+            PLANKS
+        }
+    }
+
+    /// The kind of wood `m` is, as a log or as planks.
+    pub fn wood_kind(m: MaterialId) -> Option<MaterialId> {
+        let log = if m >= OAK + PLANK_OFFSET {
+            m - PLANK_OFFSET
+        } else {
+            m
+        };
+        WOOD_KINDS.contains(&log).then_some(log)
+    }
+
     /// Blocks cut from a stone are `BLOCK_BASE` plus the stone's id; plain
     /// stone cuts plain `BLOCK`.
     pub const BLOCK_BASE: MaterialId = 100;
@@ -265,7 +298,9 @@ pub mod material {
     /// The building and crafting class a specific material counts as: the
     /// one the costs and recipes name. Anything else is its own class.
     pub fn class(m: MaterialId) -> MaterialId {
-        if is_bar(m) {
+        if let Some(wood) = wood_kind(m) {
+            if wood == m { WOOD } else { PLANKS }
+        } else if is_bar(m) {
             METAL
         } else if block_stone(m).is_some() {
             BLOCK
@@ -282,7 +317,7 @@ pub mod material {
     /// the same material, or `want` is a class `have` belongs to.
     pub fn matches(want: MaterialId, have: MaterialId) -> bool {
         want == have
-            || (want == class(have) && matches!(want, STONE | ORE | BLOCK | METAL))
+            || (want == class(have) && matches!(want, STONE | ORE | BLOCK | METAL | WOOD | PLANKS))
             || (want == BASE_FOOD && is_base_food(have))
     }
 
@@ -304,7 +339,7 @@ pub mod material {
             IRON_BAR | BRONZE_BAR => 7,
             STEEL_BAR => 8,
             SOIL | MUD | CAVERN_UPPER | CAVERN_MIDDLE | CAVERN_LOWER => 1,
-            WOOD | PLANKS => 2,
+            _ if matches!(class(m), WOOD | PLANKS) => 2,
             STONE | ORE | SANDSTONE | LIMESTONE | SHALE | SLATE | ALABASTER => 3,
             COPPER_ORE | TIN_ORE | MARBLE | BLOCK => 4,
             QUARTZITE | GRANITE | BASALT | IRON_ORE | OBSIDIAN => 5,
@@ -340,7 +375,8 @@ pub mod material {
         match m {
             COPPER_BAR | TIN_BAR | IRON_BAR | BRONZE_BAR | STEEL_BAR => 4,
             SOIL | MUD | STONE | ORE | SANDSTONE | LIMESTONE | SHALE | SLATE => 1,
-            WOOD | PLANKS | COPPER_ORE | TIN_ORE | IRON_ORE | QUARTZITE | GRANITE | BASALT => 2,
+            _ if matches!(class(m), WOOD | PLANKS) => 2,
+            COPPER_ORE | TIN_ORE | IRON_ORE | QUARTZITE | GRANITE | BASALT => 2,
             BLOCK => 3,
             ALABASTER | MARBLE | OBSIDIAN => 4,
             METAL => 5,
@@ -529,6 +565,48 @@ impl Tile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Goes through every id `tile.rs` names, so one added later that
+    /// lands on a wood or its planks is caught.
+    #[test]
+    fn no_wood_or_plank_id_is_anything_else() {
+        let woods: Vec<MaterialId> = material::WOOD_KINDS
+            .iter()
+            .flat_map(|&m| [m, material::planks_of(m)])
+            .collect();
+        let named: Vec<(&str, MaterialId)> = include_str!("tile.rs")
+            .lines()
+            .filter_map(|line| {
+                let line = line.trim().strip_prefix("pub const ")?;
+                let (name, rest) = line.split_once(": MaterialId = ")?;
+                Some((name, rest.strip_suffix(';')?.parse().ok()?))
+            })
+            .collect();
+        for name in [
+            "STONE",
+            "GRANITE",
+            "DIAMOND",
+            "FLAX_SEED",
+            "PEARWOOD",
+            "EXTRAVAGANT_MEAL",
+        ] {
+            assert!(named.iter().any(|&(n, _)| n == name), "{name} not read");
+        }
+        for (i, &wood) in woods.iter().enumerate() {
+            assert!(!woods[..i].contains(&wood), "{wood} twice");
+            let taken: Vec<_> = named.iter().filter(|&&(_, m)| m == wood).collect();
+            // A kind's log is named; its planks are not.
+            let own = usize::from(material::WOOD_KINDS.contains(&wood));
+            assert_eq!(taken.len(), own, "{wood}: {taken:?}");
+            assert_eq!(material::block_stone(wood), None, "{wood}");
+            assert!(!material::is_bar(wood), "{wood}");
+            assert_eq!(material::kind(wood), material::Kind::Goods, "{wood}");
+            for &(name, m) in &named {
+                assert!(material::block_of(m) != wood, "a block of {name}");
+                assert!(material::bar_of(m) != wood, "a bar of {name}");
+            }
+        }
+    }
 
     #[test]
     fn base_foods_fall_in_seven_groups() {

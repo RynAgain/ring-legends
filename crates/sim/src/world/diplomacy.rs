@@ -229,4 +229,25 @@ mod tests {
         w.meet_request(0, &[(m::TIN_BAR, 4), (m::IRON_BAR, 6)]);
         assert!(w.world_map.request_of(0).is_none());
     }
+
+    #[test]
+    fn any_kind_of_wood_or_planks_meets_a_request_for_them() {
+        for (asked, give) in [
+            (m::WOOD, [(m::OAK, 4), (m::PINE, 6)]),
+            (
+                m::PLANKS,
+                [(m::planks_of(m::OAK), 4), (m::planks_of(m::PINE), 6)],
+            ),
+        ] {
+            let mut w = hostile_colony(0, 0);
+            w.world_map.requests.push(ExportRequest {
+                town: 0,
+                material: asked,
+                amount: 10,
+                due: 1_000_000,
+            });
+            w.meet_request(0, &give);
+            assert!(w.world_map.request_of(0).is_none(), "{asked}");
+        }
+    }
 }

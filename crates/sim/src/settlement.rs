@@ -722,6 +722,11 @@ impl WorldMap {
         });
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_biome_for_tests(&mut self, biome: Biome) {
+        self.biomes = vec![biome];
+    }
+
     /// The biome of a region, when the map has one.
     pub fn biome(&self, x: u32, y: u32) -> Option<Biome> {
         self.biomes.get((y * self.size + x) as usize).copied()

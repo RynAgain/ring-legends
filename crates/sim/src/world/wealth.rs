@@ -36,6 +36,11 @@ fn worth_of(i: &super::Item) -> u64 {
 
 /// What one unit of a material is worth.
 pub fn unit_value(material: MaterialId) -> u64 {
+    // Every kind of wood or planks is worth the same as plain.
+    let material = match m::wood_kind(material) {
+        Some(_) => m::class(material),
+        None => material,
+    };
     match material {
         m::FOOD | m::DRINK | m::MEAT | m::CARCASS | m::SUNROOT | m::DIMCAP | m::BERRIES => 1,
         m::APPLES | m::PEARS | m::HAY | m::MILK | m::EGGS => 1,

@@ -305,6 +305,10 @@ impl World {
             if shop.recipe().mixed() {
                 shop.add_mix(material, amount);
             } else {
+                // A wood batch is of the kind it started with.
+                if shop.held == 0 && super::craft::woody(material) {
+                    shop.held_as = material;
+                }
                 shop.held += amount;
             }
         } else {

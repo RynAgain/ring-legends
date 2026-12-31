@@ -286,7 +286,7 @@ impl TreeLook {
 
 /// The words in front of an item made of `m`: "tin" for a tin bar.
 pub fn made_of(m: MaterialId) -> &'static str {
-    if material::is_bar(m) {
+    if material::is_bar(m) || material::WOOD_KINDS.contains(&m) {
         sim::gear_word(m)
     } else {
         material_name(m)
@@ -321,6 +321,14 @@ pub fn material_name(m: MaterialId) -> &'static str {
         material::BLOCK => "block",
         material::METAL => "metal",
         material::WOOD => "wood",
+        material::OAK => "oak wood",
+        material::BIRCH => "birch wood",
+        material::PINE => "pine wood",
+        material::WILLOW => "willow wood",
+        material::FUNGUS_WOOD => "fungus wood",
+        material::APPLEWOOD => "applewood",
+        material::PEARWOOD => "pearwood",
+        m if material::wood_kind(m).is_some() => plank_name(m),
         material::CARCASS => "carcass",
         material::MEAT => "meat",
         material::BERRIES => "berries",
@@ -381,6 +389,19 @@ pub fn material_name(m: MaterialId) -> &'static str {
 }
 
 /// A block cut from a stone is named for it.
+fn plank_name(m: MaterialId) -> &'static str {
+    match material::wood_kind(m) {
+        Some(material::OAK) => "oak planks",
+        Some(material::BIRCH) => "birch planks",
+        Some(material::PINE) => "pine planks",
+        Some(material::WILLOW) => "willow planks",
+        Some(material::FUNGUS_WOOD) => "fungus wood planks",
+        Some(material::APPLEWOOD) => "applewood planks",
+        Some(material::PEARWOOD) => "pearwood planks",
+        _ => "unknown",
+    }
+}
+
 fn block_name(m: MaterialId) -> &'static str {
     match material::block_stone(m) {
         Some(material::SANDSTONE) => "sandstone block",
@@ -502,7 +523,9 @@ pub fn lay_above(map: &Map, decor: &mut [Decor], plans: impl Iterator<Item = Pos
     for y in 0..sy {
         for x in 0..sx {
             let ghost = map.get(Pos::new(x, y, z + 1)).and_then(|t| {
-                if !matches!(t.material(), material::BLOCK | material::WOOD) {
+                if !matches!(t.material(), material::BLOCK | material::WOOD)
+                    && material::wood_kind(t.material()).is_none()
+                {
                     return None;
                 }
                 match t.shape() {

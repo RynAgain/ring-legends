@@ -315,7 +315,8 @@ impl Art for Baked {
 /// A built floor with a room under it, seen from above.
 fn is_roof(map: &Map, tile: Tile, p: Pos) -> bool {
     tile.shape() == Shape::Floor
-        && matches!(tile.material(), material::BLOCK | material::WOOD)
+        && (matches!(tile.material(), material::BLOCK | material::WOOD)
+            || material::wood_kind(tile.material()).is_some())
         && map.walkable(p.down())
 }
 

@@ -60,7 +60,7 @@ impl World {
             || self
                 .piles
                 .get(&p)
-                .is_some_and(|pile| pile.material == material::WOOD)
+                .is_some_and(|pile| material::class(pile.material) == material::WOOD)
     }
 
     fn can_burn(&self, p: Pos) -> bool {
@@ -170,7 +170,7 @@ impl World {
     fn consume(&mut self, p: Pos) {
         let last = self.fires.left.get(&p) == Some(&1);
         if let Some(pile) = self.piles.get_mut(&p)
-            && pile.material == material::WOOD
+            && material::class(pile.material) == material::WOOD
             && pile.amount > pile.reserved
         {
             pile.amount -= 1;

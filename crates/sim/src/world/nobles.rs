@@ -29,9 +29,9 @@ const DUCHY_WEALTH: u64 = 6 * super::wealth::WAVE_WEALTH;
 const BANNABLE: [MaterialId; 5] = [m::WOOD, m::STONE, m::METAL, m::CLOTH, m::LEATHER];
 
 /// Whether selling `sold` counts as selling `named`, in a ban or a town's
-/// request: metal means a bar of any metal.
+/// request: metal means a bar of any metal, wood and planks any kind.
 pub(super) fn covers(named: MaterialId, sold: MaterialId) -> bool {
-    named == sold || (named == m::METAL && m::is_bar(sold))
+    named == sold || (matches!(named, m::METAL | m::WOOD | m::PLANKS) && m::class(sold) == named)
 }
 /// Items a noble may ask to see made.
 const MAKEABLE: [ItemKind; 5] = [
@@ -373,6 +373,17 @@ mod tests {
         }
         w.note_export(m::TIN_BAR);
         assert!(w.demand.is_some_and(|d| d.broken));
+    }
+
+    #[test]
+    fn a_ban_on_wood_or_planks_covers_every_kind() {
+        for kind in m::WOOD_KINDS {
+            assert!(covers(m::WOOD, kind), "{kind}");
+            assert!(covers(m::PLANKS, m::planks_of(kind)), "{kind}");
+            assert!(!covers(m::WOOD, m::planks_of(kind)), "{kind}");
+            assert!(!covers(m::PLANKS, kind), "{kind}");
+            assert!(!covers(kind, m::WOOD), "{kind}");
+        }
     }
 
     #[test]

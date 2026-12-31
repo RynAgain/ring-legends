@@ -69,8 +69,18 @@ fn lighter(c: Rgb) -> Rgb {
     c.map(|v| v.saturating_add(24))
 }
 
+/// Wood and planks of a kind, coloured as their class until they have
+/// looks of their own.
+fn plain_wood(m: MaterialId) -> MaterialId {
+    if material::wood_kind(m).is_some() {
+        material::class(m)
+    } else {
+        m
+    }
+}
+
 pub fn material_color(m: MaterialId) -> Rgb {
-    match m {
+    match plain_wood(m) {
         material::SOIL => [128, 92, 60],
         material::MUD => [92, 70, 52],
         material::ICE => [176, 208, 228],
@@ -118,7 +128,7 @@ pub fn fleck(m: MaterialId) -> Option<(Rgb, u32)> {
 }
 
 pub fn goods_color(m: MaterialId) -> Rgb {
-    match m {
+    match plain_wood(m) {
         material::ORE => [222, 182, 64],
         material::FOOD => [196, 120, 64],
         material::DRINK => [80, 150, 230],

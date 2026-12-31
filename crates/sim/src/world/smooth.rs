@@ -119,6 +119,24 @@ impl World {
             .map_or(material::WOOD, |item| item.material)
     }
 
+    /// What the furniture at `p` looks to be made of: its item's material,
+    /// else what its largest part was built of, else wood. A look only:
+    /// values go by [`furniture_material`](Self::furniture_material).
+    pub fn furniture_made(&self, p: Pos) -> MaterialId {
+        let largest = || {
+            let parts = self.part_made.get(&p)?;
+            let cost = crate::Piece::Furniture(*self.furniture.get(&p)?).cost();
+            let (_, &m) = cost.iter().zip(parts).max_by_key(|(c, _)| c.amount)?;
+            Some(m)
+        };
+        self.placed
+            .get(&p)
+            .and_then(|&id| self.items.get(id))
+            .map(|item| item.material)
+            .or_else(largest)
+            .unwrap_or(material::WOOD)
+    }
+
     fn drop_smoothers_at(&mut self, p: Pos) {
         let smoothers: Vec<CitizenId> = self
             .citizens

@@ -214,9 +214,11 @@ impl Recipe {
     /// Whether `m` is one of the ingredients a bench can be told not to
     /// take for this recipe. A recipe for any metal takes each metal.
     pub fn uses(&self, m: MaterialId) -> bool {
-        self.parts()
-            .any(|(i, _)| i == m || i == material::METAL && material::is_bar(m))
-            || self.mixed() && material::is_base_food(m)
+        self.parts().any(|(i, _)| {
+            i == m
+                || i == material::METAL && material::is_bar(m)
+                || (i == material::WOOD || i == material::PLANKS) && material::matches(i, m)
+        }) || self.mixed() && material::is_base_food(m)
     }
 
     pub fn stock(&self) -> Stock {
@@ -662,6 +664,12 @@ fn accepts(input: MaterialId, held_as: MaterialId, m: MaterialId) -> bool {
     material::matches(input, m) && (held_as == 0 || held_as == m)
 }
 
+/// Wood or planks: a batch takes any kind of them, as the kinds differ
+/// in looks only.
+pub(super) fn woody(m: MaterialId) -> bool {
+    matches!(material::class(m), material::WOOD | material::PLANKS)
+}
+
 /// What a load fetched for a batch may be: how many units of a material.
 pub(super) struct Want {
     input: MaterialId,
@@ -1054,7 +1062,12 @@ impl BenchStock {
                 .any(|(m, n)| open(m) + u32::from(shop.holds_of(index, m)) < u32::from(n));
             return Some((open(recipe.input), short));
         }
-        // A batch is all of one material, so one of them has to fill it.
+        // A batch is all of one material, so one of them has to fill it;
+        // wood of any kind will do together.
+        if woody(recipe.input) {
+            let have = open(recipe.input);
+            return Some((have, held < cost && have + held < cost));
+        }
         let fills = |(&m, &n): (&MaterialId, &u32)| {
             let part = if holds && shop.stuff() == m { held } else { 0 };
             takes(recipe.input, m) && n + part >= cost
@@ -1992,9 +2005,12 @@ impl World {
                     0
                 };
                 let held_as = self.batch_of(held_as, limit.as_ref(), region, &supplies);
-                let switching = held > 0 && held_as == 0 && !blend;
+                // A wood batch goes on with any kind and is never put back;
+                // a fresh one takes a kind that fills it, when one does.
+                let any_kind = woody(input) && !blend;
+                let switching = held > 0 && held_as == 0 && !blend && !any_kind;
                 let wants = self.workshops[&p].want(held_as, switching);
-                let finishing = if switching {
+                let finishing = if switching || (any_kind && held == 0) {
                     let off = &self.workshops[&p].refused;
                     self.finishing(limit.as_ref(), region, recipe, off, &supplies)
                 } else {
@@ -2008,7 +2024,7 @@ impl World {
                 let found = self.supply_for(
                     p,
                     |m| {
-                        if switching && !finishing.contains(&m) {
+                        if (switching || !finishing.is_empty()) && !finishing.contains(&m) {
                             0
                         } else {
                             wants.of(m)
@@ -2320,8 +2336,11 @@ impl World {
                 if shop.recipe().blend() {
                     shop.add_mix(fetch.material, fetch.amount);
                 } else {
+                    // A wood batch stays the kind it started with.
+                    if shop.held == 0 || !woody(fetch.material) {
+                        shop.held_as = fetch.material;
+                    }
                     shop.held += fetch.amount;
-                    shop.held_as = fetch.material;
                 }
                 self.citizens.get_mut(cid).expect("live").craft = Some(Craft {
                     fetch: None,
@@ -2341,6 +2360,9 @@ impl World {
                         0
                     };
                     let (wants, fresh) = (shop.want(held_as, false), shop.want(0, true));
+                    // A part wood batch with none of its kind left takes another.
+                    let rest = (woody(recipe.input) && !recipe.blend() && held_as != 0)
+                        .then(|| shop.want(0, false));
                     let ok = |q: Pos| limit.as_ref().is_none_or(|tiles| tiles.contains(&q));
                     let home = self
                         .citizens
@@ -2361,7 +2383,9 @@ impl World {
                         found = self.supply_for(at, |m| wants.of(m), ok, &mut path);
                     }
                     let mut switching = false;
-                    if found.is_none() && held_as != 0 {
+                    if let (None, Some(rest)) = (found, &rest) {
+                        found = self.supply_for(at, |m| rest.of(m), ok, &mut path);
+                    } else if found.is_none() && held_as != 0 {
                         let region = self.reach.region(&self.map, craft.shop);
                         let supplies = self.unreserved_by_region();
                         let finishing = region.map_or_else(BTreeSet::new, |r| {
@@ -2449,6 +2473,7 @@ impl World {
 
     /// Puts what a finished order makes on the bench at `shop`, no better
     /// than `cap`.
+    #[cfg(test)]
     pub(super) fn deliver(
         &mut self,
         shop: Pos,
@@ -2460,10 +2485,10 @@ impl World {
         self.deliver_of(shop, recipe, recipe.input, levels, maker, cap);
     }
 
-    /// Like [`deliver`](Self::deliver), made of `stuff`, the exact material
-    /// of the input: a granite table from granite, copper bars from
+    /// Puts what a finished order makes on the bench at `shop`, no better
+    /// than `cap`, made of `stuff`, the exact material of the input: a granite table from granite, copper bars from
     /// copper ore.
-    fn deliver_of(
+    pub(super) fn deliver_of(
         &mut self,
         shop: Pos,
         recipe: Recipe,
@@ -2477,6 +2502,7 @@ impl World {
                 let material = match (recipe.input, material) {
                     (material::STONE, material::BLOCK) => material::block_of(stuff),
                     (material::ORE, material::METAL) => material::bar_of(stuff),
+                    (material::WOOD, material::PLANKS) => material::planks_of(stuff),
                     _ => material,
                 };
                 self.goods_version += 1;
@@ -2686,7 +2712,11 @@ impl World {
                             } else {
                                 accepts(
                                     recipe.input,
-                                    if w.held > 0 { w.stuff() } else { 0 },
+                                    if w.held > 0 && !woody(recipe.input) {
+                                        w.stuff()
+                                    } else {
+                                        0
+                                    },
                                     f.material,
                                 )
                             }

@@ -141,7 +141,9 @@ impl World {
     /// Whether any unreserved building material lies on the ground.
     fn free_build_material(&self) -> bool {
         self.piles.values().any(|pile| {
-            super::build::BUILD_MATERIALS.contains(&pile.material) && pile.amount > pile.reserved
+            (super::build::BUILD_MATERIALS.contains(&pile.material)
+                || crate::material::wood_kind(pile.material).is_some())
+                && pile.amount > pile.reserved
         })
     }
 

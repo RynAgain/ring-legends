@@ -65,7 +65,8 @@ pub fn value_percent(kind: ItemKind) -> u64 {
 /// 3 iron and bronze, 4 steel, 5 mythril. Anything else is a poor material.
 pub fn tier(material: MaterialId) -> u16 {
     match material {
-        m::WOOD | m::LEATHER | m::CLOTH => 1,
+        _ if m::class(material) == m::WOOD => 1,
+        m::LEATHER | m::CLOTH => 1,
         m::SILVER | m::GOLD | m::COPPER_BAR | m::TIN_BAR => 2,
         m::METAL | m::IRON_BAR | m::BRONZE_BAR => 3,
         m::STEEL_BAR => 4,
@@ -149,6 +150,13 @@ pub struct Gear {
 pub fn gear_word(material: MaterialId) -> &'static str {
     match material {
         m::WOOD => "wooden",
+        m::OAK => "oak",
+        m::BIRCH => "birch",
+        m::PINE => "pine",
+        m::WILLOW => "willow",
+        m::FUNGUS_WOOD => "fungus wood",
+        m::APPLEWOOD => "applewood",
+        m::PEARWOOD => "pearwood",
         m::LEATHER => "leather",
         m::CLOTH => "cloth",
         m::SILVER => "silver",

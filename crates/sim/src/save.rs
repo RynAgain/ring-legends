@@ -9,7 +9,7 @@ use crate::{Atlas, World};
 pub(crate) const MAGIC: &[u8; 4] = b"RLSV";
 /// Bump whenever a saved type changes shape, so old saves are refused
 /// instead of misread.
-pub const SAVE_VERSION: u32 = 80;
+pub const SAVE_VERSION: u32 = 81;
 /// The oldest save still read; its labor experience counts on the old
 /// curve.
 pub(crate) const OLD_CURVE_VERSION: u32 = 74;
@@ -20,6 +20,8 @@ const TREE_ORDERS_VERSION: u32 = 78;
 const MANNING_VERSION: u32 = 79;
 /// The first version that saves strolls.
 const STROLL_VERSION: u32 = 80;
+/// The first save with what furniture was made of.
+const PART_MADE_VERSION: u32 = 81;
 pub(crate) const HEADER: usize = MAGIC.len() + 4;
 const ATLAS_MAGIC: &[u8; 4] = b"RLWD";
 pub const ATLAS_VERSION: u32 = 25;
@@ -65,6 +67,9 @@ impl World {
         if version < STROLL_VERSION {
             assert_eq!(bytes.pop(), Some(0), "nobody is strolling");
         }
+        if version < PART_MADE_VERSION {
+            assert_eq!(bytes.pop(), Some(0), "nothing was put together");
+        }
         if version < MANNING_VERSION {
             assert_eq!(bytes.pop(), Some(0), "nobody is assigned");
         }
@@ -94,6 +99,10 @@ impl World {
         }
         if version < STROLL_VERSION {
             // Nobody out for a stroll.
+            body.to_mut().push(0);
+        }
+        if version < PART_MADE_VERSION {
+            // No furniture remembers its parts.
             body.to_mut().push(0);
         }
         let (mut world, rest): (World, _) =

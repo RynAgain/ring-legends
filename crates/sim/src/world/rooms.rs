@@ -359,6 +359,7 @@ impl World {
             let fits = fits && room;
             if fits && !taken {
                 self.furniture.insert(at, piece);
+                self.part_made.remove(&at);
                 self.add_workshop(at, piece);
                 self.add_bin(at, piece);
                 self.add_engine(at, piece);
@@ -378,6 +379,7 @@ impl World {
         self.drop_power(at);
         self.drop_belt(at);
         self.drop_lift_or_cart(at);
+        self.part_made.remove(&at);
         if self.furniture.remove(&at).is_some() {
             self.rooms_version += 1;
         }
