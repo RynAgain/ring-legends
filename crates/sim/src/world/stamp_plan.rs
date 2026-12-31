@@ -442,7 +442,8 @@ impl World {
     }
 
     /// Walls round a room that spells none, with one door on the side
-    /// facing the colony. Rock and floor under rock stay as they are.
+    /// facing the colony. Rock that stays and floor under rock stay as
+    /// they are.
     /// Returns the outline tiles that are not open air.
     fn plan_outline(&self, foot: &BTreeSet<Pos>, plan: &mut StampPlan) -> Vec<Pos> {
         let ring = outline_ring(foot);
@@ -452,15 +453,27 @@ impl World {
             let Some(tile) = self.map.get(r) else {
                 continue;
             };
+            // Rock being mined out leaves floor, which needs the wall as
+            // any floor does.
+            let mined = tile.shape() == Shape::Wall
+                && self
+                    .job_at
+                    .get(&r)
+                    .and_then(|&id| self.jobs.get(id))
+                    .is_some_and(|j| j.kind == DigKind::Floor);
             match tile.shape() {
-                Shape::Floor if self.open_above(r) => {
+                Shape::Floor | Shape::Wall
+                    if (mined || tile.shape() == Shape::Floor) && self.open_above(r) =>
+                {
                     standing.push(r);
                     if self.has_piece(r, Piece::Wall)
                         || self.has_piece(r, Piece::Mechanism(MechKind::Door))
                     {
                         continue;
                     }
-                    if (self.occupied(r) && !self.only_a_tree(r)) || self.job_at.contains_key(&r) {
+                    if (self.occupied(r) && !self.only_a_tree(r))
+                        || !mined && self.job_at.contains_key(&r)
+                    {
                         plan.refuse(r, "Something is already here");
                     } else {
                         walls.push(r);
@@ -473,7 +486,9 @@ impl World {
         }
         let door = self.door_among(&walls, foot);
         for r in walls {
+            let rock = self.map.get(r).is_some_and(|t| t.shape() == Shape::Wall);
             let cell = Cell {
+                dig: rock.then_some(DigKind::Floor),
                 wall: Some(r) != door,
                 door: Some(r) == door,
                 ..Cell::at(0, 0, 0)
@@ -680,6 +695,64 @@ mod tests {
         w.job_at.remove(&p);
         w.settle_planned(p);
         assert_eq!(w.sites.get(&p).map(|s| s.piece), Some(Piece::Wall));
+    }
+
+    #[test]
+    fn a_room_outline_walls_rock_a_dig_waits_on_once_it_is_out() {
+        let p = Pos::new(10, 8, Z);
+        let r = p.offset(-1, 0, 0);
+        let mut bed = Cell::at(0, 0, 0);
+        bed.furniture = Some(Furniture::Bed);
+        let bed = Stamp::new("Bed", [bed]).expect("a cell");
+        let rock = Tile::new(material::STONE, Shape::Wall).with_revealed(true);
+        let ordered = |kind: Option<DigKind>| {
+            let mut w = yard();
+            w.map.set(r, rock);
+            if let Some(kind) = kind {
+                w.submit(Command::Designate {
+                    area: Area::single(r),
+                    order: DigOrder::new(kind),
+                });
+                w.apply_pending();
+                assert!(w.job_at.contains_key(&r));
+            }
+            w
+        };
+        let outlined = |w: &World| w.plan_stamp(&bed, p).steps().iter().any(|&(q, _)| q == r);
+        assert!(!outlined(&ordered(None)), "rock that stays is the wall");
+        let stairs = ordered(Some(DigKind::Stair));
+        assert!(!outlined(&stairs), "a stair is a way in, not a hole");
+        let mut w = ordered(Some(DigKind::Floor));
+        assert!(outlined(&w));
+        let ring = w.plan_stamp(&bed, p);
+        let cell = ring.steps().iter().find(|&&(q, _)| q == r).map(|(_, c)| c);
+        assert_eq!(
+            cell.and_then(|c| c.dig),
+            Some(DigKind::Floor),
+            "counted as a dig"
+        );
+        w.map.set(r.up(), rock);
+        assert!(!outlined(&w), "floor under rock is left as it is");
+        w.map.set(r.up(), Tile::new(material::STONE, Shape::Open));
+        w.submit(Command::PlaceStamp {
+            stamp: bed.clone(),
+            at: p,
+            priority: Priority::DEFAULT,
+            blueprint: false,
+            owner: None,
+            material: None,
+        });
+        w.apply_pending();
+        assert!(w.planned_sites.contains_key(&r));
+        let floor = Tile::new(material::STONE, Shape::Floor).with_revealed(true);
+        w.map.set(r, floor);
+        w.job_at.remove(&r);
+        w.settle_planned(r);
+        let piece = w.sites.get(&r).map(|s| s.piece);
+        assert!(matches!(
+            piece,
+            Some(Piece::Wall | Piece::Mechanism(MechKind::Door))
+        ));
     }
 
     #[test]

@@ -815,3 +815,37 @@ impl World {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Map, Rng};
+
+    #[test]
+    fn a_spot_with_a_tree_under_a_wall_loses_to_one_without() {
+        let mut w = World::new(Map::layered(5, 5, 1, 10, &mut Rng::new(3)));
+        let refused = |w: &World, at: Pos| -> (usize, Option<Pos>) {
+            let (mut refused, mut wall) = (0, None);
+            for part in fortplan::plan().iter().flat_map(|ph| ph.parts.iter()) {
+                let plan = w.plan_stamp(&part.stamp, part.anchor(at));
+                refused += plan.refused().len() + plan.fells().len();
+                let open = |&(_, c): &&(Pos, crate::Cell)| c.wall && c.dig.is_none();
+                wall = wall.or(plan.steps().iter().find(open).map(|&(p, _)| p));
+            }
+            (refused, wall)
+        };
+        let bare = w.fort_origin().expect("a spot");
+        let (before, wall) = refused(&w, bare);
+        let wall = wall.expect("the plan walls open ground");
+        w.plant_tree(wall, true);
+        assert!(w.trees.contains_key(&wall));
+        assert_eq!(refused(&w, bare).0, before + 1);
+        let moved = w.fort_origin().expect("a spot");
+        assert_ne!(moved, bare);
+        assert_eq!(
+            refused(&w, moved).0,
+            before,
+            "an equal spot without the tree"
+        );
+    }
+}
