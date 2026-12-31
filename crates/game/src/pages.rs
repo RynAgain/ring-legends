@@ -65,7 +65,7 @@ pub(crate) fn site_page_rows(world: &World, view: &View, page: hud::SitePage) ->
         hud::SitePage::Piston(at) => piston_page(world, at),
         hud::SitePage::Gate(at) => gate_page(world, at),
         hud::SitePage::Sink(at) => sink_page(world, at),
-        hud::SitePage::Engine(at) => engine_page(world, at),
+        hud::SitePage::Engine(at) => engine_page(world, view, at),
         hud::SitePage::Power(at) => power_page(world, at),
         hud::SitePage::Bedroom(zone) => bedroom_page(world, zone),
         hud::SitePage::Library(zone) => library_page(world, zone),
@@ -396,15 +396,17 @@ fn load_lines(at: Pos, t: &sim::Trap) -> Vec<PanelLine> {
     }
 }
 
-fn engine_page(world: &World, at: Pos) -> Vec<PanelLine> {
+fn engine_page(world: &World, view: &View, at: Pos) -> Vec<PanelLine> {
     let Some(e) = world.engines().get(&at) else {
         return Vec::new();
     };
     let edit = |edit: EngineEdit, label: String| (Some(Action::Engine(at, edit)), label);
-    let mut lines = vec![
-        (None, e.kind.name().to_string()),
-        (None, world.engine_status(at).to_string()),
-    ];
+    let mut lines = vec![(None, e.kind.name().to_string())];
+    let notes = world.crew_notes(at);
+    if notes.is_empty() || e.hold_fire {
+        lines.push((None, world.engine_status(at).to_string()));
+    }
+    lines.extend(notes.into_iter().map(|n| (None, n)));
     if e.kind == sim::EngineKind::Ballista {
         let side = ["east", "west", "south", "north"][usize::from(e.facing % 4)];
         lines.push((None, format!("Bolts: {} of {}", e.ammo, sim::BALLISTA_AMMO)));
@@ -414,6 +416,114 @@ fn engine_page(world: &World, at: Pos) -> Vec<PanelLine> {
         EngineEdit::Hold,
         format!("Hold fire: {}", if e.hold_fire { "on" } else { "off" }),
     ));
+    lines.extend(crew_lines(world, view, at, e.kind));
+    lines
+}
+
+fn person(world: &World, id: CitizenId) -> Option<String> {
+    world
+        .citizens()
+        .get(id)
+        .map(|c| hud::citizen_name(world, c))
+}
+
+/// Who is assigned to a machine, the buttons that change it, and the list
+/// of citizens for the seat being filled.
+fn crew_lines(world: &World, view: &View, at: Pos, kind: sim::EngineKind) -> Vec<PanelLine> {
+    let edit = |edit: EngineEdit, label: String| (Some(Action::Engine(at, edit)), label);
+    let group = world.posting(at);
+    let seats: &[Option<CitizenId>] = group.map_or(&[], |g| &g.seats);
+    let guards = group.is_some_and(|g| g.guards);
+    let posts = sim::engine_posts(kind);
+    let titles: &[&str] = match kind {
+        sim::EngineKind::Ballista => &["Shooter", "Loader"],
+        sim::EngineKind::Catapult => &["Operator"],
+    };
+    let mut lines = Vec::new();
+    if guards {
+        let doing: &[&str] = match kind {
+            sim::EngineKind::Ballista => &["shooting", "loading"],
+            sim::EngineKind::Catapult => &["operating"],
+        };
+        for (seat, who) in seats.iter().enumerate() {
+            let Some((id, name)) = who.and_then(|id| Some((id, person(world, id)?))) else {
+                continue;
+            };
+            let post = (0..posts).find(|&p| world.engine_hand(at, p == 1) == Some(id));
+            let here = world
+                .citizens()
+                .get(id)
+                .is_some_and(|c| c.crew.is_some_and(|k| k.engine == at));
+            let now = match post {
+                Some(p) => doing[p],
+                None if here => "taking over",
+                None => "off duty",
+            };
+            lines.push(edit(EngineEdit::Pick(seat as u8), format!("{name}: {now}")));
+        }
+        let free = seats
+            .iter()
+            .position(Option::is_none)
+            .unwrap_or(seats.len());
+        lines.push(edit(EngineEdit::Pick(free as u8), "Add guard".to_string()));
+    } else {
+        for (seat, title) in titles.iter().enumerate() {
+            let name = seats
+                .get(seat)
+                .copied()
+                .flatten()
+                .and_then(|id| person(world, id))
+                .unwrap_or_else(|| "nobody".to_string());
+            lines.push(edit(
+                EngineEdit::Pick(seat as u8),
+                format!("{title}: {name}"),
+            ));
+        }
+    }
+    lines.push(edit(
+        EngineEdit::Guards(!guards),
+        format!("Guards: {}", if guards { "on" } else { "off" }),
+    ));
+    if let Some(g) = group.filter(|g| g.people().next().is_some()) {
+        let label = if g.released { "Man it" } else { "Release" };
+        lines.push(edit(EngineEdit::Release(!g.released), label.to_string()));
+    }
+    let Some((_, seat)) = view.engine_pick.filter(|&(p, _)| p == at) else {
+        return lines;
+    };
+    let index = usize::from(seat);
+    let title = if guards {
+        "Guard"
+    } else {
+        titles.get(index).copied().unwrap_or("Guard")
+    };
+    lines.push((None, format!("{title}:")));
+    let held = seats.get(index).copied().flatten();
+    if held.is_some() {
+        lines.push(edit(EngineEdit::Seat(seat, None), "Nobody".to_string()));
+    }
+    let mut all: Vec<_> = world
+        .citizens()
+        .iter()
+        .filter(|&(id, _)| world.can_man(id) && !(guards && group.is_some_and(|g| g.has(id))))
+        .filter(|&(id, _)| held != Some(id))
+        .collect();
+    all.sort_by_key(|(_, c)| (std::cmp::Reverse(c.skills.fighting()), c.arrived));
+    for (id, c) in all {
+        let taken = if world.posted_at(id).is_some() {
+            " (assigned)"
+        } else {
+            ""
+        };
+        lines.push(edit(
+            EngineEdit::Seat(seat, Some(id)),
+            format!(
+                "{} - fighting {}{taken}",
+                hud::citizen_name(world, c),
+                c.skills.fighting()
+            ),
+        ));
+    }
     lines
 }
 

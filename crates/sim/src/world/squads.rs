@@ -662,7 +662,7 @@ impl World {
         taken: &mut BTreeSet<Pos>,
         claimed: &mut BTreeSet<ItemId>,
     ) {
-        if !self.squad_can_fight(cid) {
+        if !self.squad_can_fight(cid) || self.due_on_post(cid) {
             return;
         }
         let squad = &self.squads[index];

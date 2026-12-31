@@ -353,7 +353,8 @@ impl World {
             let held = shelter.as_ref().filter(|_| self.alert.held.contains(&cid));
             let kept_in = held.is_some() || c.jail.is_some();
             for (need, stage) in c.needs.pressing() {
-                if (busy && stage < Stage::Urgent) || (treed && stage < Stage::Critical) {
+                if (busy && stage < self.leaves_post_at(cid)) || (treed && stage < Stage::Critical)
+                {
                     continue;
                 }
                 let m = need.relief();

@@ -1010,6 +1010,11 @@ pub enum Command {
     AnswerAllPetitions {
         accept: bool,
     },
+    /// Assigns, releases or changes the group of a siege engine.
+    ManEngine {
+        at: Pos,
+        edit: crate::ManEdit,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]

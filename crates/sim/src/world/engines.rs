@@ -104,6 +104,10 @@ pub enum CrewRole {
     Making,
     /// A ballista's loader at its post, with no wood to work.
     Waiting,
+    /// Walking to take over an assigned post; its `idle` says which.
+    Relief,
+    /// An assigned operator at a catapult with no stone to throw.
+    Standing,
 }
 
 /// A citizen's errand to man an engine: fetch ammunition from `from`,
@@ -132,7 +136,7 @@ fn reach(a: Pos, b: Pos) -> i32 {
 /// shooter stands in the middle of its rear row, behind the side it fires
 /// on, and its loader at the end of that row to the right of the line.
 /// Every other engine is worked from its own tile.
-fn crew_post(at: Pos, e: &Engine, loader: bool) -> Pos {
+pub(super) fn crew_post(at: Pos, e: &Engine, loader: bool) -> Pos {
     if e.kind != EngineKind::Ballista {
         return at;
     }
@@ -201,6 +205,7 @@ impl World {
             }
             self.rooms_version += 1;
         }
+        self.posted.remove(&at);
         let crew: Vec<CitizenId> = self
             .citizens
             .iter()
@@ -237,8 +242,11 @@ impl World {
         self.citizens
             .iter()
             .find(|(_, c)| {
-                c.crew
-                    .is_some_and(|k| k.engine == at && (k.role != CrewRole::Operator) == loader)
+                c.crew.is_some_and(|k| {
+                    k.engine == at
+                        && k.role != CrewRole::Relief
+                        && !matches!(k.role, CrewRole::Operator | CrewRole::Standing) == loader
+                })
             })
             .map(|(id, _)| id)
     }
@@ -251,7 +259,12 @@ impl World {
 
     fn stand_of(&self, job: Crew) -> Pos {
         self.engines.get(&job.engine).map_or(job.engine, |e| {
-            crew_post(job.engine, e, job.role != CrewRole::Operator)
+            let loader = match job.role {
+                CrewRole::Operator | CrewRole::Standing => false,
+                CrewRole::Relief => job.idle == 1,
+                CrewRole::Fetching | CrewRole::Making | CrewRole::Waiting => true,
+            };
+            crew_post(job.engine, e, loader)
         })
     }
 
@@ -266,7 +279,7 @@ impl World {
 
     /// Tiles with ammunition free to take for the engine: a unit of stone
     /// for a catapult, wood for a bolt for a ballista.
-    fn ammo_spots(&self, kind: EngineKind) -> BTreeSet<Pos> {
+    pub(super) fn ammo_spots(&self, kind: EngineKind) -> BTreeSet<Pos> {
         let (material, units) = match kind {
             EngineKind::Ballista => (material::WOOD, BOLT_WOOD),
             EngineKind::Catapult => (material::STONE, 1),
@@ -280,6 +293,20 @@ impl World {
             })
             .map(|(&p, _)| p)
             .collect()
+    }
+
+    /// A machine placed without the building of it.
+    pub fn put_engine_for_tests(&mut self, at: Pos, piece: Furniture) {
+        for q in piece.footprint(at) {
+            let floor = crate::Tile::new(material::STONE, crate::Shape::Floor);
+            self.map.set(q, floor.with_revealed(true));
+            let here = if q == at { piece } else { Furniture::Annex };
+            self.furniture.insert(q, here);
+            self.trees.remove(&q);
+            self.plants.remove(&q);
+        }
+        self.add_engine(at, piece);
+        self.reach = crate::reach::Reach::new(&self.map);
     }
 
     /// Why the engine at `at` is not shooting, or that it is ready.
@@ -328,7 +355,7 @@ impl World {
         }
     }
 
-    fn foes_near(&self, at: Pos) -> bool {
+    pub(super) fn foes_near(&self, at: Pos) -> bool {
         self.raiders.iter().any(|(_, r)| {
             !self.raider_hidden(r.band) && r.pos.z == at.z && reach(r.pos, at) <= ALARM_RANGE
         })
@@ -338,6 +365,7 @@ impl World {
     /// crew: one to fetch ammunition for a catapult, and for a ballista a
     /// loader for wood and a shooter for its post.
     pub(super) fn assign_crews(&mut self) {
+        self.man_engines();
         if self.engines.is_empty() || self.raiders.is_empty() {
             return;
         }
@@ -350,7 +378,7 @@ impl World {
                 self.crew_ballista(at, e);
                 continue;
             }
-            if self.engine_crew(at).is_some() {
+            if self.post_kept(at, 0) || self.engine_crew(at).is_some() {
                 continue;
             }
             let spots = self.ammo_spots(e.kind);
@@ -367,6 +395,7 @@ impl World {
         let mut loading = self.engine_hand(at, true).is_some();
         let spots = self.ammo_spots(e.kind);
         if !loading
+            && !self.post_kept(at, 1)
             && e.ammo < BALLISTA_AMMO
             && !spots.is_empty()
             && let Some((_, from)) = self.send_hand(at, &spots, CrewRole::Fetching, false)
@@ -374,7 +403,10 @@ impl World {
             self.claim_ammo(e.kind, from);
             loading = true;
         }
-        if self.engine_hand(at, false).is_none() && (e.ammo > 0 || loading) {
+        if !self.post_kept(at, 0)
+            && self.engine_hand(at, false).is_none()
+            && (e.ammo > 0 || loading)
+        {
             let post = BTreeSet::from([crew_post(at, &e, false)]);
             self.send_hand(at, &post, CrewRole::Operator, true);
         }
@@ -406,6 +438,7 @@ impl World {
         for (cid, c) in self.citizens.iter() {
             let eligible = c.idle()
                 && c.crew.is_none()
+                && self.held_to(cid).is_none()
                 && c.labors.contains(Labors::HUNTING)
                 && c.body.hands_free()
                 && self.stage_of(cid) >= LifeStage::Adult
@@ -440,7 +473,7 @@ impl World {
     }
 
     /// Sets the ammunition at `from` aside for `cid`.
-    fn claim_ammo(&mut self, kind: EngineKind, from: Pos) {
+    pub(super) fn claim_ammo(&mut self, kind: EngineKind, from: Pos) {
         let units = match kind {
             EngineKind::Ballista => BOLT_WOOD,
             EngineKind::Catapult => 1,
@@ -460,7 +493,7 @@ impl World {
         let here = c.pos;
         match job.role {
             CrewRole::Making => self.drop_goods(here, material::WOOD, BOLT_WOOD),
-            CrewRole::Waiting => {}
+            CrewRole::Waiting | CrewRole::Relief | CrewRole::Standing => {}
             CrewRole::Fetching => {
                 if let Some(p) = self.piles.get_mut(&job.from) {
                     p.reserved = p.reserved.saturating_sub(BOLT_WOOD);
@@ -503,11 +536,15 @@ impl World {
             self.drop_crew(cid);
             return;
         };
-        if e.hold_fire && !job.carrying {
+        if e.hold_fire && !job.carrying && !self.assigned_here(cid, job.engine) {
             self.drop_crew(cid);
             return;
         }
-        if matches!(job.role, CrewRole::Making | CrewRole::Waiting) {
+        if job.role == CrewRole::Relief {
+            self.work_relief(cid, job, e);
+        } else if job.role == CrewRole::Standing {
+            self.work_standing(cid, job, e);
+        } else if matches!(job.role, CrewRole::Making | CrewRole::Waiting) {
             self.work_loader(cid, job, e);
         } else if !job.carrying && pos == job.from {
             self.take_ammo(cid, e.kind, job);
@@ -556,6 +593,10 @@ impl World {
     pub(super) fn walk_to_engine(&mut self, cid: CitizenId, job: Crew) {
         let post = BTreeSet::from([self.stand_of(job)]);
         if self.route(cid, &post).is_none() {
+            if self.assigned_here(cid, job.engine) {
+                self.lost_way(cid, job.engine);
+                return;
+            }
             let c = self.citizens.get_mut(cid).expect("live");
             c.crew = None;
             c.path.clear();
@@ -570,7 +611,7 @@ impl World {
             return;
         }
         let foes = self.foes_near(job.engine);
-        let idle = if foes && !e.hold_fire {
+        let idle = if (foes && !e.hold_fire) || self.assigned_here(cid, job.engine) {
             0
         } else {
             job.idle + 1
@@ -610,13 +651,17 @@ impl World {
             return;
         }
         let foes = self.foes_near(job.engine);
-        let idle = if foes { 0 } else { job.idle + 1 };
+        let held = self.assigned_here(cid, job.engine);
+        let idle = if foes || held { 0 } else { job.idle + 1 };
         if idle >= STAND_DOWN {
             self.citizens.get_mut(cid).expect("live").crew = None;
             return;
         }
         self.citizens.get_mut(cid).expect("live").crew = Some(Crew { idle, ..job });
-        if !foes || e.ammo >= BALLISTA_AMMO {
+        // With no raiders an assigned loader fills the machine, looking
+        // for wood now and then.
+        let looks = foes || (held && self.tick.is_multiple_of(super::ASSIGN_PERIOD * 5));
+        if !looks || e.ammo >= BALLISTA_AMMO {
             return;
         }
         let spots = self.ammo_spots(e.kind);
@@ -677,7 +722,14 @@ impl World {
                     .skills
                     .practice_fighting();
                 if e.kind == EngineKind::Catapult {
-                    self.drop_crew(cid);
+                    if self.assigned_here(cid, at) {
+                        let c = self.citizens.get_mut(cid).expect("live");
+                        if let Some(k) = c.crew.as_mut() {
+                            k.role = CrewRole::Standing;
+                        }
+                    } else {
+                        self.drop_crew(cid);
+                    }
                 }
             }
             match lobbed {

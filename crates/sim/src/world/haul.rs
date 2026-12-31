@@ -989,7 +989,9 @@ impl World {
         }
         for (_, c) in self.citizens.iter() {
             let Some(k) = c.crew else { continue };
-            if !k.carrying && k.item.is_none() {
+            // A loader waiting by a ballista holds no pile.
+            let waiting = k.role == super::engines::CrewRole::Waiting;
+            if !k.carrying && k.item.is_none() && !waiting {
                 expect.entry(k.from).or_default().0 += super::engines::reserve_of(k.role);
             }
         }

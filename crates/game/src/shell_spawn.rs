@@ -413,6 +413,7 @@ pub(crate) fn setup(
         status: None,
         undo: undo::Undo::default(),
         site_page: None,
+        engine_pick: None,
         card_tab: ui::inspector::CardTab::Status,
         shop_tab: ui::inspector::ShopTab::Orders,
         linking: None,

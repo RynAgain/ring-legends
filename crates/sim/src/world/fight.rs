@@ -170,6 +170,11 @@ impl World {
             if (close.is_empty() && hunted.is_empty()) || self.stage_of(cid) == LifeStage::Baby {
                 continue;
             }
+            // Someone on their assigned post stays there unless hurt.
+            let c = self.citizens.get(cid).expect("live");
+            if c.crew.is_some() && !c.body.needs_care() && self.due_on_post(cid) {
+                continue;
+            }
             let friends = defenders.iter().filter(|&&p| near(at, p)).count();
             let able = if squad.is_some() {
                 self.squad_can_fight(cid)

@@ -9,13 +9,15 @@ use crate::{Atlas, World};
 pub(crate) const MAGIC: &[u8; 4] = b"RLSV";
 /// Bump whenever a saved type changes shape, so old saves are refused
 /// instead of misread.
-pub const SAVE_VERSION: u32 = 78;
+pub const SAVE_VERSION: u32 = 79;
 /// The oldest save still read; its labor experience counts on the old
 /// curve.
 pub(crate) const OLD_CURVE_VERSION: u32 = 74;
-/// The first version that saves waiting farms and order marks, last in
-/// the world. Older ones are laid out as today but for those.
+/// The first version that saves waiting farms and order marks. Older ones
+/// are laid out as today but for the fields added last in the world.
 const TREE_ORDERS_VERSION: u32 = 78;
+/// The first version that saves who is assigned to each machine.
+const MANNING_VERSION: u32 = 79;
 pub(crate) const HEADER: usize = MAGIC.len() + 4;
 const ATLAS_MAGIC: &[u8; 4] = b"RLWD";
 pub const ATLAS_VERSION: u32 = 25;
@@ -52,6 +54,22 @@ impl World {
         postcard::to_extend(self, out).expect("a world always serializes")
     }
 
+    /// These bytes as `version` wrote them, for a world with nothing in
+    /// the fields it lacks.
+    #[cfg(test)]
+    pub(crate) fn save_bytes_as(&self, version: u32) -> Vec<u8> {
+        let mut bytes = self.save_bytes();
+        bytes[MAGIC.len()..HEADER].copy_from_slice(&version.to_le_bytes());
+        if version < MANNING_VERSION {
+            assert_eq!(bytes.pop(), Some(0), "nobody is assigned");
+        }
+        if version < TREE_ORDERS_VERSION {
+            assert!(bytes.ends_with(&[0, 0]), "no order waits for a tree");
+            bytes.truncate(bytes.len() - 2);
+        }
+        bytes
+    }
+
     pub fn load_bytes(bytes: &[u8]) -> Result<World, LoadError> {
         if bytes.len() < HEADER || &bytes[..MAGIC.len()] != MAGIC {
             return Err(LoadError::NotASave);
@@ -64,6 +82,10 @@ impl World {
         if version < TREE_ORDERS_VERSION {
             // Two empty sets.
             body.to_mut().extend_from_slice(&[0, 0]);
+        }
+        if version < MANNING_VERSION {
+            // No machine assignments.
+            body.to_mut().push(0);
         }
         let (mut world, rest): (World, _) =
             postcard::take_from_bytes(&body).map_err(|e| LoadError::Corrupt(e.to_string()))?;

@@ -106,11 +106,18 @@ pub(crate) fn gate_command(world: &World, at: Pos) -> Option<Command> {
 /// An engine page button: the ballista's next side, or the fire hold.
 pub(crate) fn engine_command(world: &World, at: Pos, edit: EngineEdit) -> Option<Command> {
     let e = world.engines().get(&at)?;
-    Some(Command::SetEngine {
-        at,
-        turn: edit == EngineEdit::Turn,
-        hold_fire: (edit == EngineEdit::Hold) != e.hold_fire,
-    })
+    let man = |edit| Some(Command::ManEngine { at, edit });
+    match edit {
+        EngineEdit::Pick(_) => None,
+        EngineEdit::Seat(seat, who) => man(sim::ManEdit::Seat { seat, who }),
+        EngineEdit::Release(on) => man(sim::ManEdit::Release(on)),
+        EngineEdit::Guards(on) => man(sim::ManEdit::Guards(on)),
+        EngineEdit::Turn | EngineEdit::Hold => Some(Command::SetEngine {
+            at,
+            turn: edit == EngineEdit::Turn,
+            hold_fire: (edit == EngineEdit::Hold) != e.hold_fire,
+        }),
+    }
 }
 
 /// A warehouse page row: the next filter (any goods after the last) or
@@ -500,7 +507,8 @@ pub(crate) enum Action {
     /// A button on a cage trap's page: lets out its catch, a beast tame
     /// when the flag is set.
     OpenCage(Pos, bool),
-    /// A button on a siege engine's page: turns a ballista or holds fire.
+    /// A button on a siege engine's page: turns a ballista, holds fire or
+    /// changes who mans it.
     Engine(Pos, EngineEdit),
     /// A row on a warehouse's page: the next filter or the next priority.
     Warehouse(sim::ZoneId, WarehouseEdit),
@@ -585,6 +593,11 @@ pub(crate) enum FarmEdit {
 pub(crate) enum EngineEdit {
     Turn,
     Hold,
+    /// Opens the list of citizens for a seat, or closes it.
+    Pick(u8),
+    Seat(u8, Option<CitizenId>),
+    Release(bool),
+    Guards(bool),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -995,7 +1008,12 @@ pub(crate) fn dispatch(view: &mut View, sim: &mut Sim, action: Action) {
     }
     if !matches!(action, Action::QuickSave | Action::QuickLoad) {
         match view.world_command(action, &sim.world) {
-            Some(command) => sim.world.submit(command),
+            Some(command) => {
+                if let Action::Engine(..) = action {
+                    view.engine_pick = None;
+                }
+                sim.world.submit(command);
+            }
             None => {
                 view.act(action);
                 if let Action::Link(link) = action {

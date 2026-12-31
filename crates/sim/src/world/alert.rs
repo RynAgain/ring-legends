@@ -448,7 +448,9 @@ impl World {
             .citizens
             .iter()
             .map(|(id, _)| id)
-            .filter(|&id| self.is_civilian(id) && !(giant && self.giant_hunter(id)))
+            .filter(|&id| {
+                self.is_civilian(id) && !self.due_on_post(id) && !(giant && self.giant_hunter(id))
+            })
             .collect();
         self.alert.held = held;
     }

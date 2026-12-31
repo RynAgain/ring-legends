@@ -95,6 +95,8 @@ pub(crate) struct View {
     pub(crate) undo: undo::Undo,
     /// The workshop or bedroom whose page the side panel shows.
     pub(crate) site_page: Option<hud::SitePage>,
+    /// The machine seat whose list of citizens is open.
+    pub(crate) engine_pick: Option<(Pos, u8)>,
     /// The tab of the citizen inspector, and of a workshop's page.
     pub(crate) card_tab: ui::inspector::CardTab,
     pub(crate) shop_tab: ui::inspector::ShopTab,
@@ -641,7 +643,12 @@ impl View {
             Action::TrapReset(at) | Action::OpenCage(at, _) => {
                 self.site_page = Some(hud::SitePage::Sink(at))
             }
-            Action::Engine(at, _) => self.site_page = Some(hud::SitePage::Engine(at)),
+            Action::Engine(at, edit) => {
+                self.site_page = Some(hud::SitePage::Engine(at));
+                if let EngineEdit::Pick(seat) = edit {
+                    self.engine_pick = Some((at, seat)).filter(|&p| self.engine_pick != Some(p));
+                }
+            }
             Action::Warehouse(zone, _) => self.site_page = Some(hud::SitePage::Warehouse(zone)),
             Action::Farm(at, _) => self.site_page = Some(hud::SitePage::Farm(at)),
             Action::OpenBook(id) => self.site_page = Some(hud::SitePage::Book(id)),
@@ -886,6 +893,7 @@ impl View {
             }
             return command;
         }
+        self.engine_pick = None;
         self.site_page = if let Some(m) = world
             .monsters()
             .iter()

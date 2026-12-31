@@ -2767,6 +2767,98 @@ mod tests {
     }
 
     #[test]
+    fn a_machines_menu_assigns_releases_and_sets_guards_by_mouse() {
+        let mut sim = new_sim(0, AREA);
+        let mut view = test_view();
+        let (at, other) = (Pos::new(5, 5, SURFACE), Pos::new(12, 5, SURFACE));
+        sim.world.put_engine_for_tests(at, sim::Furniture::Ballista);
+        sim.world
+            .put_engine_for_tests(other, sim::Furniture::Catapult);
+        view.site_page = Some(hud::SitePage::Engine(at));
+        let lines = |sim: &Sim, view: &View| {
+            pages::site_page_lines(&sim.world, view, view.site_page.unwrap())
+        };
+        let click = |sim: &mut Sim, view: &mut View, starts: &str| {
+            let found = lines(sim, view)
+                .into_iter()
+                .find(|l| l.1.starts_with(starts) && l.0.is_some());
+            let action = found.unwrap_or_else(|| panic!("no {starts}")).0.unwrap();
+            dispatch(view, sim, action);
+            sim.world.apply_pending();
+        };
+        let show = |title: &str, sim: &Sim, view: &View| {
+            eprintln!("== {title}");
+            for l in lines(sim, view) {
+                eprintln!("{}{}", l.1, if l.0.is_some() { "  [button]" } else { "" });
+            }
+        };
+        let has = |sim: &Sim, view: &View, text: &str| lines(sim, view).iter().any(|l| l.1 == text);
+        show("nobody", &sim, &view);
+        assert!(has(&sim, &view, "Shooter: nobody"));
+        assert!(has(&sim, &view, "Loader: nobody"));
+        assert!(has(&sim, &view, "Guards: off"));
+        assert!(!has(&sim, &view, "Release"), "nobody to release");
+
+        click(&mut sim, &mut view, "Shooter:");
+        assert!(has(&sim, &view, "Shooter:"), "the list is open");
+        show("list", &sim, &view);
+        click(&mut sim, &mut view, "Shooter:");
+        assert!(!has(&sim, &view, "Shooter:"), "and closes again");
+        click(&mut sim, &mut view, "Shooter:");
+        let pick = |sim: &Sim, view: &View, n: usize| {
+            lines(sim, view)
+                .into_iter()
+                .filter(|l| l.1.contains(" - fighting "))
+                .nth(n)
+                .unwrap()
+                .1
+        };
+        let first = pick(&sim, &view, 0);
+        click(&mut sim, &mut view, &first);
+        click(&mut sim, &mut view, "Loader:");
+        let second = pick(&sim, &view, 1);
+        click(&mut sim, &mut view, &second);
+        let held: Vec<_> = sim.world.posting(at).unwrap().people().collect();
+        assert_eq!(held.len(), 2);
+        assert_ne!(held[0], held[1]);
+        show("both", &sim, &view);
+
+        click(&mut sim, &mut view, "Release");
+        assert!(sim.world.posting(at).unwrap().released);
+        show("released", &sim, &view);
+        click(&mut sim, &mut view, "Man it");
+        assert!(!sim.world.posting(at).unwrap().released);
+
+        click(&mut sim, &mut view, "Loader:");
+        click(&mut sim, &mut view, "Nobody");
+        assert!(has(&sim, &view, "Loader: nobody"));
+        show("one empty", &sim, &view);
+
+        click(&mut sim, &mut view, "Guards:");
+        for _ in 0..3 {
+            click(&mut sim, &mut view, "Add guard");
+            let next = lines(&sim, &view)
+                .into_iter()
+                .find(|l| l.1.contains(" - fighting ") && !l.1.ends_with("(assigned)"))
+                .unwrap()
+                .1;
+            click(&mut sim, &mut view, &next);
+        }
+        assert_eq!(sim.world.posting(at).unwrap().people().count(), 4);
+        for _ in 0..600 {
+            sim.world.step();
+        }
+        show("guards", &sim, &view);
+        assert!(has(&sim, &view, "Guards: on"));
+
+        view.site_page = Some(hud::SitePage::Engine(other));
+        show("catapult", &sim, &view);
+        assert!(has(&sim, &view, "Operator: nobody"));
+        click(&mut sim, &mut view, "Operator:");
+        show("catapult list", &sim, &view);
+    }
+
+    #[test]
     fn a_news_row_with_a_place_jumps_there_and_one_without_does_nothing() {
         let mut sim = history_sim();
         let mut view = test_view();
@@ -2922,6 +3014,7 @@ mod tests {
             status: None,
             undo: undo::Undo::default(),
             site_page: None,
+            engine_pick: None,
             card_tab: ui::inspector::CardTab::Status,
             shop_tab: ui::inspector::ShopTab::Orders,
             linking: None,

@@ -56,6 +56,7 @@ pub mod layout;
 mod leycharge;
 mod library;
 mod loss;
+mod manning;
 mod mechanism;
 mod mills;
 mod missions;
@@ -212,6 +213,7 @@ pub use leycharge::{
     injury_percent, limit_blocks,
 };
 pub use library::{LIBRARY_CAP, READ_EVERY, READ_TICKS, Reading};
+pub use manning::{ManEdit, Posting, SHIFT_TICKS, engine_posts};
 pub use mechanism::{
     Arm, BRIDGE_RETRY, Bridge, Held, Lever, Mech, MechKind, PISTON_REACH, Piston, Plate,
     SENSOR_FULL, SENSOR_LEVEL, SENSOR_RANGE, Sensor, TRAP_DAMAGE, TRAP_RESET, TRAP_SPENT, Trap,
@@ -888,6 +890,8 @@ pub struct World {
     /// Trees an order marked for felling, not the player; see
     /// `treewait`.
     order_marks: BTreeSet<Pos>,
+    /// Who is assigned to each machine.
+    posted: BTreeMap<Pos, manning::Posting>,
 }
 
 impl World {
@@ -1022,6 +1026,7 @@ impl World {
             world_map: WorldMap::default(),
             planned_farms: BTreeSet::new(),
             order_marks: BTreeSet::new(),
+            posted: BTreeMap::new(),
         }
     }
 
@@ -1468,6 +1473,7 @@ impl World {
                 turn,
                 hold_fire,
             } => self.config_engine(at, turn, hold_fire),
+            Command::ManEngine { at, edit } => self.man_edit(at, edit),
             Command::QueueAdd { at, recipe, count } => {
                 self.queue_add(self.bench_of(at), recipe, count)
             }
@@ -3400,6 +3406,7 @@ impl World {
         self.hash_the_one(&mut h);
         self.hash_ring_world(&mut h);
         self.hash_relics(&mut h);
+        self.hash_postings(&mut h);
         for (&p, &i) in &self.placed {
             h.pos(p);
             h.write(u64::from(i.index()));

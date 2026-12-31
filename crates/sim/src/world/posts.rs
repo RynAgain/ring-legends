@@ -164,6 +164,7 @@ impl World {
 
     /// A post whose holder is gone falls empty, with one alert.
     pub(super) fn clear_lost_posts(&mut self) {
+        self.clear_lost_crews();
         for post in Post::ALL {
             let Some(cid) = self.holder(post) else {
                 continue;
