@@ -127,6 +127,7 @@ pub fn goods_color(m: MaterialId) -> Rgb {
         material::COPPER_BAR => [200, 130, 90],
         material::TIN_BAR => [200, 204, 206],
         material::IRON_BAR => [150, 156, 170],
+        material::BRONZE_BAR => [184, 146, 56],
         m if material::block_stone(m).is_some() => lighter(goods_color(material::STONE)),
         material::WOOD => [168, 118, 70],
         material::CARCASS => [150, 70, 70],

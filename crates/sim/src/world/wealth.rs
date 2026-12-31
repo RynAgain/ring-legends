@@ -61,6 +61,7 @@ pub fn unit_value(material: MaterialId) -> u64 {
         m::METAL => 8,
         m::COPPER_BAR | m::TIN_BAR => 6,
         m::IRON_BAR => 7,
+        m::BRONZE_BAR => 8,
         _ if m::block_stone(material).is_some() => {
             unit_value(m::block_stone(material).unwrap()).max(3)
         }

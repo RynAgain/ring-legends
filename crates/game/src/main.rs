@@ -2300,6 +2300,7 @@ mod tests {
             (material::COPPER_BAR, "copper"),
             (material::TIN_BAR, "tin"),
             (material::IRON_BAR, "iron"),
+            (material::BRONZE_BAR, "bronze"),
             (material::METAL, "metal"),
         ] {
             let mut sim = new_sim(1, AREA);
@@ -2327,7 +2328,11 @@ mod tests {
     fn the_stock_panel_lists_each_metals_bars() {
         let mut sim = new_sim(1, AREA);
         let at = bare_tile(&sim.world);
-        for (material, amount) in [(material::TIN_BAR, 3), (material::IRON_BAR, 4)] {
+        for (material, amount) in [
+            (material::TIN_BAR, 3),
+            (material::IRON_BAR, 4),
+            (material::BRONZE_BAR, 2),
+        ] {
             sim.world.submit(Command::AddGoods {
                 at,
                 material,
@@ -2339,6 +2344,7 @@ mod tests {
         for (name, m) in [
             ("Tin", material::TIN_BAR),
             ("Iron", material::IRON_BAR),
+            ("Bronze", material::BRONZE_BAR),
             ("Metal", material::METAL),
         ] {
             let n = sim.world.counted(sim.world.stock(m)).to_string();
@@ -3111,6 +3117,7 @@ mod tests {
             linking: None,
             write_medium: sim::Medium::Scroll,
             choose_workers: false,
+            order_metals: Default::default(),
             lever_link: false,
             category: None,
             menu: false,
@@ -4982,7 +4989,57 @@ mod tests {
     }
 
     #[test]
-    fn a_one_recipe_workshop_can_still_queue_its_recipe() {
+    fn the_forge_page_lists_each_item_once_and_a_click_picks_its_metal() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let at = place_shop(&mut sim, WorkshopKind::Forge);
+        open_shop_page(&mut sim, &mut view, at);
+        let recipes = WorkshopKind::Forge.recipes();
+        let helm = recipes
+            .iter()
+            .position(|r| r.product == sim::Product::Item(sim::ItemKind::Helm))
+            .unwrap();
+        let rows = drawn_rows(&sim, &view);
+        let helms = |rows: &[panels::PanelRow]| -> Vec<Vec<String>> {
+            rows.iter()
+                .filter(|r| r[0].1.contains("helm") && r.len() > 1)
+                .map(|r| r.iter().map(|c| c.1.clone()).collect())
+                .collect()
+        };
+        let first = helms(&rows);
+        assert_eq!(first.len(), 1, "{first:?}");
+        assert_eq!(&first[0][1..], ["Keep", "any metal"]);
+        assert!(
+            first[0][0].starts_with("1 helm, any metal <- "),
+            "{first:?}"
+        );
+        let mut seen = Vec::new();
+        for &metal in WorkshopKind::Forge.order_metals() {
+            let pick = ShopEdit::Metal(helm as u8, Some(metal));
+            click_action(&mut sim, &mut view, Action::Shop(at, pick));
+            let now = helms(&drawn_rows(&sim, &view));
+            assert_eq!(now.len(), 1, "{now:?}");
+            seen.push(now[0][2].clone());
+        }
+        assert_eq!(seen, ["copper", "tin", "iron", "bronze"]);
+        assert_eq!(drawn_rows(&sim, &view).len(), rows.len(), "no rows added");
+        let bronze = WorkshopKind::Forge.in_metal(helm, Some(sim::material::BRONZE_BAR));
+        click_action(
+            &mut sim,
+            &mut view,
+            Action::Shop(at, ShopEdit::QueueAdd(bronze as u8)),
+        );
+        assert_eq!(sim.world.workshops()[&at].queue[0].recipe, bronze as u8);
+        click_action(
+            &mut sim,
+            &mut view,
+            Action::Shop(at, ShopEdit::Metal(helm as u8, None)),
+        );
+        assert_eq!(helms(&drawn_rows(&sim, &view))[0][2], "any metal");
+    }
+
+    #[test]
+    fn the_smelter_page_queues_ore_first() {
         let mut sim = world_sim();
         let mut view = test_view();
         let at = place_shop(&mut sim, WorkshopKind::Smelter);
@@ -5339,7 +5396,7 @@ mod tests {
         view.hover = Some(at);
         assert!(hud::info_text(&sim, &view).contains(&format!(
             "recipe 1 of {})",
-            WorkshopKind::Forge.recipes().len()
+            WorkshopKind::Forge.base_recipes()
         )));
         view.hover = Some(tile);
         click_line(&mut sim, &mut view, "Input from");

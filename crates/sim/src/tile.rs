@@ -167,6 +167,8 @@ pub mod material {
     pub const COPPER_BAR: MaterialId = 60;
     pub const TIN_BAR: MaterialId = 61;
     pub const IRON_BAR: MaterialId = 62;
+    /// Copper and tin smelted together.
+    pub const BRONZE_BAR: MaterialId = 63;
     /// Blocks cut from a stone are `BLOCK_BASE` plus the stone's id; plain
     /// stone cuts plain `BLOCK`.
     pub const BLOCK_BASE: MaterialId = 100;
@@ -250,7 +252,7 @@ pub mod material {
 
     /// Whether `m` is a bar of metal, named or not.
     pub fn is_bar(m: MaterialId) -> bool {
-        matches!(m, METAL | COPPER_BAR | TIN_BAR | IRON_BAR)
+        matches!(m, METAL | COPPER_BAR | TIN_BAR | IRON_BAR | BRONZE_BAR)
     }
 
     /// The building and crafting class a specific material counts as: the
@@ -292,7 +294,7 @@ pub mod material {
         }
         match m {
             COPPER_BAR | TIN_BAR => 6,
-            IRON_BAR => 7,
+            IRON_BAR | BRONZE_BAR => 7,
             SOIL | MUD | CAVERN_UPPER | CAVERN_MIDDLE | CAVERN_LOWER => 1,
             WOOD | PLANKS => 2,
             STONE | ORE | SANDSTONE | LIMESTONE | SHALE | SLATE | ALABASTER => 3,
@@ -328,7 +330,7 @@ pub mod material {
             return finish(stone).max(finish(BLOCK));
         }
         match m {
-            COPPER_BAR | TIN_BAR | IRON_BAR => 4,
+            COPPER_BAR | TIN_BAR | IRON_BAR | BRONZE_BAR => 4,
             SOIL | MUD | STONE | ORE | SANDSTONE | LIMESTONE | SHALE | SLATE => 1,
             WOOD | PLANKS | COPPER_ORE | TIN_ORE | IRON_ORE | QUARTZITE | GRANITE | BASALT => 2,
             BLOCK => 3,
@@ -623,7 +625,7 @@ mod tests {
         assert_eq!(bar_of(COPPER_ORE), COPPER_BAR);
         assert_eq!(bar_of(IRON_ORE), IRON_BAR);
         assert_eq!(bar_of(ORE), METAL);
-        for m in [COPPER_BAR, TIN_BAR, IRON_BAR, METAL] {
+        for m in [COPPER_BAR, TIN_BAR, IRON_BAR, BRONZE_BAR, METAL] {
             assert_eq!(class(m), METAL);
             assert!(is_bar(m));
         }

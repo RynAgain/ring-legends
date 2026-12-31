@@ -328,6 +328,7 @@ fn magic_recipes() -> Vec<(u8, sim::Recipe)> {
         .recipes()
         .iter()
         .copied()
+        .take(WorkshopKind::Forge.base_recipes())
         .enumerate()
         .filter(|(_, r)| matches!(r.product, sim::Product::Item(k) if k.is_magic()))
         .map(|(i, r)| (i as u8, r))

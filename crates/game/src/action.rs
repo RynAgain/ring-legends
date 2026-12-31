@@ -638,6 +638,8 @@ pub(crate) enum ShopEdit {
     KeepFewer(u8),
     /// Shows or hides the crafter list; the page keeps it.
     ChooseWorkers,
+    /// The metal the next forge order names, none for any.
+    Metal(u8, Option<sim::MaterialId>),
     /// Lets the citizen work there, or takes them off.
     Allow(CitizenId),
     /// Lets the workshop take an ingredient, or stops it.
@@ -784,7 +786,7 @@ pub(crate) fn shop_command(world: &World, at: Pos, edit: ShopEdit) -> Option<Com
         },
         ShopEdit::Write(kind, medium) => Command::WriteBook { at, kind, medium },
         ShopEdit::ClearWrites => Command::ClearWrites { at },
-        ShopEdit::NextMedium | ShopEdit::ChooseWorkers => return None,
+        ShopEdit::NextMedium | ShopEdit::ChooseWorkers | ShopEdit::Metal(..) => return None,
     })
 }
 

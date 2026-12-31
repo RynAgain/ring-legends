@@ -819,7 +819,7 @@ fn marked_rows(world: &World, view: &View, at: Pos) -> (Vec<PanelRow>, Vec<usize
         }
         rows.push(heading(&format!("Empty barrels: {}", stock.barrels)));
     }
-    for (row, lacks) in recipe_rows(shop, at, &stock) {
+    for (row, lacks) in recipe_rows(shop, at, &stock, &view.order_metals) {
         if lacks {
             short.push(rows.len());
         }
@@ -911,14 +911,22 @@ fn keep_rows(world: &World, shop: &sim::Workshop, at: Pos) -> Vec<PanelRow> {
         .collect()
 }
 
-/// Every recipe the bench knows, with cells to queue one or to keep stock,
-/// and whether its input is short of one order.
-fn recipe_rows(shop: &sim::Workshop, at: Pos, stock: &BenchStock) -> Vec<(PanelRow, bool)> {
+/// Every item the bench knows, once each, with cells to queue one or to keep
+/// stock, for a metal one the metal to make it of, and whether its input is
+/// short of one order.
+fn recipe_rows(
+    shop: &sim::Workshop,
+    at: Pos,
+    stock: &BenchStock,
+    chosen: &std::collections::BTreeMap<usize, sim::MaterialId>,
+) -> Vec<(PanelRow, bool)> {
     let recipes = shop.kind.recipes();
-    recipes
-        .iter()
-        .enumerate()
-        .map(|(i, &recipe)| {
+    let metals = shop.kind.order_metals();
+    (0..shop.kind.base_recipes())
+        .map(|base| {
+            let metal = chosen.get(&base).copied();
+            let i = shop.kind.in_metal(base, metal);
+            let recipe = recipes[i];
             let from = if recipe.input == sim::material::WATER {
                 "magma and water".to_string()
             } else {
@@ -928,14 +936,29 @@ fn recipe_rows(shop: &sim::Workshop, at: Pos, stock: &BenchStock) -> Vec<(PanelR
             let found = stock.for_recipe(shop, i);
             if let Some((have, _)) = found {
                 label += &format!(", have {have}");
+                if let Some((second, _)) = recipe.also {
+                    label += &format!(" + {}", stock.of(second));
+                }
             }
-            let row = vec![
+            let mut row = vec![
                 (Some(Action::Shop(at, ShopEdit::QueueAdd(i as u8))), label),
                 (
                     Some(Action::Shop(at, ShopEdit::KeepMore(i as u8))),
                     "Keep".to_string(),
                 ),
             ];
+            if !metals.is_empty() && recipes[base].input == sim::material::METAL {
+                // A click takes the next metal, then any again.
+                let next = match metal {
+                    None => metals.first().copied(),
+                    Some(m) => metals.iter().skip_while(|&&k| k != m).nth(1).copied(),
+                };
+                let pick = ShopEdit::Metal(base as u8, next);
+                row.push((
+                    Some(Action::Shop(at, pick)),
+                    metal.map_or("any metal", render::made_of).to_string(),
+                ));
+            }
             (row, found.is_some_and(|(_, short)| short))
         })
         .collect()
@@ -975,7 +998,7 @@ fn status_text(world: &World, at: Pos) -> String {
 /// Why a line or a bench cannot start, in a few words.
 fn wait_text(wait: Wait) -> String {
     match wait {
-        Wait::Refused(m) => format!("not taking {}", render::material_name(m)),
+        Wait::Refused(m) => format!("not taking {}", crate::names::cost_word(m)),
         Wait::NoInput(m) => format!("no {}", render::material_name(m)),
         Wait::NoBarrel => "no empty barrel (a carpenter makes them)".to_string(),
         Wait::Nobody => "nobody qualifies".to_string(),
@@ -997,7 +1020,7 @@ fn ingredient_rows(shop: &sim::Workshop, at: Pos, stock: &BenchStock) -> Vec<Pan
             if r.mixed() {
                 sim::material::BASE_FOODS.to_vec()
             } else {
-                vec![r.input]
+                r.parts().map(|(m, _)| m).collect()
             }
         })
         .filter(|&m| m != sim::material::WATER)
@@ -1017,7 +1040,7 @@ fn ingredient_rows(shop: &sim::Workshop, at: Pos, stock: &BenchStock) -> Vec<Pan
             };
             (
                 Some(Action::Shop(at, ShopEdit::Ingredient(m))),
-                format!("{} {}: {state}", render::material_name(m), stock.of(m)),
+                format!("{} {}: {state}", crate::names::cost_word(m), stock.of(m)),
             )
         })
         .collect();

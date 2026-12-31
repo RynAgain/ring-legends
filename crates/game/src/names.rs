@@ -187,7 +187,9 @@ pub(crate) fn recipe_text(product: &str, recipe: Recipe) -> String {
 /// 2 kinds of food at least".
 pub(crate) fn input_text(recipe: Recipe) -> String {
     let what = cost_word(recipe.input);
-    if recipe.kinds > 1 {
+    if let Some((second, n)) = recipe.also {
+        format!("{} {what} + {n} {}", recipe.cost, cost_word(second))
+    } else if recipe.kinds > 1 {
         format!(
             "{} {what}, {} kinds of food at least",
             recipe.cost, recipe.kinds
@@ -198,7 +200,7 @@ pub(crate) fn input_text(recipe: Recipe) -> String {
 }
 
 /// A material as a cost names it: a cost in plain metal takes any bar.
-fn cost_word(m: sim::MaterialId) -> &'static str {
+pub(crate) fn cost_word(m: sim::MaterialId) -> &'static str {
     if m == sim::material::METAL {
         "any metal"
     } else {

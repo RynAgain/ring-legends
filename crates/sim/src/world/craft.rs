@@ -119,9 +119,25 @@ pub struct Recipe {
     pub kinds: u8,
     pub ticks: u32,
     pub product: Product,
+    /// A second ingredient and its units, for a recipe that takes two.
+    pub also: Option<(MaterialId, u16)>,
 }
 
 impl Recipe {
+    /// One bar of `a` and one of `b` smelted together.
+    const fn alloy(
+        a: MaterialId,
+        b: MaterialId,
+        ticks: u32,
+        output: MaterialId,
+        makes: u16,
+    ) -> Recipe {
+        Recipe {
+            also: Some((b, 1)),
+            ..Recipe::bulk(a, 1, ticks, output, makes)
+        }
+    }
+
     const fn bulk(
         input: MaterialId,
         cost: u16,
@@ -138,6 +154,7 @@ impl Recipe {
                 material: output,
                 makes,
             },
+            also: None,
         }
     }
 
@@ -148,6 +165,7 @@ impl Recipe {
             kinds: 0,
             ticks,
             product: Product::Item(kind),
+            also: None,
         }
     }
 
@@ -158,6 +176,7 @@ impl Recipe {
             kinds: 0,
             ticks,
             product: Product::Brew { makes },
+            also: None,
         }
     }
 
@@ -175,14 +194,35 @@ impl Recipe {
         self.input == material::BASE_FOOD
     }
 
+    /// Every ingredient and the units of it one order takes.
+    pub fn parts(&self) -> impl Iterator<Item = (MaterialId, u16)> + use<> {
+        [Some((self.input, self.cost)), self.also]
+            .into_iter()
+            .flatten()
+    }
+
+    /// Units of all ingredients one order takes.
+    pub fn total(&self) -> u16 {
+        self.parts().map(|(_, n)| n).sum()
+    }
+
+    /// Whether a batch holds more than one material.
+    fn blend(&self) -> bool {
+        self.mixed() || self.also.is_some()
+    }
+
     /// Whether `m` is one of the ingredients a bench can be told not to
-    /// take for this recipe.
+    /// take for this recipe. A recipe for any metal takes each metal.
     pub fn uses(&self, m: MaterialId) -> bool {
-        self.input == m || self.mixed() && material::is_base_food(m)
+        self.parts()
+            .any(|(i, _)| i == m || i == material::METAL && material::is_bar(m))
+            || self.mixed() && material::is_base_food(m)
     }
 
     pub fn stock(&self) -> Stock {
         match self.product {
+            // An alloy is kept and counted as itself, not as any bar.
+            Product::Bulk { material, .. } if self.also.is_some() => Stock::Bulk(material),
             Product::Bulk { material, .. } => Stock::Bulk(material::class(material)),
             Product::Brew { .. } => Stock::Bulk(material::BREW),
             Product::Item(kind) => Stock::Item(kind, self.input),
@@ -205,7 +245,17 @@ const STONECUTTER: &[Recipe] = &[
     Recipe::item(material::STONE, 3, 100, ItemKind::Bed),
     Recipe::item(material::STONE, 1, 80, ItemKind::Mechanism),
 ];
-const SMELTER: &[Recipe] = &[Recipe::bulk(material::ORE, 2, 80, material::METAL, 1)];
+const SMELTER: &[Recipe] = &[
+    Recipe::bulk(material::ORE, 2, 80, material::METAL, 1),
+    // Alloys take named bars and are only made when ordered.
+    Recipe::alloy(
+        material::COPPER_BAR,
+        material::TIN_BAR,
+        100,
+        material::BRONZE_BAR,
+        2,
+    ),
+];
 const CARPENTER: &[Recipe] = &[
     Recipe::item(material::WOOD, 1, 60, ItemKind::Chair),
     Recipe::item(material::WOOD, 2, 80, ItemKind::Table),
@@ -221,7 +271,57 @@ const CARPENTER: &[Recipe] = &[
     Recipe::item(material::WOOD, 1, 40, ItemKind::Arrow),
     Recipe::item(material::WOOD, 2, 60, ItemKind::BallistaBolt),
 ];
-const FORGE: &[Recipe] = &[
+/// The metals a forge order can name, besides any metal.
+const METALS: [MaterialId; 4] = [
+    material::COPPER_BAR,
+    material::TIN_BAR,
+    material::IRON_BAR,
+    material::BRONZE_BAR,
+];
+
+/// How many of [`FORGE_BASE`] take a bar of any metal.
+const fn metal_recipes() -> usize {
+    let (mut i, mut n) = (0, 0);
+    while i < FORGE_BASE.len() {
+        if FORGE_BASE[i].input == material::METAL {
+            n += 1;
+        }
+        i += 1;
+    }
+    n
+}
+
+/// [`FORGE_BASE`], then each of its metal recipes again for each of
+/// [`METALS`]. Saves keep a recipe's place in this list: a new forge recipe
+/// or metal goes after all that are here.
+const fn forge_recipes<const N: usize>() -> [Recipe; N] {
+    let mut out = [FORGE_BASE[0]; N];
+    let mut at = 0;
+    while at < FORGE_BASE.len() {
+        out[at] = FORGE_BASE[at];
+        at += 1;
+    }
+    let mut m = 0;
+    while m < METALS.len() {
+        let mut i = 0;
+        while i < FORGE_BASE.len() {
+            if FORGE_BASE[i].input == material::METAL {
+                out[at] = Recipe {
+                    input: METALS[m],
+                    ..FORGE_BASE[i]
+                };
+                at += 1;
+            }
+            i += 1;
+        }
+        m += 1;
+    }
+    out
+}
+
+const FORGE: &[Recipe] = &forge_recipes::<{ FORGE_BASE.len() + METALS.len() * metal_recipes() }>();
+
+const FORGE_BASE: &[Recipe] = &[
     Recipe::item(material::METAL, 1, 90, ItemKind::Pick),
     Recipe::item(material::METAL, 1, 90, ItemKind::Axe),
     Recipe::item(material::METAL, 2, 100, ItemKind::Sword),
@@ -326,6 +426,49 @@ const BREWERY: &[Recipe] = &[
 ];
 
 impl WorkshopKind {
+    fn forges(self) -> bool {
+        matches!(self, WorkshopKind::Forge | WorkshopKind::TripHammer)
+    }
+
+    /// The recipes before the ones that name a metal.
+    pub fn base_recipes(self) -> usize {
+        if self.forges() {
+            FORGE_BASE.len()
+        } else {
+            self.recipes().len()
+        }
+    }
+
+    /// The metals this bench can be ordered to use.
+    pub fn order_metals(self) -> &'static [MaterialId] {
+        if self.forges() { &METALS } else { &[] }
+    }
+
+    /// The recipe that makes what `base` makes from `metal`: `base` itself
+    /// for any metal, or when it takes no metal.
+    pub fn in_metal(self, base: usize, metal: Option<MaterialId>) -> usize {
+        let recipes = self.recipes();
+        match (metal, recipes.get(base)) {
+            (Some(m), Some(b)) if b.input == material::METAL => recipes
+                .iter()
+                .position(|r| r.input == m && r.product == b.product)
+                .unwrap_or(base),
+            _ => base,
+        }
+    }
+
+    /// The base recipe `index` is, or is a named metal of.
+    pub fn base_of(self, index: usize) -> usize {
+        let recipes = self.recipes();
+        if index < self.base_recipes() {
+            return index;
+        }
+        recipes
+            .iter()
+            .position(|r| r.input == material::METAL && r.product == recipes[index].product)
+            .unwrap_or(index)
+    }
+
     pub const ALL: [WorkshopKind; 16] = [
         WorkshopKind::Stonecutter,
         WorkshopKind::Smelter,
@@ -520,6 +663,8 @@ pub(super) struct Want {
     kinds: usize,
     /// The materials a mixed batch holds so far.
     have: Vec<MaterialId>,
+    /// The units of each ingredient still to bring, for a recipe with two.
+    pair: Vec<(MaterialId, u16)>,
     refused: BTreeSet<MaterialId>,
 }
 
@@ -528,6 +673,13 @@ impl Want {
     /// base food but keeps a unit free for each kind it still lacks, so it
     /// can always be finished with the kinds it must hold.
     pub(super) fn of(&self, m: MaterialId) -> u16 {
+        if self.refused.contains(&m) {
+            return 0;
+        }
+        if !self.pair.is_empty() {
+            let part = self.pair.iter().find(|&&(i, _)| material::matches(i, m));
+            return part.map_or(0, |&(_, n)| n);
+        }
         if self.input != material::BASE_FOOD {
             return if accepts(self.input, self.held_as, m) {
                 self.left
@@ -535,7 +687,7 @@ impl Want {
                 0
             };
         }
-        if self.refused.contains(&m) || !material::matches(self.input, m) {
+        if !material::matches(self.input, m) {
             return 0;
         }
         let held: BTreeSet<u8> = self.have.iter().map(|&h| material::food_group(h)).collect();
@@ -611,8 +763,27 @@ impl Workshop {
                 .len();
             open >= usize::from(recipe.kinds).max(1)
         } else {
-            !self.refused.contains(&recipe.input)
+            recipe.parts().all(|(i, _)| !self.refuses(i))
         }
+    }
+
+    /// Whether the ingredient is switched off. Metal switched off is every
+    /// metal.
+    fn refuses(&self, m: MaterialId) -> bool {
+        self.refused.contains(&m) || material::is_bar(m) && self.refused.contains(&material::METAL)
+    }
+
+    /// Units of `m` in the batch on the bench, 0 when it is for another
+    /// recipe than `index`.
+    fn holds_of(&self, index: usize, m: MaterialId) -> u16 {
+        if usize::from(self.recipe) != index {
+            return 0;
+        }
+        self.load()
+            .iter()
+            .filter(|&&(k, _)| material::matches(m, k))
+            .map(|&(_, n)| n)
+            .sum()
     }
 
     /// What the bench holds for its batch, by material.
@@ -641,25 +812,34 @@ impl Workshop {
     pub(super) fn want(&self, held_as: MaterialId, fresh: bool) -> Want {
         let recipe = self.recipe();
         let mixed = recipe.mixed();
+        let index = usize::from(self.recipe);
+        let pair = if recipe.also.is_some() {
+            recipe
+                .parts()
+                .map(|(m, n)| {
+                    let held = if fresh { 0 } else { self.holds_of(index, m) };
+                    (m, n.saturating_sub(held))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         Want {
             input: recipe.input,
             held_as,
             left: if fresh {
                 recipe.cost
             } else {
-                recipe.cost - self.held
+                recipe.total() - self.held
             },
+            pair,
             kinds: usize::from(recipe.kinds),
             have: if mixed && !fresh {
                 self.mix.iter().map(|&(m, _)| m).collect()
             } else {
                 Vec::new()
             },
-            refused: if mixed {
-                self.refused.clone()
-            } else {
-                BTreeSet::new()
-            },
+            refused: self.refused.clone(),
         }
     }
 
@@ -735,7 +915,7 @@ impl Workshop {
     }
 
     pub fn supplied(&self) -> bool {
-        self.held >= self.recipe().cost
+        self.held >= self.recipe().total()
     }
 
     /// The exact material of the input held, or the recipe's own input.
@@ -849,13 +1029,29 @@ impl BenchStock {
         if !shop.allows(index) {
             return Some((0, true));
         }
+        let takes = |input: MaterialId, m: MaterialId| {
+            material::matches(input, m) && !shop.refused.contains(&m)
+        };
+        let open = |input: MaterialId| -> u32 {
+            self.goods
+                .iter()
+                .filter(|&(&m, _)| takes(input, m))
+                .map(|(_, &n)| n)
+                .sum()
+        };
+        if recipe.also.is_some() {
+            let short = recipe
+                .parts()
+                .any(|(m, n)| open(m) + u32::from(shop.holds_of(index, m)) < u32::from(n));
+            return Some((open(recipe.input), short));
+        }
         // A batch is all of one material, so one of them has to fill it.
         let fills = |(&m, &n): (&MaterialId, &u32)| {
             let part = if holds && shop.stuff() == m { held } else { 0 };
-            material::matches(recipe.input, m) && n + part >= cost
+            takes(recipe.input, m) && n + part >= cost
         };
         let short = held < cost && !self.goods.iter().any(fills);
-        Some((self.of(recipe.input), short))
+        Some((open(recipe.input), short))
     }
 }
 
@@ -925,7 +1121,14 @@ impl World {
             .free_items_by_region()
             .iter()
             .any(|(&(r, kind), &n)| kind == ItemKind::Barrel && n > 0 && Some(r) == region);
-        self.line_blocker(at, recipe, has, barrel_free)
+        let enough = |m: MaterialId, refused: &BTreeSet<MaterialId>, units: u16| {
+            let takes = |k: MaterialId| material::matches(m, k) && !refused.contains(&k);
+            self.open_piles(region, limit.as_ref(), takes)
+                .map(|p| u32::from(p.amount - p.reserved))
+                .sum::<u32>()
+                >= u32::from(units) + region.map_or(0, |r| self.claimed(at, r, m))
+        };
+        self.line_blocker(at, recipe, has, enough, barrel_free)
     }
 
     /// How many of what recipe `recipe` of the bench at `at` makes the
@@ -1454,25 +1657,34 @@ impl World {
     /// in barrels.
     fn stock_by_kind(&self) -> BTreeMap<Stock, u32> {
         let mut stock: BTreeMap<Stock, u32> = BTreeMap::new();
+        // A bar counts as metal and as itself.
+        let mut bulk = |m: MaterialId, n: u16| {
+            let class = material::class(m);
+            *stock.entry(Stock::Bulk(class)).or_default() += u32::from(n);
+            if material::is_bar(m) && m != class {
+                *stock.entry(Stock::Bulk(m)).or_default() += u32::from(n);
+            }
+        };
         for pile in self.piles.values() {
-            *stock
-                .entry(Stock::Bulk(material::class(pile.material)))
-                .or_default() += u32::from(pile.amount);
+            bulk(pile.material, pile.amount);
         }
         for (_, c) in self.citizens.iter() {
             if let Some(h) = c.haul {
                 let in_hand = if h.carrying { h.amount } else { h.held };
-                *stock
-                    .entry(Stock::Bulk(material::class(h.material)))
-                    .or_default() += u32::from(in_hand);
+                bulk(h.material, in_hand);
             }
         }
         let used = self.items_in_use();
         for (_, item) in self.items.iter().filter(|(id, _)| !used.contains(id)) {
             *stock.entry(Stock::Bulk(material::BREW)).or_default() += u32::from(item.brew);
-            *stock
-                .entry(Stock::Item(item.kind, material::class(item.material)))
-                .or_default() += 1;
+            let class = material::class(item.material);
+            *stock.entry(Stock::Item(item.kind, class)).or_default() += 1;
+            // An order for one metal counts only that metal.
+            if material::is_bar(item.material) && item.material != class {
+                *stock
+                    .entry(Stock::Item(item.kind, item.material))
+                    .or_default() += 1;
+            }
         }
         stock
     }
@@ -1484,15 +1696,28 @@ impl World {
         at: Pos,
         index: u8,
         has: impl Fn(MaterialId, &BTreeSet<MaterialId>, usize) -> bool,
+        enough: impl Fn(MaterialId, &BTreeSet<MaterialId>, u16) -> bool,
         barrel_free: bool,
     ) -> Option<Wait> {
         let shop = &self.workshops[&at];
         let recipe = shop.kind.recipes()[usize::from(index)];
         if !shop.allows(usize::from(index)) {
-            return Some(Wait::Refused(recipe.input));
+            let off = recipe.parts().find(|&(m, _)| shop.refuses(m));
+            return Some(Wait::Refused(off.map_or(recipe.input, |(m, _)| m)));
         }
         let holds = shop.held > 0 && shop.recipe == index;
-        if !holds {
+        if recipe.also.is_some() {
+            // A load on its way to this bench is reserved, so a line being
+            // worked is not short.
+            let busy = shop.worker.is_some() && shop.recipe == index;
+            let short = recipe.parts().find(|&(m, n)| {
+                let left = n.saturating_sub(shop.holds_of(usize::from(index), m));
+                left > 0 && !enough(m, &shop.refused, left)
+            });
+            if let Some((m, _)) = short.filter(|_| !busy) {
+                return Some(Wait::NoInput(m));
+            }
+        } else if !holds {
             let ok = if recipe.input == material::WATER {
                 self.can_cast(at)
             } else {
@@ -1551,6 +1776,12 @@ impl World {
                     |m, refused, kinds| {
                         region.is_some_and(|r| {
                             self.input_kinds(limit.as_ref(), r, m, refused, kinds, &supplies)
+                        })
+                    },
+                    |m, refused, units| {
+                        region.is_some_and(|r| {
+                            self.input_units(at, limit.as_ref(), r, m, refused, &supplies)
+                                >= u32::from(units)
                         })
                     },
                     barrel_free,
@@ -1695,11 +1926,18 @@ impl World {
                 continue;
             };
             if !self.can_start(p, region, &supplies) {
+                // One of two ingredients is gone: the other goes back, so
+                // another order can have it.
+                let shop = &self.workshops[&p];
+                if shop.held > 0 && shop.recipe().also.is_some() {
+                    self.return_batch(p);
+                    supplies = self.unreserved_by_region();
+                }
                 continue;
             }
             let shop = &self.workshops[&p];
             let (recipe, supplied, held) = (shop.recipe(), shop.supplied(), shop.held);
-            let mixed = recipe.mixed();
+            let blend = recipe.blend();
             let wants_barrel = shop.wants_barrel();
             let crafters = shop.crafters();
             let limit = self.input_limit(p);
@@ -1731,20 +1969,25 @@ impl World {
             } else {
                 let input = recipe.input;
                 let refused = &self.workshops[&p].refused;
-                if !self.input_kinds(limit.as_ref(), region, input, refused, 1, &supplies) {
+                if recipe.also.is_none()
+                    && !self.input_kinds(limit.as_ref(), region, input, refused, 1, &supplies)
+                {
                     continue;
                 }
                 let mut path = std::mem::take(&mut self.scratch_path);
-                let held_as = if held > 0 && !mixed {
-                    self.workshops[&p].stuff()
+                let held_as = if held > 0 && !blend {
+                    Some(self.workshops[&p].stuff())
+                        .filter(|m| !refused.contains(m))
+                        .unwrap_or(0)
                 } else {
                     0
                 };
                 let held_as = self.batch_of(held_as, limit.as_ref(), region, &supplies);
-                let switching = held > 0 && held_as == 0 && !mixed;
+                let switching = held > 0 && held_as == 0 && !blend;
                 let wants = self.workshops[&p].want(held_as, switching);
                 let finishing = if switching {
-                    self.finishing(limit.as_ref(), region, recipe, &supplies)
+                    let off = &self.workshops[&p].refused;
+                    self.finishing(limit.as_ref(), region, recipe, off, &supplies)
                 } else {
                     BTreeSet::new()
                 };
@@ -1766,7 +2009,7 @@ impl World {
                     &mut path,
                 );
                 self.scratch_path = path;
-                if found.is_none() && mixed {
+                if found.is_none() && blend {
                     // The kinds it lacks are gone: put the batch back, so
                     // the bench starts again when they are there.
                     if held > 0 {
@@ -1856,6 +2099,7 @@ impl World {
         limit: Option<&BTreeSet<Pos>>,
         region: u32,
         recipe: Recipe,
+        refused: &BTreeSet<MaterialId>,
         supplies: &BTreeMap<(u32, MaterialId), u32>,
     ) -> BTreeSet<MaterialId> {
         let mut units: BTreeMap<MaterialId, u32> = BTreeMap::new();
@@ -1872,7 +2116,11 @@ impl World {
             let here = supplies.range((region, 0)..=(region, MaterialId::MAX));
             units.extend(here.map(|(&(_, m), &l)| (m, l)));
         }
-        units.retain(|&m, l| material::matches(recipe.input, m) && *l >= u32::from(recipe.cost));
+        units.retain(|&m, l| {
+            material::matches(recipe.input, m)
+                && !refused.contains(&m)
+                && *l >= u32::from(recipe.cost)
+        });
         units.into_keys().collect()
     }
 
@@ -1934,12 +2182,80 @@ impl World {
         })
     }
 
+    /// Units of `m` in `region` that two-input batches on other benches
+    /// with a crafter still have to bring. A batch takes both its inputs
+    /// when it starts, so two benches never each haul off one of them.
+    fn claimed(&self, but: Pos, region: u32, m: MaterialId) -> u32 {
+        let mut claimed = 0;
+        for (&at, shop) in &self.workshops {
+            let recipe = shop.kind.recipes()[usize::from(shop.recipe)];
+            let Some(cid) = shop.worker else { continue };
+            if at == but
+                || recipe.also.is_none()
+                || self.reach.region(&self.map, at) != Some(region)
+            {
+                continue;
+            }
+            let craft = self.citizens.get(cid).and_then(|c| c.craft);
+            let coming = craft.and_then(|k| k.fetch);
+            for (part, n) in recipe
+                .parts()
+                .filter(|&(part, _)| material::matches(m, part))
+            {
+                let held = shop.holds_of(usize::from(shop.recipe), part);
+                let load = coming
+                    .filter(|f| f.material == part)
+                    .map_or(0, |f| f.amount);
+                claimed += u32::from(n.saturating_sub(held + load));
+            }
+        }
+        claimed
+    }
+
+    /// Unreserved units of `input`, none of them `refused`, the workshop at
+    /// `at` can have.
+    fn input_units(
+        &self,
+        at: Pos,
+        limit: Option<&BTreeSet<Pos>>,
+        region: u32,
+        input: MaterialId,
+        refused: &BTreeSet<MaterialId>,
+        supplies: &BTreeMap<(u32, MaterialId), u32>,
+    ) -> u32 {
+        let takes = |m: MaterialId| material::matches(input, m) && !refused.contains(&m);
+        let units: u32 = match limit {
+            None => supplies
+                .range((region, 0)..=(region, MaterialId::MAX))
+                .filter(|&(&(_, m), _)| takes(m))
+                .map(|(_, &n)| n)
+                .sum(),
+            Some(tiles) => tiles
+                .iter()
+                .filter(|q| self.reach.region(&self.map, **q) == Some(region))
+                .filter_map(|q| self.piles.get(q))
+                .filter(|pile| takes(pile.material))
+                .map(|pile| u32::from(pile.amount.saturating_sub(pile.reserved)))
+                .sum(),
+        };
+        units.saturating_sub(self.claimed(at, region, input))
+    }
+
     /// Whether the idle workshop at `p` can start its recipe: it allows
     /// the ingredient and holds some or can have it.
     fn can_start(&self, p: Pos, region: u32, supplies: &BTreeMap<(u32, MaterialId), u32>) -> bool {
         let shop = &self.workshops[&p];
         let recipe = shop.recipe();
-        shop.allows(usize::from(shop.recipe))
+        let index = usize::from(shop.recipe);
+        if recipe.also.is_some() {
+            let limit = self.input_limit(p);
+            return shop.allows(index)
+                && recipe.parts().all(|(m, n)| {
+                    let left = u32::from(n.saturating_sub(shop.holds_of(index, m)));
+                    self.input_units(p, limit.as_ref(), region, m, &shop.refused, supplies) >= left
+                });
+        }
+        shop.allows(index)
             && (shop.held > 0
                 || if recipe.input == material::WATER {
                     self.can_cast(p)
@@ -1992,7 +2308,7 @@ impl World {
                     .workshops
                     .get_mut(&craft.shop)
                     .expect("crafts keep their workshop");
-                if shop.recipe().mixed() {
+                if shop.recipe().blend() {
                     shop.add_mix(fetch.material, fetch.amount);
                 } else {
                     shop.held += fetch.amount;
@@ -2010,7 +2326,7 @@ impl World {
                     let limit = self.input_limit(craft.shop);
                     let mut path =
                         std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
-                    let held_as = if held > 0 && !recipe.mixed() {
+                    let held_as = if held > 0 && !recipe.blend() {
                         shop.stuff()
                     } else {
                         0
@@ -2040,7 +2356,8 @@ impl World {
                         let region = self.reach.region(&self.map, craft.shop);
                         let supplies = self.unreserved_by_region();
                         let finishing = region.map_or_else(BTreeSet::new, |r| {
-                            self.finishing(limit.as_ref(), r, recipe, &supplies)
+                            let off = &self.workshops[&craft.shop].refused;
+                            self.finishing(limit.as_ref(), r, recipe, off, &supplies)
                         });
                         let take = |m| {
                             if finishing.contains(&m) {
@@ -2097,7 +2414,7 @@ impl World {
                 }
                 shop.progress = 0;
                 let stuff = shop.stuff();
-                shop.held -= recipe.cost;
+                shop.held -= recipe.total();
                 if shop.held == 0 {
                     shop.held_as = 0;
                     shop.mix.clear();
@@ -2318,7 +2635,7 @@ impl World {
                     .all(|p| self.stockpile.contains(p));
             let known = usize::from(shop.recipe) < shop.kind.recipes().len();
             let mix = shop.mix.iter().map(|&(_, n)| n).sum::<u16>();
-            let mix_ok = if recipe.mixed() {
+            let mix_ok = if recipe.blend() {
                 mix == shop.held
             } else {
                 shop.mix.is_empty()
@@ -2326,7 +2643,7 @@ impl World {
             if !self.furniture.contains_key(&p)
                 || !known
                 || !mix_ok
-                || shop.held > recipe.cost
+                || shop.held > recipe.total()
                 || !worker
                 || !admitted
             {
@@ -2349,7 +2666,13 @@ impl World {
                     && craft.fetch.is_none_or(|f| {
                         (f.carrying || self.input_ok(craft.shop, f.from))
                             && f.amount > 0
-                            && if recipe.mixed() {
+                            && if recipe.also.is_some() {
+                                let index = usize::from(w.recipe);
+                                recipe.parts().any(|(part, n)| {
+                                    material::matches(part, f.material)
+                                        && w.holds_of(index, part) + f.amount <= n
+                                })
+                            } else if recipe.mixed() {
                                 material::matches(recipe.input, f.material)
                             } else {
                                 accepts(
@@ -2358,7 +2681,7 @@ impl World {
                                     f.material,
                                 )
                             }
-                            && w.held + f.amount <= recipe.cost
+                            && w.held + f.amount <= recipe.total()
                     })
             });
             if !fits {
@@ -2750,7 +3073,13 @@ mod tests {
         let region = region_of(&w, pile);
         let finishes = |w: &World| {
             let tiles = BTreeSet::from([pile]);
-            w.finishing(Some(&tiles), region, recipe, &BTreeMap::new())
+            w.finishing(
+                Some(&tiles),
+                region,
+                recipe,
+                &BTreeSet::new(),
+                &BTreeMap::new(),
+            )
         };
         assert_eq!(finishes(&w), BTreeSet::from([material::GRANITE]));
         w.piles.get_mut(&pile).unwrap().reserved = 1;
@@ -3607,6 +3936,255 @@ mod tests {
         assert!(w.workshops[&p].keeps.is_empty());
     }
 
+    const COPPER: MaterialId = material::COPPER_BAR;
+    const TIN: MaterialId = material::TIN_BAR;
+    const BRONZE: MaterialId = material::BRONZE_BAR;
+
+    /// Units of `m` lying about or on a bench.
+    fn units_of(w: &World, m: MaterialId) -> u16 {
+        let lying: u16 = w
+            .piles
+            .values()
+            .filter(|p| p.material == m)
+            .map(|p| p.amount)
+            .sum();
+        let held: u16 = w
+            .workshops
+            .values()
+            .flat_map(|s| s.load())
+            .filter(|&(k, _)| k == m)
+            .map(|(_, n)| n)
+            .sum();
+        lying + held
+    }
+
+    fn recipe_of(kind: WorkshopKind, input: MaterialId, product: Product) -> u8 {
+        kind.recipes()
+            .iter()
+            .position(|r| r.input == input && r.product == product)
+            .expect("a recipe") as u8
+    }
+
+    fn alloy(out: MaterialId) -> u8 {
+        WorkshopKind::Smelter
+            .recipes()
+            .iter()
+            .position(|r| matches!(r.product, Product::Bulk { material, .. } if material == out))
+            .expect("an alloy") as u8
+    }
+
+    fn helm(metal: MaterialId) -> u8 {
+        recipe_of(WorkshopKind::Forge, metal, Product::Item(ItemKind::Helm))
+    }
+
+    fn helms(w: &World) -> Vec<MaterialId> {
+        let helms = w.items.iter().filter(|(_, i)| i.kind == ItemKind::Helm);
+        helms.map(|(_, i)| i.material).collect()
+    }
+
+    fn ordering(w: &mut World, x: i32, kind: WorkshopKind, recipe: u8) -> Pos {
+        let p = at(x, 5);
+        shop(w, p, kind);
+        w.queue_add(p, recipe, 1);
+        p
+    }
+
+    fn run(w: &mut World, ticks: u32) {
+        for _ in 0..ticks {
+            w.step();
+            assert_eq!(w.workshops_consistent(), Ok(()));
+        }
+    }
+
+    fn step_until(w: &mut World, done: impl Fn(&World) -> bool) {
+        for _ in 0..3000 {
+            if done(w) {
+                return;
+            }
+            w.step();
+        }
+        panic!("it never came to that");
+    }
+
+    /// Two smelters and bars for one bronze batch: one bench takes both,
+    /// the other never lifts a bar.
+    #[test]
+    fn two_benches_and_bars_for_one_alloy_batch_make_one_batch() {
+        for copper in [1, 2] {
+            let mut w = testkit::hall();
+            let a = ordering(&mut w, 10, WorkshopKind::Smelter, alloy(BRONZE));
+            let b = ordering(&mut w, 20, WorkshopKind::Smelter, alloy(BRONZE));
+            w.drop_goods(at(2, 3), COPPER, copper);
+            w.drop_goods(at(30, 8), TIN, 1);
+            crafter(&mut w, 5, 5, 0);
+            crafter(&mut w, 25, 5, 0);
+            let mut worked = BTreeSet::new();
+            for _ in 0..3000 {
+                w.step();
+                assert_eq!(w.workshops_consistent(), Ok(()));
+                for p in [a, b] {
+                    if w.workshops[&p].worker.is_some() {
+                        worked.insert(p);
+                    }
+                }
+            }
+            assert_eq!(worked.len(), 1, "{copper} copper");
+            assert_eq!(units_of(&w, BRONZE), 2);
+            assert_eq!(units_of(&w, COPPER), copper - 1);
+            assert_eq!(units_of(&w, TIN), 0);
+        }
+    }
+
+    #[test]
+    fn an_alloy_short_of_one_input_waits_and_takes_nothing() {
+        for (there, missing) in [(COPPER, TIN), (TIN, COPPER)] {
+            let mut w = testkit::hall();
+            let index = alloy(BRONZE);
+            let p = ordering(&mut w, 10, WorkshopKind::Smelter, index);
+            w.drop_goods(at(2, 3), there, 3);
+            crafter(&mut w, 5, 5, 0);
+            run(&mut w, 300);
+            assert_eq!(w.piles[&at(2, 3)].amount, 3);
+            assert_eq!(w.piles[&at(2, 3)].reserved, 0);
+            assert_eq!(w.line_wait(p, index), Some(Wait::NoInput(missing)));
+            w.drop_goods(at(30, 8), missing, 1);
+            run(&mut w, 1000);
+            assert_eq!(units_of(&w, BRONZE), 2);
+        }
+    }
+
+    /// The waiting order neither keeps its bench from the next line nor
+    /// keeps another bench off the bar it lacks a partner for.
+    #[test]
+    fn an_order_waiting_for_its_second_input_holds_nothing_back() {
+        let mut w = testkit::hall();
+        let smelter = ordering(&mut w, 10, WorkshopKind::Smelter, alloy(BRONZE));
+        w.queue_add(smelter, 0, 1);
+        ordering(&mut w, 20, WorkshopKind::Forge, helm(COPPER));
+        w.drop_goods(at(2, 3), material::ORE, 2);
+        w.drop_goods(at(30, 8), COPPER, 1);
+        crafter(&mut w, 5, 5, 0);
+        crafter(&mut w, 25, 5, 0);
+        run(&mut w, 2000);
+        assert_eq!(helms(&w), vec![COPPER]);
+        assert_eq!(units_of(&w, material::METAL), 1);
+    }
+
+    /// A bench with one bar on it and the other on its way.
+    fn halfway() -> (World, Pos) {
+        let mut w = testkit::hall();
+        let p = ordering(&mut w, 10, WorkshopKind::Smelter, alloy(BRONZE));
+        w.drop_goods(at(8, 5), COPPER, 1);
+        w.drop_goods(at(30, 8), TIN, 1);
+        crafter(&mut w, 5, 5, 0);
+        step_until(&mut w, |w| {
+            let carried = w
+                .citizens
+                .iter()
+                .filter_map(|(_, c)| c.craft.and_then(|k| k.fetch))
+                .any(|f| f.material == TIN && f.carrying);
+            w.workshops[&p].held == 1 && carried
+        });
+        (w, p)
+    }
+
+    #[test]
+    fn a_cancelled_alloy_gives_both_inputs_back() {
+        let (mut w, p) = halfway();
+        w.queue_remove(p, 0);
+        run(&mut w, 300);
+        assert_eq!(w.workshops[&p].held, 0);
+        for m in [COPPER, TIN] {
+            let lying = w.piles.values().filter(|pile| pile.material == m);
+            assert_eq!(
+                lying
+                    .map(|pile| (pile.amount, pile.reserved))
+                    .collect::<Vec<_>>(),
+                vec![(1, 0)]
+            );
+        }
+    }
+
+    #[test]
+    fn a_save_halfway_through_an_alloy_loads_and_finishes_it() {
+        let (w, _) = halfway();
+        let mut w = World::load_bytes(&w.save_bytes()).expect("loads");
+        run(&mut w, 1000);
+        assert_eq!(units_of(&w, BRONZE), 2);
+        assert_eq!((units_of(&w, COPPER), units_of(&w, TIN)), (0, 0));
+    }
+
+    #[test]
+    fn an_order_for_one_metal_waits_for_it_and_uses_no_other() {
+        let mut w = testkit::hall();
+        let index = helm(material::IRON_BAR);
+        let p = ordering(&mut w, 10, WorkshopKind::Forge, index);
+        w.drop_goods(at(2, 3), TIN, 4);
+        crafter(&mut w, 5, 5, 0);
+        run(&mut w, 500);
+        assert!(helms(&w).is_empty());
+        assert_eq!(
+            w.line_wait(p, index),
+            Some(Wait::NoInput(material::IRON_BAR))
+        );
+        w.drop_goods(at(30, 8), material::IRON_BAR, 1);
+        run(&mut w, 1000);
+        assert_eq!(helms(&w), vec![material::IRON_BAR]);
+        assert_eq!(units_of(&w, TIN), 4);
+    }
+
+    #[test]
+    fn a_keep_of_one_metal_counts_only_that_metal() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        shop(&mut w, p, WorkshopKind::Forge);
+        w.drop_goods(at(2, 3), TIN, 1);
+        w.drop_goods(at(30, 8), material::IRON_BAR, 1);
+        crafter(&mut w, 5, 5, 0);
+        w.queue_add(p, helm(TIN), 1);
+        run(&mut w, 1000);
+        assert_eq!(helms(&w), vec![TIN]);
+        w.keep_set(p, helm(material::IRON_BAR), 1);
+        run(&mut w, 1000);
+        let mut made = helms(&w);
+        made.sort_unstable();
+        assert_eq!(made, vec![TIN, material::IRON_BAR]);
+    }
+
+    #[test]
+    fn a_keep_of_an_alloy_is_not_met_by_other_bars() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        shop(&mut w, p, WorkshopKind::Smelter);
+        w.drop_goods(at(20, 8), material::IRON_BAR, 9);
+        w.drop_goods(at(2, 3), COPPER, 1);
+        w.drop_goods(at(30, 8), TIN, 1);
+        crafter(&mut w, 5, 5, 0);
+        w.keep_set(p, alloy(BRONZE), 2);
+        assert_eq!(w.line_have(p, alloy(BRONZE)), 0);
+        run(&mut w, 1000);
+        assert_eq!(units_of(&w, BRONZE), 2);
+        assert_eq!(w.line_have(p, alloy(BRONZE)), 2);
+        assert_eq!(w.line_have(p, 0), 11);
+    }
+
+    #[test]
+    fn metal_switched_off_stops_an_order_for_a_named_metal() {
+        let mut w = testkit::hall();
+        let index = helm(TIN);
+        let p = ordering(&mut w, 10, WorkshopKind::Forge, index);
+        w.drop_goods(at(2, 3), TIN, 1);
+        w.workshops
+            .get_mut(&p)
+            .unwrap()
+            .refused
+            .insert(material::METAL);
+        crafter(&mut w, 5, 5, 0);
+        run(&mut w, 500);
+        assert!(helms(&w).is_empty());
+        assert_eq!(w.line_wait(p, index), Some(Wait::Refused(TIN)));
+    }
+
     fn want(input: MaterialId, held_as: MaterialId, left: u16, kinds: usize) -> Want {
         Want {
             input,
@@ -3615,6 +4193,7 @@ mod tests {
             kinds,
             have: Vec::new(),
             refused: BTreeSet::new(),
+            pair: Vec::new(),
         }
     }
 

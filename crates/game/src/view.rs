@@ -106,6 +106,8 @@ pub(crate) struct View {
     pub(crate) write_medium: sim::Medium,
     /// The workshop page lists every crafter to allow.
     pub(crate) choose_workers: bool,
+    /// The metal a forge order will name, none for any.
+    pub(crate) order_metals: std::collections::BTreeMap<usize, sim::MaterialId>,
     /// The next bridge or trap clicked is linked to the lever on the page.
     pub(crate) lever_link: bool,
     /// Category whose tools the toolbar shows.
@@ -619,6 +621,13 @@ impl View {
                 self.site_page = Some(hud::SitePage::Workshop(at));
                 if edit == ShopEdit::ChooseWorkers {
                     self.choose_workers = !self.choose_workers;
+                }
+                if let ShopEdit::Metal(base, metal) = edit {
+                    let base = usize::from(base);
+                    match metal {
+                        Some(m) => self.order_metals.insert(base, m),
+                        None => self.order_metals.remove(&base),
+                    };
                 }
                 if edit == ShopEdit::NextMedium {
                     self.write_medium = match self.write_medium {

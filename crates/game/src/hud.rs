@@ -851,7 +851,7 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
         }
         (Some(&piece), Some(shop)) => {
             let recipe = shop.recipe();
-            let recipes = shop.kind.recipes().len();
+            let recipes = shop.kind.base_recipes();
             let product = product_text(recipe);
             let (_, kept) = product.split_once(' ').expect("count then name");
             s += &format!(
@@ -859,7 +859,10 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
                 piece_name(Piece::Furniture(piece)),
                 recipe_text(&product, recipe),
                 if recipes > 1 {
-                    format!(" (recipe {} of {recipes})", shop.recipe + 1)
+                    format!(
+                        " (recipe {} of {recipes})",
+                        shop.kind.base_of(usize::from(shop.recipe)) + 1
+                    )
                 } else {
                     String::new()
                 },

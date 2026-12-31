@@ -67,7 +67,7 @@ pub fn tier(material: MaterialId) -> u16 {
     match material {
         m::WOOD | m::LEATHER | m::CLOTH => 1,
         m::SILVER | m::GOLD | m::COPPER_BAR | m::TIN_BAR => 2,
-        m::METAL | m::IRON_BAR => 3,
+        m::METAL | m::IRON_BAR | m::BRONZE_BAR => 3,
         m::MYTHRIL => 5,
         _ => 1,
     }
@@ -156,6 +156,7 @@ pub fn gear_word(material: MaterialId) -> &'static str {
         m::COPPER_BAR => "copper",
         m::TIN_BAR => "tin",
         m::IRON_BAR => "iron",
+        m::BRONZE_BAR => "bronze",
         m::MYTHRIL => "mythril",
         _ => "plain",
     }
