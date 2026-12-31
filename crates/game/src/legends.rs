@@ -1211,8 +1211,7 @@ fn unfiltered<'a>(page: Page, names: &'a Names, known: &Known, filter: &Filter) 
                 .collect(),
         ),
         Page::Places => {
-            let mut rows: Vec<Row> = known
-                .colony
+            let mut rows: Vec<Row> = (known.colony || names.people.history.colony_founded())
                 .then(|| vec![link("The colony", Subject::Colony)])
                 .into_iter()
                 .collect();
@@ -2292,7 +2291,7 @@ mod tests {
     }
 
     #[test]
-    fn the_colony_is_a_place_only_in_play() {
+    fn the_colony_is_a_place_once_there_is_one() {
         let atlas = atlas();
         let names = names_of_atlas(&atlas);
         let mut state = State::default();

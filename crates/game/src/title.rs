@@ -560,7 +560,7 @@ fn click(
             }
             Err(e) => say(format!("Could not open the world: {e}")),
         },
-        Choice::History(dir, from) => match worlds::read(&dir) {
+        Choice::History(dir, from) => match worlds::read_as_played(&dir) {
             Ok(atlas) => {
                 commands.insert_resource(legends::Reading::new(atlas, from));
                 next.set(Screen::Legends);

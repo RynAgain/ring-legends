@@ -56,6 +56,25 @@ pub fn read(dir: &Path) -> Result<Atlas, String> {
     Atlas::load_bytes(&bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// The world as the most recently played colony left it, or as it was made
+/// if it holds no save this version can read.
+pub fn read_as_played(dir: &Path) -> Result<Atlas, String> {
+    let mut atlas = read(dir)?;
+    let newest = saves::list(dir)
+        .into_iter()
+        .find_map(|s| saves::read(dir, &s.name).ok());
+    if let Some(world) = newest {
+        let map = world.world_map();
+        atlas.people = world.people().clone();
+        atlas.settlements.clone_from(&map.settlements);
+        atlas.factions.clone_from(&map.factions);
+        atlas.relations = map.relations.clone();
+        atlas.roads.clone_from(&map.roads);
+        atlas.claim_territory();
+    }
+    Ok(atlas)
+}
+
 fn known(dir: PathBuf, name: String, has_map: bool) -> Option<Known> {
     let saves = saves::list(&dir);
     let made = || {
@@ -173,6 +192,15 @@ mod tests {
         dir
     }
 
+    fn touch_back(dir: &Path, name: &str, ago: u64) {
+        let f = std::fs::File::options()
+            .write(true)
+            .open(saves::path(dir, name))
+            .unwrap();
+        f.set_modified(SystemTime::now() - Duration::from_secs(ago))
+            .unwrap();
+    }
+
     fn touch(dir: &Path, name: &str, ago: u64) {
         let f = std::fs::File::create(saves::path(dir, name)).unwrap();
         f.set_modified(SystemTime::now() - Duration::from_secs(ago))
@@ -189,6 +217,35 @@ mod tests {
         assert_eq!(second, root.join(format!("{} 2", atlas.name)));
         assert_eq!(read(&first), Ok(atlas));
         assert!(read(&root).unwrap_err().contains(WORLD_FILE));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_world_reads_as_its_newest_colony_left_it() {
+        let root = scratch("played");
+        let atlas = Atlas::generate(5, 65);
+        let dir = create(&root, &atlas).unwrap();
+        assert_eq!(read_as_played(&dir), Ok(atlas.clone()), "no colony yet");
+
+        let site = crate::site::start(&atlas);
+        let plan = crate::founding::Plan::standard(&atlas.people, 3);
+        let mut old = crate::site_sim(&atlas, site, crate::AREA, &plan);
+        saves::write(&dir, "old", &old.world).unwrap();
+        for _ in 0..2 * sim::DAY_TICKS {
+            old.world.step();
+        }
+        assert!(old.world.people().history.len() > atlas.people.history.len());
+        saves::write(&dir, "new", &old.world).unwrap();
+        touch_back(&dir, "old", 60);
+        let played = read_as_played(&dir).unwrap();
+        assert_eq!(&played.people, old.world.people());
+        assert!(played.people.history.colony_founded());
+        assert_eq!(played.settlements, old.world.world_map().settlements);
+        assert_eq!(played.factions, old.world.world_map().factions);
+        assert_eq!(read(&dir), Ok(atlas), "the world file is left as made");
+
+        touch(&dir, "broken", 0);
+        assert_eq!(read_as_played(&dir), Ok(played), "a save too old to read");
         let _ = std::fs::remove_dir_all(&root);
     }
 
