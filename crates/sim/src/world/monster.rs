@@ -1929,4 +1929,52 @@ mod tests {
         }
         assert_eq!(next, rng.next_u64(), "one heading and three turns drawn");
     }
+
+    #[test]
+    fn a_monster_is_made_of_what_its_kind_and_name_say() {
+        let mut w = testkit::hall();
+        let at = Pos::new(11, 3, Z);
+        w.put_beast_for_tests(at);
+        w.put_beast_for_tests(at);
+        let made = w.monsters.list[1].clone();
+        assert_eq!(made.breed, MonsterBreed::Megabeast(1), "the new lore beast");
+
+        w.people.lore.beasts[1].kind = BeastKind::Roc;
+        assert_eq!(w.monster_stuff(&made), Stuff::Feather);
+
+        let odd = (0..)
+            .map(|i| format!("Ish{i}"))
+            .find(|n| stuff_of(0, Source::Forgotten(n)).is_mythical())
+            .expect("some are");
+        let f = Monster::new(MonsterBreed::Forgotten, odd.clone(), at, 0);
+        assert_eq!(w.monster_stuff(&f), stuff_of(0, Source::Forgotten(&odd)));
+    }
+
+    #[test]
+    fn a_forgotten_beast_wakes_in_time_in_an_opened_cavern() {
+        let mut w = testkit::hall();
+        let floor = Tile::new(material::CAVERN_FLOORS[0], Shape::Floor);
+        w.map.set(Pos::new(20, 8, Z), floor);
+        w.caverns_found[0] = true;
+        for tick in 0..100 {
+            w.tick = tick;
+            w.wake_forgotten_beast();
+        }
+        assert_eq!(w.monsters.list.len(), 1, "one a year");
+        assert_eq!(w.monsters.list[0].breed, MonsterBreed::Forgotten);
+        assert_eq!(w.monsters.list[0].pos, Pos::new(20, 8, Z));
+    }
+
+    #[test]
+    fn the_moment_the_deep_is_broken_decides_which_demon_comes_up() {
+        let names: std::collections::BTreeSet<String> = (0..64)
+            .map(|tick| {
+                let mut w = testkit::hall();
+                w.tick = tick;
+                w.wake_demon(Pos::new(11, 3, Z));
+                w.monsters.list[0].name.clone()
+            })
+            .collect();
+        assert!(names.len() > 48, "{}", names.len());
+    }
 }

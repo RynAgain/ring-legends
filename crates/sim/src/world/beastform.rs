@@ -545,4 +545,100 @@ mod tests {
         assert_eq!(Stuff::Fire.def().fire, 150);
         assert_eq!(Stuff::Fire.def().attack, Some(MonsterAttack::Fire));
     }
+
+    /// Blades do badly against every odd stuff but soft gold, as the words
+    /// on the beast say.
+    #[test]
+    fn a_blade_is_turned_by_every_hard_or_shifting_body_but_gold() {
+        use Stuff::*;
+        for stuff in [Scale, Iron, Obsidian, Ice, Salt, Mist, Smoke, Shadow, Blood] {
+            assert!(stuff.def().edge < 0, "{stuff:?}");
+        }
+        let gold = Gold.def();
+        assert!(gold.edge > 0 && gold.blunt < 0, "gold takes a blade");
+    }
+
+    #[test]
+    fn each_kind_of_beast_has_its_own_heads_wings_and_tail() {
+        let n: u16 = 400;
+        let seen = |forms: Vec<Form>| {
+            let winged = forms.iter().filter(|f| f.wings == 2).count();
+            let tailed = forms.iter().filter(|f| f.tail.is_some()).count();
+            let least = forms.iter().map(|f| f.heads).min().unwrap();
+            let most = forms.iter().map(|f| f.heads).max().unwrap();
+            (winged, tailed, (least, most))
+        };
+        let of = |kind| {
+            seen(
+                (0..n)
+                    .map(|i| form_of(SEED, Source::Lore(i, kind)))
+                    .collect(),
+            )
+        };
+        let n = usize::from(n);
+        let some_tails = |tailed: usize| tailed > n / 2 && tailed < n;
+
+        let (winged, tailed, heads) = of(BeastKind::Hydra);
+        assert_eq!((winged, heads), (0, (3, 7)));
+        assert!(some_tails(tailed));
+        let (winged, tailed, heads) = of(BeastKind::Giant);
+        assert_eq!((winged, tailed, heads), (0, 0, (1, 1)));
+        let (winged, tailed, heads) = of(BeastKind::Titan);
+        assert_eq!((winged, heads), (0, (1, 1)));
+        assert!(some_tails(tailed));
+        let (winged, _, heads) = of(BeastKind::Roc);
+        assert_eq!((winged, heads), (n, (1, 1)));
+        let (wyrms, _, heads) = of(BeastKind::Wyrm);
+        assert!(wyrms > n / 2 && wyrms < n, "{wyrms}");
+        assert_eq!(heads, (1, 1));
+        let (demons, _, heads) = of(BeastKind::Demon);
+        assert!(demons > n / 4 && demons < n / 2 + n / 20, "{demons}");
+        assert_eq!(heads, (1, 1));
+
+        let names: Vec<String> = (0..n).map(|i| format!("Ish{i}")).collect();
+        let (winged, tailed, heads) = seen(
+            names
+                .iter()
+                .map(|s| form_of(SEED, Source::Forgotten(s)))
+                .collect(),
+        );
+        assert!(winged > n / 5 && winged < n * 2 / 5, "{winged}");
+        assert!(some_tails(tailed));
+        assert_eq!(heads, (1, 3));
+    }
+
+    /// A body is not saved: it is worked out afresh from the seed and the
+    /// beast. A change here would reshape the beasts of every saved world.
+    #[test]
+    fn a_beast_keeps_its_body_from_one_version_to_the_next() {
+        let show = |source| {
+            let f = form_of(SEED, source);
+            format!(
+                "{:?} {} {} {} / {} / {} / {:?} / {:?}",
+                f.stuff, f.heads, f.wings, f.colour, f.build, f.eyes, f.crest, f.tail
+            )
+        };
+        let got = [
+            show(Source::Lore(0, BeastKind::Hydra)),
+            show(Source::Lore(3, BeastKind::Wyrm)),
+            show(Source::Lore(7, BeastKind::Titan)),
+            show(Source::Forgotten("Ashvar, forgotten beast")),
+            show(Source::Forgotten("Ulm, forgotten beast")),
+            show(Source::Forgotten("Ongrel, forgotten beast")),
+            show(Source::Demon("Zul of the deep")),
+            show(Source::Demon("Vek of the deep")),
+        ];
+        assert_eq!(got.join("\n"), GOLDEN.join("\n"));
+    }
+
+    const GOLDEN: [&str; 8] = [
+        "Scale 4 0 green / hunched / eyes the colour of old milk / Some(\"a crown of antlers\") / None",
+        "Scale 1 2 green / gaunt / slitted eyes that never close / Some(\"a crest of bone\") / Some(\"a lashing tail\")",
+        "Bone 1 0 ivory / sinuous / eyes like coals / None / Some(\"a barbed tail\")",
+        "Blood 3 0 dark red / massive / eyes that burn yellow / Some(\"a crest of bone\") / Some(\"a barbed tail\")",
+        "Obsidian 1 0 red-veined / hunched / eyes the colour of old milk / Some(\"a crest of bone\") / Some(\"a long whipping tail\")",
+        "Blood 3 0 dark red / massive / eyes the colour of old milk / Some(\"a crown of antlers\") / Some(\"a barbed tail\")",
+        "Ice 1 2 blue-white / gaunt / a single huge unblinking eye / Some(\"a crest of bone\") / None",
+        "Mist 1 0 shifting / hunched / eyes the colour of old milk / Some(\"a crest of bone\") / Some(\"a lashing tail\")",
+    ];
 }
