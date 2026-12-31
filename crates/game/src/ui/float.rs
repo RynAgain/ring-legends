@@ -244,10 +244,19 @@ pub(crate) fn drag(
     }
 }
 
-/// Keeps the map from taking a click or wheel that lands on the window.
+/// Keeps the map from taking a click or wheel that lands on the window,
+/// or on the frame of the hub's panel or the inspector's.
+#[allow(clippy::type_complexity)]
 pub(crate) fn block_map(
     pos: Res<FloatPos>,
-    window: Query<&Hovered, With<FloatWindow>>,
+    window: Query<
+        &Hovered,
+        Or<(
+            With<FloatWindow>,
+            With<crate::SidePanel>,
+            With<crate::CardPanel>,
+        )>,
+    >,
     mut view: ResMut<View>,
 ) {
     if pos.grab.is_some() || window.iter().any(|w| w.get()) {

@@ -34,7 +34,7 @@ pub(crate) const HELP_WIDTH: f32 = 860.0;
 pub(crate) const HELP_MARGIN: f32 = 40.0;
 pub(crate) const HELP_PAD: f32 = 14.0;
 /// Smallest a list is cut to, however little room is left.
-const LEAST_LIST: f32 = 60.0;
+pub(crate) const LEAST_LIST: f32 = 60.0;
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub(crate) struct Rect {

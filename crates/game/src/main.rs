@@ -198,6 +198,7 @@ fn game(app: &mut App) {
                 ui::float::block_map
                     .after(ui::float::drag)
                     .after(ui_buttons)
+                    .before(camera_controls)
                     .before(pointer),
                 ui::float::panel,
                 suggest::stamp_menu

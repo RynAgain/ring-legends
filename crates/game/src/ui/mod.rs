@@ -23,3 +23,5 @@ pub(crate) use page::*;
 mod fit_chrome_tests;
 #[cfg(test)]
 mod fit_tests;
+#[cfg(test)]
+mod scroll_layout_tests;

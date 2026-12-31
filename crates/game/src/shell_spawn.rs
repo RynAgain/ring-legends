@@ -881,6 +881,8 @@ pub(crate) fn spawn_card(commands: &mut Commands) -> Entity {
         Node {
             width: Val::Percent(100.0),
             padding: UiRect::all(Val::Px(12.0)),
+            // The same for the column: the alerts and Fix row take their room.
+            min_height: Val::Px(0.0),
             display: Display::None,
             ..default()
         },
@@ -894,7 +896,7 @@ pub(crate) fn spawn_card(commands: &mut Commands) -> Entity {
     );
     commands
         .entity(lists.wrapper)
-        .insert((BackgroundColor(PANEL), CardPanel));
+        .insert((BackgroundColor(PANEL), Hovered::default(), CardPanel));
     lists.wrapper
 }
 
@@ -1516,6 +1518,8 @@ pub(crate) fn spawn_panels(commands: &mut Commands) {
         commands,
         Node {
             width: Val::Percent(100.0),
+            // Lets the frame's cap squeeze the list, else it hangs out below.
+            min_height: Val::Px(ui::shell::LEAST_LIST),
             ..default()
         },
         Node {
@@ -1559,8 +1563,8 @@ pub(crate) fn spawn_panels(commands: &mut Commands) {
                 ..default()
             },
             BackgroundColor(PANEL),
-            SidePanel,
             Hovered::default(),
+            SidePanel,
         ))
         .add_child(header)
         .id();
