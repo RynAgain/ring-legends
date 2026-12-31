@@ -1795,7 +1795,7 @@ pub(super) mod tests {
             for &p in &ids {
                 aged(&mut w, p, folk, age);
             }
-            for day in 0..240u64 {
+            for day in 0..3 * crate::DAYS_PER_YEAR {
                 w.tick = 1 + day * crate::DAY_TICKS;
                 w.pass_day();
             }

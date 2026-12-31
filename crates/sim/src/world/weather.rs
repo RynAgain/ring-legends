@@ -441,7 +441,8 @@ mod tests {
     #[test]
     fn degrees_follow_the_season_and_the_day() {
         let mut w = climate_world(10, 100);
-        let temps: Vec<i32> = (0..80)
+        let temps: Vec<i32> = (0..crate::DAYS_PER_YEAR)
+            .step_by(2)
             .map(|d| {
                 w.tick = d * DAY_TICKS;
                 w.temperature().unwrap()
@@ -450,10 +451,10 @@ mod tests {
         assert_eq!(
             temps,
             [
-                14, 14, 12, 9, 6, 7, 11, 14, 6, 9, 13, 9, 10, 6, 14, 7, 10, 7, 8, 6, 18, 23, 20,
-                19, 23, 17, 24, 19, 23, 18, 17, 20, 24, 16, 24, 24, 20, 18, 16, 21, 9, 9, 13, 7, 6,
-                9, 14, 14, 7, 7, 10, 12, 6, 8, 10, 11, 9, 9, 13, 13, -3, 1, -4, -3, -5, 1, -3, -4,
-                -5, -6, -2, -6, -4, 0, -6, -4, -6, 1, -4, -6
+                14, 12, 6, 11, 6, 13, 10, 14, 10, 8, 8, 10, 13, 14, 13, 7, 14, 14, 10, 6, 19, 23,
+                16, 24, 17, 20, 16, 20, 19, 23, 19, 18, 17, 19, 17, 20, 18, 16, 16, 18, 6, 10, 13,
+                7, 9, 9, 9, 9, 12, 12, 11, 6, 13, 13, 9, 7, 8, 12, 10, 12, -4, 1, -3, -2, -2, -1,
+                0, -6, -3, -4, -4, -5, -3, -3, -3, -5, -2, -4, -5, 0
             ]
         );
     }
@@ -462,16 +463,16 @@ mod tests {
     fn the_weather_of_a_day_is_drawn_from_the_climate() {
         let mut w = climate_world(10, 100);
         assert_eq!(
-            letters(&mut w, 80),
-            "crcrcctcctrcccccccrccrccrcrcrcrctrccrrtrtrrrrcccrcrrrctccccrsrsssrcccssssccsccss"
+            letters(&mut w, 160),
+            "crcrcctcctrcccccccrccrccrcrcrcrctrccrrtrtrrrrcccrcrrrctccccrrrrtrrcccrtrtccrccrrcrctrcccrccrrrtcrcrctrrcrcrrccrrrrrrcrcrcsrscsssssstcsssccscsssssssscssccccccssc"
         );
         let mut w = climate_world(-5, 50);
         assert_eq!(
-            letters(&mut w, 80),
-            "cccsccsccccccccccccccrccrccccccccrcccctrccssccccccscccccccccsscscscccssccccccccs"
+            letters(&mut w, 160),
+            "cccsccsccccccccccccccsccsccccccccsccccssccrrccccccrcccccccccrrctcrcccrtccccccccrcsccccccsccscsccscscccsccccsccscsccscccscscscsscscsscccccccccssscscsccsccccccscc"
         );
         let mut w = climate_world(10, 0);
-        assert!(letters(&mut w, 80).chars().all(|c| c == 'c'));
+        assert!(letters(&mut w, 160).chars().all(|c| c == 'c'));
     }
 
     #[test]
