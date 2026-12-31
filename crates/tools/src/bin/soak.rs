@@ -1777,20 +1777,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
             .iter()
             .filter(|e| matches!(e, Event::Hauled { .. }))
             .count() as u64;
-        let raised: Vec<_> = world
-            .events()
-            .iter()
-            .filter_map(|e| match e {
-                Event::PetitionRaised { party, .. } => Some(*party),
-                _ => None,
-            })
-            .collect();
-        for party in raised {
-            world.submit(Command::AnswerPetition {
-                party,
-                accept: true,
-            });
-        }
+        fort_stress::admit(&mut world);
         for e in world.events() {
             match e {
                 Event::NeedMet { .. } => met += 1,

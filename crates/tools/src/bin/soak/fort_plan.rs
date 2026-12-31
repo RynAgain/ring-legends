@@ -4,7 +4,7 @@
 //! colonists get building the phases one after another.
 
 use super::Args;
-use super::fort_stress::{MONTH_TICKS, embark};
+use super::fort_stress::{MONTH_TICKS, admit, embark};
 use sim::fortplan::{self, Order, Phase};
 use sim::{Command, Event, Furniture, Pos, Preset, Shape, World, material};
 use std::collections::BTreeMap;
@@ -367,6 +367,7 @@ pub fn build(seed: u64, args: &Args) -> Build {
             out.loose = out.loose.max(loose);
         }
         world.step();
+        admit(&mut world);
         for e in world.events() {
             match e {
                 Event::CitizenDied { .. } => out.deaths += 1,

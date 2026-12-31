@@ -262,6 +262,25 @@ pub fn embark(seed: u64, args: &Args) -> (World, i32) {
     (world, levels)
 }
 
+/// Says yes to everyone who asked to join this tick; the auto fort leaves
+/// that to the player, and with no answer nobody ever joins.
+pub fn admit(world: &mut World) {
+    let asked: Vec<_> = world
+        .events()
+        .iter()
+        .filter_map(|e| match e {
+            Event::PetitionRaised { party, .. } => Some(*party),
+            _ => None,
+        })
+        .collect();
+    for party in asked {
+        world.submit(Command::AnswerPetition {
+            party,
+            accept: true,
+        });
+    }
+}
+
 /// What the events of the run add up to so far.
 #[derive(Default)]
 struct Tally {
@@ -362,6 +381,7 @@ pub fn run(seed: u64, args: &Args) -> Outcome {
         let clock = Clock::now(true);
         world.step();
         let us = clock.elapsed_us();
+        admit(&mut world);
         month_times.push(us);
         all_times.push(us);
         for e in world.events() {
@@ -643,5 +663,35 @@ mod tests {
         let (world, levels) = embark(1, &args);
         assert_eq!(world.citizens().len(), 7);
         assert!(levels >= 2 * sim::CHUNK);
+    }
+    #[test]
+    fn a_family_that_asks_is_let_in() {
+        let args = Args {
+            years: 0,
+            founders: 7,
+            depth: 2,
+            world_size: sim::ATLAS_SIZES[0],
+            ..super::super::base_args()
+        };
+        for answered in [false, true] {
+            let (mut world, _) = embark(1, &args);
+            let map = world.world_map();
+            let (town, adult, route) = (0..map.settlements.len() as sim::SettlementId)
+                .find_map(|t| {
+                    let s = &map.settlements[usize::from(t)];
+                    let route = map.route((s.x, s.y), map.site)?;
+                    let adult = *world.people().adults_at(sim::Home::Town(t)).first()?;
+                    Some((t, adult, route))
+                })
+                .expect("a town with a way here");
+            let party = sim::Party::new(500, sim::Purpose::Migrants, vec![adult], town, route, map);
+            let at = world.citizens().iter().next().expect("founders").1.pos;
+            world.ask_for_tests(party, at);
+            if answered {
+                admit(&mut world);
+            }
+            world.step();
+            assert_eq!(world.citizens().len(), 7 + usize::from(answered));
+        }
     }
 }
