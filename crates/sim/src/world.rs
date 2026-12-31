@@ -99,6 +99,7 @@ mod traps;
 mod travel;
 mod treaties;
 mod trees;
+mod treewait;
 mod visitors;
 mod war;
 mod water;
@@ -881,6 +882,12 @@ pub struct World {
     people: Register,
     /// The world beyond the edge; empty for test colonies.
     world_map: WorldMap,
+    // New fields go last: older saves are read by appending them empty.
+    /// Farm plots waiting for the tree on their tile to be down.
+    planned_farms: BTreeSet<Pos>,
+    /// Trees an order marked for felling, not the player; see
+    /// `treewait`.
+    order_marks: BTreeSet<Pos>,
 }
 
 impl World {
@@ -1013,6 +1020,8 @@ impl World {
             stay: None,
             people: Register::default(),
             world_map: WorldMap::default(),
+            planned_farms: BTreeSet::new(),
+            order_marks: BTreeSet::new(),
         }
     }
 
@@ -1559,6 +1568,7 @@ impl World {
             Command::ResetFortPlan => self.reset_fort_plan(),
             Command::MarkDefence { closed, metal, on } => self.mark_defence(&closed, &metal, on),
         }
+        self.release_tree_marks();
     }
 
     /// Changes whenever a job is added, removed, reprioritised or turned
@@ -1677,11 +1687,19 @@ impl World {
         self.cancel_sites(area);
         self.cancel_stairwells(area);
         for p in area.positions() {
+            if let Some(at) = self.waiting_bench_over(p) {
+                self.planned_sites.remove(&at);
+                self.wished.remove(&at);
+                self.rooms_version += 1;
+            }
             if self.planned_sites.remove(&p).is_some() {
                 self.rooms_version += 1;
             }
             self.wished.remove(&p);
             self.planned_roofs.remove(&p);
+            if self.planned_farms.remove(&p) {
+                self.farms_version += 1;
+            }
             let Some(job_id) = self.job_at.remove(&p) else {
                 continue;
             };
@@ -2546,7 +2564,7 @@ impl World {
             .iter()
             .find(|&(&p, choices)| {
                 !self.job_at.contains_key(&p)
-                    && !self.trees.contains_key(&p)
+                    && self.trees_in_way(p, choices[0]).is_empty()
                     && !self.bench_waits_for_dig(p, choices)
                     && !self.raised_waits(p)
             })
@@ -3428,6 +3446,12 @@ impl World {
         }
         for &p in &self.planned_roofs {
             h.pos(p);
+        }
+        for set in [&self.planned_farms, &self.order_marks] {
+            h.write(set.len() as u64);
+            for &p in set {
+                h.pos(p);
+            }
         }
         for (&p, &m) in &self.wished {
             h.pos(p);

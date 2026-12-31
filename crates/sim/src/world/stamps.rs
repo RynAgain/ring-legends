@@ -104,7 +104,7 @@ impl World {
             }
             if stamp.stacks() && cell.floor && cell.wall {
                 // Waits for its floor.
-                if let Some(m) = material {
+                if let Some(m) = material.filter(|_| structural(choices[0])) {
                     self.wished.insert(*p, m);
                 }
                 self.planned_sites.insert(*p, choices);
@@ -170,9 +170,9 @@ impl World {
                 }
             }
         }
-        // The only trees a stamp fells: those its own walls and doors go on.
+        // The trees under its own walls, doors and furniture.
         for &p in plan.fells() {
-            self.mark_trees(Area::single(p), true);
+            self.order_mark(p);
         }
         self.planned_roofs.extend(plan.roofs().iter().copied());
         if let Some(m) = material {
@@ -265,9 +265,17 @@ impl World {
                 .collect();
             self.planned_roofs.retain(|p| open.contains(p));
             self.prune_wished();
+            let treed: Vec<Pos> = open.iter().filter_map(|&p| self.tree_base_at(p)).collect();
+            for base in treed {
+                self.order_mark(base);
+            }
             let ready: Vec<Pos> = open
                 .into_iter()
-                .filter(|&p| self.floor_held(p) && !self.unfinished_below(p))
+                .filter(|&p| {
+                    self.floor_held(p)
+                        && !self.unfinished_below(p)
+                        && self.tree_base_at(p).is_none()
+                })
                 .collect();
             if ready.is_empty() {
                 break;
@@ -291,7 +299,7 @@ impl World {
             .iter()
             .filter(|&(&p, _)| {
                 !self.job_at.contains_key(&p)
-                    && !self.trees.contains_key(&p)
+                    && self.tree_base_at(p).is_none()
                     && self.wall_pending(p)
                     && self.map.get(p).is_some_and(|t| t.shape() == Shape::Floor)
                     && !self.raised_waits(p)
@@ -324,19 +332,29 @@ impl World {
     /// A site for the first of `choices` that fits at `p`, or all of them
     /// kept for when the dig there is done or the tree there is down.
     fn plan_pieces(&mut self, p: Pos, choices: Vec<Piece>, material: Option<MaterialId>) {
-        if self.job_at.contains_key(&p)
-            || self.trees.contains_key(&p)
-            || self.bench_waits_for_dig(p, &choices)
-        {
-            if let Some(m) = material {
-                self.wished.insert(p, m);
-            }
-            if self.planned_sites.insert(p, choices).is_none() {
-                self.rooms_version += 1;
-            }
-            return;
+        let material = material.filter(|_| structural(choices[0]));
+        if self.job_at.contains_key(&p) || self.bench_waits_for_dig(p, &choices) {
+            self.keep_planned(p, choices, material);
+        } else {
+            self.order_site(p, &choices, material);
         }
-        self.site_first_fit(p, &choices, material);
+    }
+
+    /// Keeps `choices` to site later and marks the trees in the way.
+    pub(super) fn keep_planned(
+        &mut self,
+        p: Pos,
+        choices: Vec<Piece>,
+        material: Option<MaterialId>,
+    ) {
+        for base in self.trees_in_way(p, choices[0]) {
+            self.order_mark(base);
+        }
+        if let Some(m) = material {
+            self.wished.insert(p, m);
+        }
+        self.planned_sites.insert(p, choices);
+        self.rooms_version += 1;
     }
 
     /// Whether the first choice is a bench with a tile still to be dug.
@@ -348,9 +366,14 @@ impl World {
         })
     }
 
-    fn site_first_fit(&mut self, p: Pos, choices: &[Piece], material: Option<MaterialId>) {
+    pub(super) fn site_first_fit(
+        &mut self,
+        p: Pos,
+        choices: &[Piece],
+        material: Option<MaterialId>,
+    ) {
         for &piece in choices {
-            self.add_site_of(p, piece, material.filter(|_| structural(piece)));
+            self.add_site_of(p, piece, material);
             if self.sites.contains_key(&p) {
                 break;
             }
@@ -369,7 +392,9 @@ impl World {
             .into_iter()
             .filter(|&q| {
                 self.planned_sites.get(&q).is_some_and(|c| {
-                    !self.bench_waits_for_dig(q, c) && (q == p || bench_kind(c).is_some())
+                    !self.bench_waits_for_dig(q, c)
+                        && self.trees_in_way(q, c[0]).is_empty()
+                        && (q == p || bench_kind(c).is_some())
                 })
             })
             .collect();

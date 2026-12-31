@@ -1016,12 +1016,15 @@ impl World {
 
     /// The work tile of the planned bench that will cover `p`, if any.
     pub(super) fn planned_bench_over(&self, p: Pos) -> Option<Pos> {
-        self.tiles_near(p).into_iter().find(|a| {
-            self.sites.get(a).is_some_and(|s| {
-                matches!(s.piece, crate::Piece::Furniture(f @ (Furniture::Workshop(_) | Furniture::Ballista))
-                    if f.footprint(*a).contains(&p))
+        self.tiles_near(p)
+            .into_iter()
+            .find(|a| {
+                self.sites.get(a).is_some_and(|s| {
+                    matches!(s.piece, crate::Piece::Furniture(f @ (Furniture::Workshop(_) | Furniture::Ballista))
+                        if f.footprint(*a).contains(&p))
+                })
             })
-        })
+            .or_else(|| self.waiting_bench_over(p))
     }
 
     pub(super) fn tiles_near(&self, p: Pos) -> Vec<Pos> {
@@ -1062,13 +1065,13 @@ impl World {
     fn bench_tile_misfit(&self, at: Pos, q: Pos) -> Option<&'static str> {
         if !self.site_ground(q, crate::Piece::Furniture(Furniture::Bed)) {
             Some("Needs bare floor")
-        } else if self.trees.contains_key(&q) {
-            Some("A tree is in the way")
-        } else if self.farms.contains_key(&q) {
+        } else if self.farms.contains_key(&q) || self.planned_farms.contains(&q) {
             Some("A farm plot is in the way")
         } else if self.furniture.contains_key(&q) || self.mechs.contains_key(&q) {
             Some("Something is built in the way")
-        } else if self.sites.contains_key(&q) || self.planned_bench_over(q).is_some_and(|a| a != at)
+        } else if self.sites.contains_key(&q)
+            || self.waits_on_tree_at(q)
+            || self.planned_bench_over(q).is_some_and(|a| a != at)
         {
             Some("A plan is in the way")
         } else {
@@ -2917,9 +2920,7 @@ mod tests {
                 feller: None,
             },
         );
-        assert_eq!(w.bench_misfit(p, kind), Some("A tree is in the way"));
-        w.plan(crate::Area::single(p), bench);
-        assert!(w.sites.is_empty(), "the refused plan matches the reason");
+        assert_eq!(w.bench_misfit(p, kind), None, "the order waits for it");
         w.trees.clear();
         w.farms.insert(at(9, 4), Default::default());
         assert_eq!(w.bench_misfit(p, kind), Some("A farm plot is in the way"));

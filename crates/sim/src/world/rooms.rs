@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{CitizenId, WorkshopKind, World};
-use crate::{Area, Id, Need, Pos, Shape};
+use crate::{Area, Id, Need, Piece, Pos, Shape};
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
@@ -352,8 +352,9 @@ impl World {
             let taken = self.furniture.contains_key(&at)
                 || self.mechs.contains_key(&at)
                 || self.sites.contains_key(&at)
-                || self.trees.contains_key(&at)
+                || !self.trees_in_way(at, Piece::Furniture(piece)).is_empty()
                 || self.farms.contains_key(&at)
+                || self.planned_farms.contains(&at)
                 || self.planned_bench_over(at).is_some();
             let fits = fits && room;
             if fits && !taken {
@@ -420,6 +421,18 @@ impl World {
             });
             if kind == ZoneKind::Warehouse {
                 self.set_stockpile(area, true);
+            }
+            // A pasture needs no clear ground.
+            if kind != ZoneKind::Pasture {
+                let trees: Vec<Pos> = self
+                    .trees
+                    .keys()
+                    .copied()
+                    .filter(|&p| area.contains(p))
+                    .collect();
+                for p in trees {
+                    self.order_mark(p);
+                }
             }
         }
         self.rooms_version += 1;

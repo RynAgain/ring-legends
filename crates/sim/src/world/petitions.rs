@@ -637,6 +637,10 @@ mod tests {
         defectors(&mut w);
         for version in [SAVE_VERSION - 1, SAVE_VERSION] {
             let mut bytes = w.save_bytes();
+            if version < SAVE_VERSION {
+                // Without the two empty sets an older save lacks.
+                bytes.truncate(bytes.len() - 2);
+            }
             bytes[4..8].copy_from_slice(&version.to_le_bytes());
             let loaded = World::load_bytes(&bytes).expect("loads");
             assert_eq!(loaded.petitions(), w.petitions());
@@ -646,6 +650,7 @@ mod tests {
         ask(&mut w);
         let id = w.petitions[0].party.id;
         let mut bytes = w.save_bytes();
+        bytes.truncate(bytes.len() - 2);
         bytes[4..8].copy_from_slice(&75u32.to_le_bytes());
         let mut loaded = World::load_bytes(&bytes).expect("loads");
         loaded.answer_petition(id, true);

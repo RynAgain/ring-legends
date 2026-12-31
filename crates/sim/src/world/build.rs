@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use super::climb::lift_of;
 use super::haul::Waiting;
+use super::treewait::footprint;
 use super::{
     CARRY, CitizenId, Furniture, ItemId, ItemKind, MAX_LIFT, MechKind, WorkshopKind, World,
 };
@@ -655,15 +656,23 @@ impl World {
     }
 
     pub(super) fn fits_site(&self, p: Pos, piece: Piece) -> bool {
+        self.fits_but_for_trees(p, piece)
+            && self
+                .tree_base_at(p)
+                .is_none_or(|base| piece == Piece::Floor && base != p)
+            && footprint(p, piece)
+                .iter()
+                .all(|&q| q == p || !self.trees.contains_key(&q))
+    }
+
+    fn fits_but_for_trees(&self, p: Pos, piece: Piece) -> bool {
         self.site_ground(p, piece)
             && self.slope_fits(p, piece)
             && !self.furniture.contains_key(&p)
             && !self.mechs.contains_key(&p)
             && !self.sites.contains_key(&p)
-            && self
-                .tree_base_at(p)
-                .is_none_or(|base| piece == Piece::Floor && base != p)
             && !self.farms.contains_key(&p)
+            && !self.planned_farms.contains(&p)
             && !self.dug_floor_ordered(p, piece)
             && self.planned_bench_over(p).is_none()
             && match piece {
@@ -726,9 +735,7 @@ impl World {
     /// Like [`add_site`](Self::add_site), with builders bringing only
     /// `material` when the piece can be made of it, else any.
     pub(super) fn add_site_of(&mut self, p: Pos, piece: Piece, material: Option<MaterialId>) {
-        let wet = piece != Piece::Furniture(Furniture::Well) || self.well_fits(p);
-        let held = piece != Piece::Floor || self.floor_held(p) || self.replacing.contains(&p);
-        if wet && held && self.fits_site(p, piece) {
+        if self.site_wet_and_held(p, piece) && self.fits_site(p, piece) {
             self.sites.insert(
                 p,
                 Site {
@@ -743,6 +750,23 @@ impl World {
             );
             self.rooms_version += 1;
         }
+    }
+
+    /// A well needs water under it, and a floor something to hold it.
+    fn site_wet_and_held(&self, p: Pos, piece: Piece) -> bool {
+        (piece != Piece::Furniture(Furniture::Well) || self.well_fits(p))
+            && (piece != Piece::Floor || self.floor_held(p) || self.replacing.contains(&p))
+    }
+
+    /// Whether `piece` could be sited at `p` with no tree anywhere.
+    pub(super) fn site_but_for_trees(&self, p: Pos, piece: Piece) -> bool {
+        self.site_wet_and_held(p, piece) && self.fits_but_for_trees(p, piece)
+    }
+
+    /// As [`site_but_for_trees`](Self::site_but_for_trees) for a floor
+    /// that only a waiting floor beside it would hold.
+    pub(super) fn floor_but_for_hold(&self, p: Pos) -> bool {
+        self.fits_but_for_trees(p, Piece::Floor)
     }
 
     /// The wall and floor tiles of the area that were planned to be swapped.
@@ -795,7 +819,7 @@ impl World {
             return;
         }
         for p in area.positions() {
-            self.add_site_of(p, piece, material);
+            self.order_site(p, &[piece], material);
         }
     }
 

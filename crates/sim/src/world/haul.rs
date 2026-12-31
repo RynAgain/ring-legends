@@ -207,12 +207,16 @@ impl World {
                     .get(p)
                     .is_some_and(|t| t.walkable() && t.revealed())
                     && !self.farms.contains_key(&p)
+                    && !self.planned_farms.contains(&p)
                     && self.stockpile.insert(p)
             } else {
                 self.stockpile.remove(&p)
             };
             if changed {
                 self.goods_version += 1;
+                if on {
+                    self.order_mark(p);
+                }
             }
         }
         if !on {

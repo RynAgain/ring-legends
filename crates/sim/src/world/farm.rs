@@ -329,6 +329,9 @@ impl World {
         };
         for p in area.positions() {
             if !on {
+                if self.planned_farms.remove(&p) {
+                    self.farms_version += 1;
+                }
                 self.drop_plot(p);
                 continue;
             }
@@ -338,11 +341,38 @@ impl World {
                 && !self.mechs.contains_key(&p)
                 && !self.sites.contains_key(&p)
                 && !self.planned_sites.contains_key(&p)
-                && !self.trees.contains_key(&p);
+                && !self.planned_farms.contains(&p)
+                && self.waiting_bench_over(p).is_none();
             if free && self.crop_for(p).is_some() {
-                self.farms.insert(p, Plot::default());
+                if self.trees.contains_key(&p) {
+                    self.planned_farms.insert(p);
+                    self.order_mark(p);
+                } else {
+                    self.farms.insert(p, Plot::default());
+                }
                 self.farms_version += 1;
             }
+        }
+    }
+
+    /// Farm plots waiting for the tree on their tile to be down.
+    pub fn planned_farms(&self) -> &std::collections::BTreeSet<Pos> {
+        &self.planned_farms
+    }
+
+    /// Makes the plot that waited for the tree at `p`, if the tile still
+    /// takes one.
+    pub(super) fn settle_planned_farm(&mut self, p: Pos) {
+        if !self.planned_farms.remove(&p) {
+            return;
+        }
+        self.farms_version += 1;
+        let free = !self.stockpile.contains(&p)
+            && !self.furniture.contains_key(&p)
+            && !self.mechs.contains_key(&p)
+            && !self.sites.contains_key(&p);
+        if free && self.crop_for(p).is_some() {
+            self.farms.insert(p, Plot::default());
         }
     }
 

@@ -234,9 +234,17 @@ impl World {
                     .iter()
                     .flat_map(|ph| ph.parts.iter())
                     .map(|part| {
-                        // A wall on a tree still counts against a spot.
+                        // Anything on a tree still counts against a spot.
                         let plan = self.plan_stamp(&part.stamp, part.anchor(at));
-                        plan.refused().len() + plan.fells().len()
+                        let on_trees = plan
+                            .steps()
+                            .iter()
+                            .filter(|(p, c)| {
+                                (c.wall || c.door || c.furniture.is_some())
+                                    && self.trees.contains_key(p)
+                            })
+                            .count();
+                        plan.refused().len() + on_trees
                     })
                     .sum();
                 let key = (refused, dx.abs() + dy.abs());

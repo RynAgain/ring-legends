@@ -77,12 +77,21 @@ impl World {
     ) {
         let wanted: BTreeSet<Pos> = spots.into_iter().collect();
         let mut todo: Vec<Pos> = wanted.iter().copied().collect();
+        // Floors over open air that wait for a tree, and those they would
+        // hold: kept as roofs until something holds them.
+        let mut waiting = BTreeSet::new();
         while let Some(p) = todo.pop() {
-            if self.sites.contains_key(&p) {
+            if self.sites.contains_key(&p) || waiting.contains(&p) {
                 continue;
             }
-            self.add_site_of(p, Piece::Floor, material);
-            if self.sites.contains_key(&p) {
+            let taken = if self.floor_waits_as_roof(p, &waiting) {
+                self.plan_waiting_roof(p, material);
+                waiting.insert(p);
+                true
+            } else {
+                self.order_site(p, &[Piece::Floor], material)
+            };
+            if taken {
                 todo.extend(
                     SIDES
                         .iter()
@@ -90,6 +99,35 @@ impl World {
                         .filter(|q| wanted.contains(q) && !self.sites.contains_key(q)),
                 );
             }
+        }
+    }
+
+    /// Whether the floor ordered at `p` in open air is through a tree, or
+    /// only held by such a floor in `waiting`.
+    fn floor_waits_as_roof(&self, p: Pos, waiting: &BTreeSet<Pos>) -> bool {
+        if self.map.get(p).is_none_or(|t| t.shape() != Shape::Open) {
+            return false;
+        }
+        let through = self.tree_base_at(p).is_some();
+        let held = self.floor_held(p);
+        let linked = SIDES
+            .iter()
+            .any(|&(dx, dy)| waiting.contains(&p.offset(dx, dy, 0)));
+        (if through {
+            held || linked
+        } else {
+            !held && linked
+        }) && self.floor_but_for_hold(p)
+    }
+
+    fn plan_waiting_roof(&mut self, p: Pos, material: Option<MaterialId>) {
+        if let Some(m) = material {
+            self.wished.insert(p, m);
+        }
+        self.planned_roofs.insert(p);
+        self.rooms_version += 1;
+        if let Some(base) = self.tree_base_at(p) {
+            self.order_mark(base);
         }
     }
 
@@ -129,6 +167,7 @@ impl World {
         }
         if dropped {
             self.settle_roofs();
+            self.release_tree_marks();
         }
     }
 

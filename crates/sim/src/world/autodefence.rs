@@ -629,13 +629,14 @@ impl World {
     }
 
     /// A plain floor tile with no piece, job or furniture on it.
-    fn free_floor(&self, p: Pos) -> bool {
+    pub(super) fn free_floor(&self, p: Pos) -> bool {
         self.map.get(p).is_some_and(|t| t.shape() == Shape::Floor)
             && !self.mechs.contains_key(&p)
             && !self.sites.contains_key(&p)
             && !self.planned_sites.contains_key(&p)
             && !self.job_at.contains_key(&p)
             && !self.furniture.contains_key(&p)
+            && self.tree_base_at(p).is_none()
     }
 
     fn floor_sides(&self, p: Pos) -> usize {

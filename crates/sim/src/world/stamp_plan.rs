@@ -177,12 +177,20 @@ impl World {
             }
             self.plan_roofs(&covered, &mut plan);
         }
-        plan.fells = plan
-            .steps
-            .iter()
-            .filter(|(p, c)| (c.wall || c.door) && self.trees.contains_key(p))
-            .map(|&(p, _)| p)
-            .collect();
+        let mut fells = BTreeSet::new();
+        for (p, cell) in &plan.steps {
+            let first = if cell.door {
+                Some(Piece::Mechanism(MechKind::Door))
+            } else if cell.wall {
+                Some(Piece::Wall)
+            } else {
+                cell.choices().next().map(Piece::Furniture)
+            };
+            if let Some(piece) = first {
+                fells.extend(self.trees_in_way(*p, piece));
+            }
+        }
+        plan.fells = fells.into_iter().collect();
         plan
     }
 
@@ -318,7 +326,7 @@ impl World {
                     cell.wall = false;
                     cell.door = false;
                 }
-            } else if self.occupied(p) && (is_furniture || !self.only_a_tree(p)) {
+            } else if self.occupied(p) && !self.only_a_tree(p) {
                 return Some("Something is already here");
             }
         }
@@ -339,10 +347,12 @@ impl World {
             }
     }
 
-    /// Whether all that is at `p` is a tree rooted there, which a wall or
-    /// door has felled first.
+    /// Whether all that is at `p` is a tree rooted there, which is felled
+    /// first.
     fn only_a_tree(&self, p: Pos) -> bool {
-        self.trees.contains_key(&p) && !self.planned_sites.contains_key(&p)
+        self.trees.contains_key(&p)
+            && !self.planned_sites.contains_key(&p)
+            && !self.planned_farms.contains(&p)
     }
 
     fn occupied(&self, p: Pos) -> bool {
@@ -352,6 +362,7 @@ impl World {
             || self.planned_sites.contains_key(&p)
             || self.tree_base_at(p).is_some()
             || self.farms.contains_key(&p)
+            || self.planned_farms.contains(&p)
     }
 
     /// Whether a stair is, or is on its way to be, at `q`.
@@ -648,17 +659,15 @@ mod tests {
     }
 
     #[test]
-    fn a_tree_still_refuses_furniture_and_a_door_over_a_wall_waiting_on_it() {
+    fn a_tree_takes_furniture_but_a_door_over_a_wall_waiting_on_it_is_refused() {
         let p = Pos::new(10, 8, Z);
         let mut w = yard();
         w.plant_tree(p, true);
         let mut bed = Cell::at(0, 0, 0);
         bed.furniture = Some(Furniture::Bed);
         let bed = Stamp::new("Bed", [bed]).expect("a cell");
-        assert_eq!(
-            w.plan_stamp(&bed, p).refused_at(p),
-            Some("Something is already here")
-        );
+        let plan = w.plan_stamp(&bed, p);
+        assert_eq!((plan.refused_at(p), plan.fells()), (None, &[p][..]));
         place(&mut w, p);
         let mut door = Cell::at(0, 0, 0);
         door.door = true;

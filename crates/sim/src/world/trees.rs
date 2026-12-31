@@ -217,6 +217,8 @@ impl World {
             && !self.mechs.contains_key(&p)
             && !self.sites.contains_key(&p)
             && !self.planned_sites.contains_key(&p)
+            && !self.planned_farms.contains(&p)
+            && self.waiting_bench_over(p).is_none()
             && !self.job_at.contains_key(&p)
     }
 
@@ -248,10 +250,17 @@ impl World {
                 (0..self.tree_levels(base)).any(|k| area.contains(base.offset(0, 0, i32::from(k))))
             })
             .collect();
+        let awaited = self.awaited_trees();
         for p in hit {
-            let held = !on && self.dig_waits_on_tree(p);
+            // A tree an order waits for stays marked, now for the order.
+            if !on && (self.dig_waits_on_tree(p) || awaited.contains(&p)) {
+                self.order_marks.insert(p);
+                continue;
+            }
+            // Marked or unmarked by hand, the mark is the player's.
+            self.order_marks.remove(&p);
             let tree = self.trees.get_mut(&p).expect("listed");
-            if tree.marked == on || held {
+            if tree.marked == on {
                 continue;
             }
             tree.marked = on;
@@ -276,9 +285,7 @@ impl World {
         }
         self.trees_version += 1;
         self.drop_perches_at(base);
-        if self.planned_sites.contains_key(&base) {
-            self.settle_raised();
-        }
+        self.settle_felled(base);
         Some((base, levels))
     }
 
@@ -359,19 +366,20 @@ impl World {
     }
 
     /// Sends each idle woodcutter to a marked tree nobody fells: the
-    /// nearest one a dig is waiting on, else the nearest of any. One search
+    /// nearest one a dig or order is waiting on, else the nearest of any. One search
     /// from the woodcutter. Regions with no marked tree are skipped without
     /// a search.
     pub(super) fn assign_fells(&mut self) {
         let mut regions = std::collections::BTreeSet::new();
         let mut waited = std::collections::BTreeMap::new();
+        let awaited = self.awaited_trees();
         for (&p, t) in self.trees.iter() {
             if t.marked
                 && t.feller.is_none()
                 && let Some(r) = self.reach.region(&self.map, p)
             {
                 regions.insert(r);
-                if self.dig_waits_on_tree(p) {
+                if self.dig_waits_on_tree(p) || awaited.contains(&p) {
                     waited.insert(p, r);
                 }
             }

@@ -44,6 +44,8 @@ fn world_with_experience() -> World {
 fn an_old_curve_save_loads_with_its_levels_and_share_of_the_next() {
     let old = world_with_experience();
     let mut bytes = old.save_bytes();
+    // An old save has neither of the two empty sets at the end.
+    bytes.truncate(bytes.len() - 2);
     bytes[MAGIC.len()..HEADER].copy_from_slice(&OLD_CURVE_VERSION.to_le_bytes());
     let loaded = World::load_bytes(&bytes).expect("an old curve save loads");
     let mut want = old.citizens().iter().next().expect("one").1.skills;

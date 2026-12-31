@@ -75,12 +75,7 @@ impl World {
         if !matches!(kind, DigKind::Stair | DigKind::Channel) {
             return;
         }
-        if let Some(tree) = self.trees.get_mut(&p)
-            && !tree.marked
-        {
-            tree.marked = true;
-            self.trees_version += 1;
-        }
+        self.order_mark(p);
     }
 
     /// Whether a stair or channel is ordered on `p`, which keeps the tree
