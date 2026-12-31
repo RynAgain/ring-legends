@@ -415,6 +415,7 @@ type Shape = [&'static str; 6];
 const LUMP: Shape = ["..kk..", ".kllk.", "kllmmk", "kmmmdk", ".kddk.", "..kk.."];
 const ROUND: Shape = ["..gg..", ".kllk.", "klmmmk", "kmmmdk", ".kddk.", "..kk.."];
 const LOG: Shape = [".kkkk.", "kllllk", "kmllmk", "kmmmmk", "kddddk", ".kkkk."];
+const INGOT: Shape = ["......", ".kkkk.", "kllllk", "kmmmmk", "kddddk", "......"];
 const PLANK: Shape = ["kkkkkk", "kllllk", "kkkkkk", "kmmmmk", "kddddk", "kkkkkk"];
 const SACK: Shape = [".kmmk.", "..kk..", ".kllk.", "kllmmk", "kmmmdk", ".kkkk."];
 const DROP: Shape = ["..kk..", "..kk..", ".kllk.", "kllmmk", "kmmmdk", ".kkkk."];
@@ -423,6 +424,7 @@ const SHEET: Shape = ["kkkkk.", "kllllk", "kmmmmk", "kmmmmk", "kddddk", ".kkkkk"
 /// The shape a good is drawn as: what it looks like in a pile.
 fn goods_shape(material: MaterialId) -> &'static Shape {
     match material {
+        m if material::is_bar(m) => &INGOT,
         material::WOOD => &LOG,
         material::PLANKS => &PLANK,
         material::DRINK
@@ -601,5 +603,67 @@ mod tests {
                 .map(|i| item_pixel(fine, i % 32, i / 32))
                 .collect::<Vec<_>>()
         });
+    }
+
+    #[test]
+    #[ignore = "writes pictures to $I172_OUT"]
+    fn dump_the_metals() {
+        use super::super::preview::Canvas;
+        use super::super::{Goods, pixel::goods_pixel};
+        let dir = std::path::PathBuf::from(std::env::var("I172_OUT").unwrap());
+        std::fs::create_dir_all(&dir).unwrap();
+        let metals = [
+            material::COPPER_BAR,
+            material::TIN_BAR,
+            material::IRON_BAR,
+            material::BRONZE_BAR,
+            material::STEEL_BAR,
+            material::CHARCOAL,
+            material::SILVER,
+            material::GOLD,
+            material::MYTHRIL,
+        ];
+        let kinds = [
+            ItemKind::Sword,
+            ItemKind::Helm,
+            ItemKind::Pick,
+            ItemKind::Mail,
+            ItemKind::Shield,
+        ];
+        let tile = |f: &dyn Fn(i32, i32) -> Option<Rgb>| -> Vec<u8> {
+            (0..32 * 32)
+                .map(|i| f(i % 32, i / 32))
+                .flat_map(|p| p.map_or([0, 0, 0, 0], |c| [c[0], c[1], c[2], 255]))
+                .collect()
+        };
+        for zoom in [1, 4] {
+            let cell = 34 * zoom;
+            let mut c = Canvas::new(cell * (2 + kinds.len()), cell * metals.len());
+            for (row, &m) in metals.iter().enumerate() {
+                let pile = Goods::new(m, 100).unwrap();
+                let y = row * cell;
+                c.blit(
+                    (0, y),
+                    &tile(&|x, y| goods_pixel(pile, x, y)),
+                    32,
+                    zoom,
+                    false,
+                );
+                let icon = tile(&|x, y| goods_icon_pixel(m, x as usize / 5, y as usize / 5));
+                c.blit((cell, y), &icon, 32, zoom, false);
+                if m == material::CHARCOAL {
+                    continue;
+                }
+                for (k, &kind) in kinds.iter().enumerate() {
+                    let item = ItemLook {
+                        material: m,
+                        ..look(kind)
+                    };
+                    let art = tile(&|x, y| item_pixel(item, x, y));
+                    c.blit(((2 + k) * cell, y), &art, 32, zoom, false);
+                }
+            }
+            c.save(&dir.join(format!("metals_{zoom}x.png")));
+        }
     }
 }

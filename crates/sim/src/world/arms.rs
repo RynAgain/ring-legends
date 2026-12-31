@@ -62,12 +62,13 @@ pub fn value_percent(kind: ItemKind) -> u64 {
 }
 
 /// Hardness of a material as arms: 1 wood and leather, 2 soft metals,
-/// 3 metal, 5 mythril. Anything else is a poor material.
+/// 3 iron and bronze, 4 steel, 5 mythril. Anything else is a poor material.
 pub fn tier(material: MaterialId) -> u16 {
     match material {
         m::WOOD | m::LEATHER | m::CLOTH => 1,
         m::SILVER | m::GOLD | m::COPPER_BAR | m::TIN_BAR => 2,
         m::METAL | m::IRON_BAR | m::BRONZE_BAR => 3,
+        m::STEEL_BAR => 4,
         m::MYTHRIL => 5,
         _ => 1,
     }
@@ -157,6 +158,7 @@ pub fn gear_word(material: MaterialId) -> &'static str {
         m::TIN_BAR => "tin",
         m::IRON_BAR => "iron",
         m::BRONZE_BAR => "bronze",
+        m::STEEL_BAR => "steel",
         m::MYTHRIL => "mythril",
         _ => "plain",
     }
@@ -210,6 +212,13 @@ impl super::World {
 mod tests {
     use super::*;
     use crate::Quality;
+
+    #[test]
+    fn steel_is_stronger_than_iron_and_weaker_than_mythril() {
+        let steel = tier(crate::material::STEEL_BAR);
+        assert!(steel > tier(crate::material::IRON_BAR));
+        assert!(steel < tier(crate::material::MYTHRIL));
+    }
 
     #[test]
     fn no_raider_carries_gear_of_nameless_metal() {

@@ -2301,6 +2301,7 @@ mod tests {
             (material::TIN_BAR, "tin"),
             (material::IRON_BAR, "iron"),
             (material::BRONZE_BAR, "bronze"),
+            (material::STEEL_BAR, "steel"),
             (material::METAL, "metal"),
         ] {
             let mut sim = new_sim(1, AREA);
@@ -2332,6 +2333,8 @@ mod tests {
             (material::TIN_BAR, 3),
             (material::IRON_BAR, 4),
             (material::BRONZE_BAR, 2),
+            (material::STEEL_BAR, 5),
+            (material::CHARCOAL, 6),
         ] {
             sim.world.submit(Command::AddGoods {
                 at,
@@ -2345,6 +2348,8 @@ mod tests {
             ("Tin", material::TIN_BAR),
             ("Iron", material::IRON_BAR),
             ("Bronze", material::BRONZE_BAR),
+            ("Steel", material::STEEL_BAR),
+            ("Charcoal", material::CHARCOAL),
             ("Metal", material::METAL),
         ] {
             let n = sim.world.counted(sim.world.stock(m)).to_string();
@@ -5021,21 +5026,28 @@ mod tests {
             assert_eq!(now.len(), 1, "{now:?}");
             seen.push(now[0][2].clone());
         }
-        assert_eq!(seen, ["copper", "tin", "iron", "bronze"]);
+        assert_eq!(seen, ["copper", "tin", "iron", "bronze", "steel"]);
         assert_eq!(drawn_rows(&sim, &view).len(), rows.len(), "no rows added");
         let bronze = WorkshopKind::Forge.in_metal(helm, Some(sim::material::BRONZE_BAR));
+        // Steel wraps round to any metal; on from there to bronze.
+        use sim::material::{BRONZE_BAR, COPPER_BAR, IRON_BAR, TIN_BAR};
+        for next in [
+            None,
+            Some(COPPER_BAR),
+            Some(TIN_BAR),
+            Some(IRON_BAR),
+            Some(BRONZE_BAR),
+        ] {
+            let pick = ShopEdit::Metal(helm as u8, next);
+            click_action(&mut sim, &mut view, Action::Shop(at, pick));
+        }
+        assert_eq!(helms(&drawn_rows(&sim, &view))[0][2], "bronze");
         click_action(
             &mut sim,
             &mut view,
             Action::Shop(at, ShopEdit::QueueAdd(bronze as u8)),
         );
         assert_eq!(sim.world.workshops()[&at].queue[0].recipe, bronze as u8);
-        click_action(
-            &mut sim,
-            &mut view,
-            Action::Shop(at, ShopEdit::Metal(helm as u8, None)),
-        );
-        assert_eq!(helms(&drawn_rows(&sim, &view))[0][2], "any metal");
     }
 
     #[test]

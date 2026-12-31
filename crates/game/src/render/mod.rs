@@ -374,6 +374,8 @@ pub fn material_name(m: MaterialId) -> &'static str {
         material::TIN_BAR => "tin bar",
         material::IRON_BAR => "iron bar",
         material::BRONZE_BAR => "bronze bar",
+        material::STEEL_BAR => "steel bar",
+        material::CHARCOAL => "charcoal",
         _ => block_name(m),
     }
 }

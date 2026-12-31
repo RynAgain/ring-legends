@@ -42,7 +42,7 @@ pub fn unit_value(material: MaterialId) -> u64 {
         m::WOOL | m::HIDE => 2,
         m::CLOTH | m::LEATHER => 4,
         m::PAPER | m::INK => 3,
-        m::FLOUR | m::PLANKS => 2,
+        m::FLOUR | m::PLANKS | m::CHARCOAL => 2,
         m::PARCHMENT | m::BINDING => 4,
         m::SUNROOT_SEED | m::DIMCAP_SEED | m::WOOD => 1,
         m::GOLDGRAIN | m::HOPVINE | m::MIRECAP | m::PALEMALT => 1,
@@ -62,6 +62,7 @@ pub fn unit_value(material: MaterialId) -> u64 {
         m::COPPER_BAR | m::TIN_BAR => 6,
         m::IRON_BAR => 7,
         m::BRONZE_BAR => 8,
+        m::STEEL_BAR => 10,
         _ if m::block_stone(material).is_some() => {
             unit_value(m::block_stone(material).unwrap()).max(3)
         }

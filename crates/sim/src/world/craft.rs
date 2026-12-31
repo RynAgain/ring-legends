@@ -255,6 +255,14 @@ const SMELTER: &[Recipe] = &[
         material::BRONZE_BAR,
         2,
     ),
+    Recipe::alloy(
+        material::IRON_BAR,
+        material::CHARCOAL,
+        120,
+        material::STEEL_BAR,
+        1,
+    ),
+    Recipe::bulk(material::WOOD, 1, 60, material::CHARCOAL, 1),
 ];
 const CARPENTER: &[Recipe] = &[
     Recipe::item(material::WOOD, 1, 60, ItemKind::Chair),
@@ -272,11 +280,12 @@ const CARPENTER: &[Recipe] = &[
     Recipe::item(material::WOOD, 2, 60, ItemKind::BallistaBolt),
 ];
 /// The metals a forge order can name, besides any metal.
-const METALS: [MaterialId; 4] = [
+const METALS: [MaterialId; 5] = [
     material::COPPER_BAR,
     material::TIN_BAR,
     material::IRON_BAR,
     material::BRONZE_BAR,
+    material::STEEL_BAR,
 ];
 
 /// How many of [`FORGE_BASE`] take a bar of any metal.
@@ -4166,6 +4175,44 @@ mod tests {
         assert_eq!(units_of(&w, BRONZE), 2);
         assert_eq!(w.line_have(p, alloy(BRONZE)), 2);
         assert_eq!(w.line_have(p, 0), 11);
+    }
+
+    #[test]
+    fn steel_is_made_from_iron_and_charcoal_burned_from_wood() {
+        let mut w = testkit::hall();
+        let steel = alloy(material::STEEL_BAR);
+        let smelter = ordering(&mut w, 10, WorkshopKind::Smelter, steel);
+        w.drop_goods(at(2, 3), material::IRON_BAR, 1);
+        w.drop_goods(at(30, 8), material::WOOD, 1);
+        crafter(&mut w, 5, 5, 0);
+        run(&mut w, 300);
+        assert_eq!(units_of(&w, material::IRON_BAR), 1);
+        assert_eq!(
+            w.line_wait(smelter, steel),
+            Some(Wait::NoInput(material::CHARCOAL))
+        );
+        ordering(&mut w, 20, WorkshopKind::Smelter, alloy(material::CHARCOAL));
+        crafter(&mut w, 25, 5, 0);
+        run(&mut w, 2000);
+        assert_eq!(units_of(&w, material::STEEL_BAR), 1);
+        for m in [material::IRON_BAR, material::CHARCOAL, material::WOOD] {
+            assert_eq!(units_of(&w, m), 0, "{m}");
+        }
+    }
+
+    #[test]
+    fn a_version_74_save_with_nameless_bars_still_forges_a_helm() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        shop(&mut w, p, WorkshopKind::Forge);
+        w.drop_goods(at(2, 3), material::METAL, 40);
+        let bytes = w.save_bytes_as(74);
+        let mut w = World::load_bytes(&bytes).expect("an old save loads");
+        crafter(&mut w, 5, 5, 0);
+        w.queue_add(p, helm(material::METAL), 1);
+        run(&mut w, 1000);
+        assert_eq!(helms(&w), vec![material::METAL]);
+        assert_eq!(units_of(&w, material::METAL), 39);
     }
 
     #[test]
