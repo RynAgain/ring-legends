@@ -208,6 +208,10 @@ impl Kind {
         Kind::Ragged,
     ];
 
+    fn is_death(self) -> bool {
+        matches!(self, Kind::Death | Kind::CitizenLost)
+    }
+
     /// Urgent kinds: the loud look, and a pause setting. A death is never
     /// urgent, however it came.
     pub fn urgent(self) -> bool {
@@ -376,6 +380,8 @@ pub struct Alert {
     pub auto: bool,
     /// Tells apart alerts of one kind (which need, food or drink).
     sub: u8,
+    /// The piece of news it tells, none for one about a state.
+    news: Option<u32>,
     /// The unit the alert is about, to look where it is now.
     pub unit: Option<units::Unit>,
 }
@@ -387,10 +393,28 @@ impl Alert {
         go_to(self.unit, self.at)
     }
 
+    /// What the X on the alert clears.
+    pub fn mark(&self) -> Mark {
+        match self.news {
+            Some(id) => Mark::News(id),
+            None if self.kind == Kind::Death => Mark::OlderDeaths,
+            None => Mark::State(self.kind, self.sub, self.urgent),
+        }
+    }
+
     /// Urgent kinds get the stronger banner.
     pub fn loud(&self) -> bool {
         self.kind.urgent()
     }
+}
+
+/// Which alert to clear from the stack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    News(u32),
+    /// Those summed up under the deaths listed one by one.
+    OlderDeaths,
+    State(Kind, u8, bool),
 }
 
 /// The page a news line is about, for the line to open.
@@ -428,6 +452,7 @@ pub(crate) fn go_to(unit: Option<units::Unit>, at: Option<Pos>) -> Option<Action
 /// An event that is still on the banner.
 #[derive(Debug)]
 struct Recent {
+    id: u32,
     tick: u64,
     kind: Kind,
     text: String,
@@ -489,6 +514,10 @@ fn arrival_at(world: &World, kind: Kind, at: Option<Pos>) -> Option<Arrival> {
 #[derive(Debug, Default)]
 pub struct Watch {
     recent: Vec<Recent>,
+    /// The id of the next piece of news.
+    next_news: u32,
+    /// State alerts the player cleared, until the state ends.
+    cleared: BTreeSet<(Kind, u8, bool)>,
     idle_since: BTreeMap<CitizenId, u64>,
     log: Vec<Entry>,
     /// State alerts showing at the last look, so the log notes each
@@ -614,7 +643,10 @@ impl Watch {
         if self.settings.pauses(kind) && self.pause_for.is_none() {
             self.pause_for = Some(kind);
         }
+        let id = self.next_news;
+        self.next_news += 1;
         self.recent.push(Recent {
+            id,
             tick: world.tick(),
             kind,
             text,
@@ -672,15 +704,38 @@ impl Watch {
                 self.add_log(world, a.kind, &a.text, a.at, None);
             }
         }
+        self.cleared.retain(|k| keys.contains(k));
         self.active = keys;
     }
 
     /// The alerts the player still has to act on: those the auto fort
-    /// is handling stay out of the stack and its count.
+    /// is handling, or the player cleared, stay out of the stack and its
+    /// count.
     pub fn stacked(&self, world: &World) -> Vec<Alert> {
         let mut out = self.alerts(world);
-        out.retain(|a| !a.auto);
+        out.retain(|a| !a.auto && !self.cleared.contains(&(a.kind, a.sub, a.urgent)));
         out
+    }
+
+    /// Takes an alert off the stack. News stays in the log; a state alert
+    /// comes back once the state has ended and begun again, or got worse.
+    pub fn clear(&mut self, mark: Mark) {
+        match mark {
+            Mark::News(id) => self.recent.retain(|r| r.id != id),
+            Mark::OlderDeaths => {
+                let older: BTreeSet<u32> =
+                    (self.deaths().skip(DEATHS_LISTED)).map(|r| r.id).collect();
+                self.recent.retain(|r| !older.contains(&r.id));
+            }
+            Mark::State(kind, sub, urgent) => {
+                self.cleared.insert((kind, sub, urgent));
+            }
+        }
+    }
+
+    /// The deaths on the banner, newest first.
+    fn deaths(&self) -> impl Iterator<Item = &Recent> {
+        self.recent.iter().rev().filter(|r| r.kind.is_death())
     }
 
     pub fn alerts(&self, world: &World) -> Vec<Alert> {
@@ -697,18 +752,14 @@ impl Watch {
             fix: None,
             auto: false,
             sub: 0,
+            news: Some(r.id),
         };
         for r in self.recent.iter().rev() {
-            if r.kind != Kind::Death && r.kind != Kind::CitizenLost && r.kind != Kind::Auto {
+            if !r.kind.is_death() && r.kind != Kind::Auto {
                 out.push(event_alert(r));
             }
         }
-        let deaths: Vec<&Recent> = self
-            .recent
-            .iter()
-            .rev()
-            .filter(|r| r.kind == Kind::Death || r.kind == Kind::CitizenLost)
-            .collect();
+        let deaths: Vec<&Recent> = self.deaths().collect();
         out.extend(deaths.iter().take(DEATHS_LISTED).map(|r| event_alert(r)));
         if deaths.len() > DEATHS_LISTED {
             out.push(Alert {
@@ -719,6 +770,7 @@ impl Watch {
                 fix: None,
                 auto: false,
                 sub: 0,
+                news: None,
                 unit: None,
             });
         }
@@ -739,6 +791,7 @@ impl Watch {
                         fix: None,
                         auto: false,
                         sub: i as u8,
+                        news: None,
                         unit: None,
                     });
                 }
@@ -764,6 +817,7 @@ impl Watch {
                     fix: None,
                     auto: false,
                     sub: i as u8,
+                    news: None,
                     unit: None,
                 });
             }
@@ -786,6 +840,7 @@ impl Watch {
                 fix: None,
                 auto: false,
                 sub: 0,
+                news: None,
                 unit: None,
             });
         }
@@ -814,6 +869,7 @@ fn policy_alert(world: &World, fix: FixKind, text: String, bad: bool, at: Option
         fix: (!auto).then_some(fix),
         auto,
         sub: 0,
+        news: None,
         unit: None,
     }
 }
@@ -1385,6 +1441,95 @@ mod tests {
         assert!(after.auto && after.fix.is_none() && !after.urgent);
         assert_eq!(after.text, format!("{} (auto)", before.text));
         assert!(beds(&watch.stacked(&w)).is_none());
+    }
+
+    #[test]
+    fn cleared_news_leaves_the_stack_and_stays_in_the_log() {
+        let w = storied();
+        let at = Pos::new(4, 4, Z);
+        let mut watch = Watch::default();
+        watch.note(&w, &[Event::FireStarted { at }, Event::FireStarted { at }]);
+        let fires = |watch: &Watch| -> Vec<Mark> {
+            let all = watch.stacked(&w).into_iter();
+            all.filter(|a| a.kind == Kind::FireStarted)
+                .map(|a| a.mark())
+                .collect()
+        };
+        let both = fires(&watch);
+        assert_eq!(both.len(), 2);
+        watch.clear(both[0]);
+        assert_eq!(fires(&watch), [both[1]], "only the one cleared");
+        assert_eq!(watch.log().count(), 2);
+        watch.note(&w, &[Event::FireStarted { at }]);
+        assert_eq!(fires(&watch).len(), 2, "new news shows");
+    }
+
+    #[test]
+    fn clearing_the_older_deaths_leaves_the_ones_listed() {
+        let w = storied();
+        let died = Event::CitizenDied {
+            citizen: someone(&w),
+            at: Pos::new(4, 4, Z),
+            cause: Death::OldAge,
+        };
+        let mut watch = Watch::default();
+        watch.note(&w, &vec![died; DEATHS_LISTED + 2]);
+        let deaths = |watch: &Watch| -> Vec<Alert> {
+            let all = watch.stacked(&w).into_iter();
+            all.filter(|a| a.kind.is_death()).collect()
+        };
+        let before = deaths(&watch);
+        assert_eq!(before.len(), DEATHS_LISTED + 1);
+        watch.clear(before[DEATHS_LISTED].mark());
+        assert_eq!(deaths(&watch), before[..DEATHS_LISTED]);
+    }
+
+    #[test]
+    fn a_cleared_state_comes_back_when_it_gets_worse_or_begins_again() {
+        let mut w = world(2);
+        supply(&mut w, Pos::new(1, 1, Z), material::FOOD, 40);
+        let mut watch = Watch::default();
+        let low = |w: &World, watch: &Watch, what: &str| {
+            let all = watch.stacked(w).into_iter();
+            all.filter(|a| a.kind == Kind::Supplies && a.text.starts_with(what))
+                .map(|a| a.mark())
+                .next()
+        };
+        run(&mut w, &mut watch, LOG_EVERY);
+        watch.clear(low(&w, &watch, "Drink").expect("none left"));
+        run(&mut w, &mut watch, LOG_EVERY);
+        assert_eq!(low(&w, &watch, "Drink"), None, "still none left");
+        supply(&mut w, Pos::new(1, 3, Z), material::DRINK, 40);
+        run(&mut w, &mut watch, LOG_EVERY);
+        assert_eq!(low(&w, &watch, "Drink"), None, "plenty");
+        for x in 0..6 {
+            w.submit(Command::SpawnCitizen {
+                at: Pos::new(4 + x, 12, Z),
+            });
+        }
+        w.apply_pending();
+        run(&mut w, &mut watch, LOG_EVERY);
+        assert!(low(&w, &watch, "Drink").is_some(), "low once more");
+
+        let thirst = Need::Thirst.def();
+        let mut w = world(1);
+        let mut watch = Watch::default();
+        let parched = |w: &World, watch: &Watch| {
+            let all = watch.stacked(w).into_iter();
+            all.filter(|a| a.kind == Kind::Needs && a.text.contains("thirst"))
+                .map(|a| a.mark())
+                .next()
+        };
+        run(&mut w, &mut watch, u64::from(thirst.urgent) + LOG_EVERY);
+        watch.clear(parched(&w, &watch).expect("thirsty"));
+        run(&mut w, &mut watch, LOG_EVERY);
+        assert_eq!(parched(&w, &watch), None);
+        run(
+            &mut w,
+            &mut watch,
+            u64::from(thirst.critical - thirst.urgent),
+        );
+        assert!(parched(&w, &watch).is_some(), "dying of it");
     }
 
     #[test]

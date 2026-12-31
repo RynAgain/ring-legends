@@ -618,6 +618,7 @@ impl View {
             | Action::TakeBook(_)
             | Action::AlertPause(_)
             | Action::AlertShown(_)
+            | Action::ClearAlert(_)
             | Action::Link(_) => {}
             Action::Shop(at, edit) => {
                 self.site_page = Some(hud::SitePage::Workshop(at));
@@ -1456,6 +1457,7 @@ impl View {
             | Action::ToggleCombatLog
             | Action::AlertPause(_)
             | Action::AlertShown(_)
+            | Action::ClearAlert(_)
             | Action::Answer(..)
             | Action::AnswerAll(_)
             | Action::RingAnswer(_)

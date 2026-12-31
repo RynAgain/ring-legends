@@ -8053,6 +8053,69 @@ mod m10_click_tests {
     }
 
     #[test]
+    fn every_alert_has_an_x_that_clears_it_and_does_not_jump_to_its_place() {
+        let mut sim = new_sim(1, AREA);
+        let at = Pos::new(4, 4, 3);
+        sim.watch
+            .note(&sim.world, &[sim::Event::FireStarted { at }]);
+        let mut app = alert_app(sim);
+        app.init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<scroll::OnScroll>()
+            .init_resource::<NextState<Screen>>()
+            .add_systems(Update, ui_buttons.after(alert_list));
+        app.update();
+        let alerts = {
+            let sim = app.world().resource::<Sim>();
+            sim.watch.stacked(&sim.world)
+        };
+        let marks = |app: &mut App| -> Vec<alerts::Mark> {
+            let all = actions(app).into_iter();
+            all.filter_map(|a| match a {
+                Action::ClearAlert(mark) => Some(mark),
+                _ => None,
+            })
+            .collect()
+        };
+        let wanted: Vec<_> = alerts.iter().map(|a| a.mark()).collect();
+        assert_eq!(marks(&mut app), wanted, "an X each");
+
+        let fire = alerts
+            .iter()
+            .find(|a| a.kind == alerts::Kind::FireStarted)
+            .expect("the fire")
+            .mark();
+        let x = app
+            .world_mut()
+            .query::<(Entity, &UiButton)>()
+            .iter(app.world())
+            .find(|(_, b)| b.0 == Action::ClearAlert(fire))
+            .map(|(e, _)| e)
+            .unwrap();
+        let row = app.world().get::<ChildOf>(x).unwrap().parent();
+        assert_eq!(
+            app.world().get::<UiButton>(row).unwrap().0,
+            Action::Goto(at)
+        );
+        for e in [x, row] {
+            app.world_mut().entity_mut(e).insert(Hovered(true));
+        }
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        let z = app.world().resource::<View>().z;
+        app.update();
+        let sim = app.world().resource::<Sim>();
+        assert!(
+            sim.watch
+                .stacked(&sim.world)
+                .iter()
+                .all(|a| a.mark() != fire)
+        );
+        let view = app.world().resource::<View>();
+        assert!(view.z == z && view.look_at.is_none(), "it stayed put");
+    }
+
+    #[test]
     fn one_card_asks_about_thirteen_families_and_its_list_scrolls() {
         use bevy::input::mouse::AccumulatedMouseScroll;
         let mut app = alert_app(asked_by(13));

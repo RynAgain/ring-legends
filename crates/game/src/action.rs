@@ -287,6 +287,8 @@ pub(crate) enum Action {
     AlertPause(alerts::Kind),
     /// Shows or hides one kind of news in the log.
     AlertShown(alerts::Kind),
+    /// Clears an alert from the stack on the right.
+    ClearAlert(alerts::Mark),
     QuickSave,
     QuickLoad,
     /// Autosaves and goes back to the title screen.
@@ -934,6 +936,10 @@ pub(crate) fn dispatch(view: &mut View, sim: &mut Sim, action: Action) {
             Action::AlertPause(_) => s.toggle_pause(kind),
             _ => s.toggle_shown(kind),
         });
+        return;
+    }
+    if let Action::ClearAlert(mark) = action {
+        sim.watch.clear(mark);
         return;
     }
     if let Action::Roles(edit) = action

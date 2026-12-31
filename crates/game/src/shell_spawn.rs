@@ -1120,19 +1120,22 @@ pub(crate) fn alert_list(
                 },
             ))
             .id();
-        if let Some(fix) = alert.fix {
+        let fix = alert.fix.map(|fix| (Action::Fix(fix), "Fix"));
+        let clear = (Action::ClearAlert(alert.mark()), "x");
+        for (action, label) in fix.into_iter().chain([clear]) {
             let button = commands
                 .spawn((
                     Hovered::default(),
                     Node {
                         padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
+                        flex_shrink: 0.0,
                         ..default()
                     },
                     BackgroundColor(button_color(false, false)),
-                    UiButton(Action::Fix(fix)),
+                    UiButton(action),
                 ))
                 .with_child((
-                    Text::new("Fix"),
+                    Text::new(label),
                     TextFont {
                         font_size: FontSize::Px(14.0),
                         ..default()

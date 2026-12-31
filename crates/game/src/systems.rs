@@ -218,24 +218,37 @@ pub(crate) fn creature(image: Handle<Image>, scale: f32) -> Sprite {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn ui_buttons(
     mouse: Res<ButtonInput<MouseButton>>,
     mut view: ResMut<View>,
     mut sim: ResMut<Sim>,
     mut next: ResMut<NextState<Screen>>,
-    mut buttons: Query<(&Hovered, &UiButton, &mut BackgroundColor)>,
+    mut buttons: Query<(Entity, &Hovered, &UiButton, &mut BackgroundColor)>,
     alts: Query<(&Hovered, &UiAlt)>,
+    parents: Query<&ChildOf>,
     on_scroll: Res<scroll::OnScroll>,
 ) {
     view.pointer_on_ui = on_scroll.0;
     let mut clicked = None;
-    for (hovered, button, _) in &buttons {
-        if hovered.get() {
-            view.pointer_on_ui = true;
-            if mouse.just_pressed(MouseButton::Left) {
-                clicked = Some(button.0);
-            }
-        }
+    let under: Vec<(Entity, Action)> = buttons
+        .iter()
+        .filter(|(_, hovered, ..)| hovered.get())
+        .map(|(entity, _, button, _)| (entity, button.0))
+        .collect();
+    view.pointer_on_ui |= !under.is_empty();
+    if mouse.just_pressed(MouseButton::Left) {
+        // A button inside another takes the click: the outer one counts as
+        // hovered too.
+        let holds_another = |outer: Entity| {
+            under
+                .iter()
+                .any(|&(inner, _)| parents.iter_ancestors(inner).any(|e| e == outer))
+        };
+        clicked = under
+            .iter()
+            .rfind(|(e, _)| !holds_another(*e))
+            .map(|(_, action)| *action);
     }
     if mouse.just_pressed(MouseButton::Right) {
         clicked = alts.iter().find(|(h, _)| h.get()).map(|(_, a)| a.0);
@@ -253,7 +266,7 @@ pub(crate) fn ui_buttons(
         None => {}
     }
     // Alerts keep their own warning colours.
-    for (hovered, button, mut color) in &mut buttons {
+    for (_, hovered, button, mut color) in &mut buttons {
         if matches!(
             button.0,
             Action::Goto(_) | Action::Units(crate::units::Click::Jump(..))
@@ -1991,6 +2004,7 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
         | Action::ToggleCombatLog
         | Action::AlertPause(_)
         | Action::AlertShown(_)
+        | Action::ClearAlert(_)
         | Action::Answer(..)
         | Action::AnswerAll(_)
         | Action::RingAnswer(_)
