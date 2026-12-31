@@ -252,6 +252,10 @@ pub enum Act {
     Use,
     /// Takes the nth built-in stamp from the Build tray and places it.
     Room(usize),
+    /// Opens or closes the list of stamps under the tool.
+    Menu,
+    /// Takes the nth stamp from that list, keeping the tool in hand.
+    Choose(usize),
     /// Deletes the picked stamp and its file.
     Delete,
     /// Offers every kind again.
@@ -290,6 +294,18 @@ impl View {
                 self.stamp = i.min(self.stamps.len().saturating_sub(1));
                 self.fill.restamp();
                 self.stamp_tool();
+            }
+            Act::Menu if self.panel == Some(Panel::StampPick) => self.panel = None,
+            Act::Menu => {
+                self.panel = Some(Panel::StampPick);
+                self.world_page = None;
+                self.site_page = None;
+            }
+            Act::Choose(i) => {
+                self.stamp = i.min(self.stamps.len().saturating_sub(1));
+                self.fill.restamp();
+                self.stamp_tool();
+                self.panel = None;
             }
             Act::Delete => self.delete_stamp(),
             Act::Reset => {
@@ -353,6 +369,80 @@ impl View {
         }
         self.stamps[self.stamp] = new;
         self.fill.restamp();
+    }
+}
+
+/// The list under the current-stamp button: the built-in stamps grouped as
+/// in the Build tray, then the player's own.
+pub(crate) fn pick_page(view: &View) -> Page {
+    let row = |i: usize| {
+        let stamp = &view.stamps[i];
+        let size = stamps::size_words(stamp);
+        let mark = if i == view.stamp { "chosen" } else { "" };
+        let action = Some(Action::Stamp(Act::Choose(i)));
+        let flat = format!("{} {size} {mark}", stamp.name());
+        Row {
+            action,
+            cells: vec![
+                Cell::text(stamp.name()),
+                Cell::text(size),
+                Cell::text(mark).tone(Tone::Good),
+            ],
+            flat: Some((action, flat.trim_end().to_string())),
+        }
+    };
+    let table = |rows: Vec<Row>| {
+        let table = widgets::table(&[("", 240.0), ("", 120.0), ("", 60.0)], rows);
+        // Only the name gives way, so the size and the mark are never cut.
+        widgets::flex(widgets::flex(table, &[0], 110.0), &[1], 120.0)
+    };
+    let mut blocks = Vec::new();
+    for (name, list) in stamps::STARTER_SECTIONS {
+        blocks.push(Block::Section(name.to_string()));
+        blocks.push(table(list.iter().map(|&i| row(i)).collect()));
+    }
+    let own = stamps::starter_count()..view.stamps.len();
+    if !own.is_empty() {
+        blocks.push(Block::Section("Yours".to_string()));
+        blocks.push(table(own.map(row).collect()));
+    }
+    blocks.push(Block::Buttons(vec![widgets::button("Close", Action::Back)]));
+    Page {
+        blocks: widgets::frame("Choose a stamp", blocks),
+    }
+}
+
+/// While the stamp list is open the map takes nothing from it, and a click
+/// outside only closes it.
+pub(crate) fn stamp_menu(
+    mouse: Res<ButtonInput<MouseButton>>,
+    mut view: ResMut<View>,
+    frame: Query<&Hovered, With<SidePanel>>,
+    buttons: Query<(&Hovered, &UiButton)>,
+) {
+    if view.panel != Some(Panel::StampPick) {
+        return;
+    }
+    if !matches!(view.tool, Tool::Stamp | Tool::FillArea) {
+        view.panel = None;
+        return;
+    }
+    if frame.iter().any(|h| h.get()) {
+        view.pointer_on_ui = true;
+        return;
+    }
+    // A right click is a step back, which closes the list, as long as it
+    // does not inspect what is under it first.
+    if mouse.just_pressed(MouseButton::Right) {
+        view.pointer_on_ui = true;
+    }
+    if mouse.just_pressed(MouseButton::Left) {
+        // The button that opens the list has closed or opened it itself.
+        let opener = Action::Stamp(Act::Menu);
+        if !buttons.iter().any(|(h, b)| h.get() && b.0 == opener) {
+            view.panel = None;
+        }
+        view.pointer_on_ui = true;
     }
 }
 

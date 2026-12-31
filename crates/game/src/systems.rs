@@ -1735,7 +1735,7 @@ pub(crate) fn bar_label(sim: &Sim, view: &View, action: Action) -> Option<String
     let words = bar_words(sim, view, action)?;
     Some(match action {
         Action::Edit(Field::BuildFind)
-        | Action::NextStamp
+        | Action::Stamp(suggest::Act::Menu)
         | Action::FixAccept
         | Action::CycleHousing
         | Action::WealthMeter
@@ -1795,6 +1795,11 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
         Action::TogglePause => {
             format!("{} (Space)", if sim.paused { "Resume" } else { "Pause" })
         }
+        Action::Stamp(suggest::Act::Menu) => format!(
+            "Stamp: {}",
+            view.current_stamp()
+                .map_or("none".to_string(), stamps::describe)
+        ),
         Action::Speed(_)
         | Action::ZoomIn
         | Action::ZoomOut
@@ -1813,6 +1818,7 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
         | Action::Edit(Field::UnitFind)
         | Action::BuildGroup(_)
         | Action::Stamp(_)
+        | Action::NextStamp
         | Action::Edit(Field::StampName)
         | Action::Edit(Field::StampRename)
         | Action::TurnLeft
@@ -1858,11 +1864,6 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
         Action::ToggleDebug => {
             format!("Debug: {} (F12)", if view.debug { "on" } else { "off" })
         }
-        Action::NextStamp => format!(
-            "Stamp: {} (])",
-            view.current_stamp()
-                .map_or("none".to_string(), stamps::describe)
-        ),
         Action::FixAccept => view
             .fix
             .as_ref()

@@ -1258,6 +1258,9 @@ impl View {
             Action::CycleSelect => matches!(tool, Tool::Dig(_)),
             Action::ToggleBlueprint => matches!(tool, Tool::Dig(_) | Tool::Stamp | Tool::FillArea),
             Action::OpenMaterials => material_slot(tool).is_some(),
+            Action::Stamp(crate::suggest::Act::Menu) => {
+                matches!(tool, Tool::Stamp | Tool::FillArea)
+            }
             Action::WellUp | Action::WellDown => tool == Tool::Build(Piece::Stair),
             Action::ToggleBrush => tool.paints(),
             Action::Undo => !self.undo.is_empty(),

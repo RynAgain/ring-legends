@@ -61,11 +61,16 @@ pub const STARTER_SECTIONS: [(&str, &[usize]); 4] = [
 /// A stamp's name with its footprint, for the current-stamp button: "Tavern
 /// 7x5", with its level count when it spans more than one.
 pub fn describe(stamp: &Stamp) -> String {
+    format!("{} {}", stamp.name(), size_words(stamp))
+}
+
+/// A stamp's footprint: "7x5", with its level count when it has more.
+pub fn size_words(stamp: &Stamp) -> String {
     let (w, h, levels) = stamp.size();
     if levels > 1 {
-        format!("{} {w}x{h}, {levels} levels", stamp.name())
+        format!("{w}x{h}, {levels} levels")
     } else {
-        format!("{} {w}x{h}", stamp.name())
+        format!("{w}x{h}")
     }
 }
 

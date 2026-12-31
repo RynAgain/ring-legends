@@ -46,6 +46,8 @@ pub(crate) enum Panel {
     Assign,
     /// The building materials in stock, to pick the one a tool builds with.
     Materials,
+    /// Every stamp, to pick the one the stamp or fill tool places.
+    StampPick,
     /// Every unit on the map, to find and follow.
     Units,
 }

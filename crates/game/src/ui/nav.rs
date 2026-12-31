@@ -11,6 +11,8 @@ pub(crate) enum Mode {
     Drag,
     /// Choosing who gets a placed stamp's room.
     Assign,
+    /// The list the current-stamp button opens.
+    StampMenu,
     /// The fill-area plan.
     Fill,
     /// A fix being previewed.
@@ -49,6 +51,7 @@ impl View {
                 Mode::Assign,
                 self.pending.is_some() && self.panel == Some(Panel::Assign),
             ),
+            (Mode::StampMenu, self.panel == Some(Panel::StampPick)),
             (Mode::Fill, self.fill.area.is_some()),
             (Mode::Fix, self.fix.is_some()),
             (Mode::Menu, self.menu),
@@ -85,6 +88,7 @@ impl View {
                 self.pending = None;
                 self.panel = None;
             }
+            Mode::StampMenu => self.panel = None,
             Mode::Fill => self.fill.clear(),
             Mode::Fix => self.fix = None,
             Mode::Menu => self.menu = false,

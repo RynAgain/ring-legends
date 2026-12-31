@@ -317,6 +317,7 @@ pub(crate) fn tab_name(panel: Panel) -> &'static str {
         Panel::Stamps => "Stamps",
         Panel::Assign => "Assign to",
         Panel::Materials => "Material",
+        Panel::StampPick => "Stamp",
     }
 }
 

@@ -767,7 +767,7 @@ pub(crate) const TRAY_OPTIONS: [(Action, &str); 18] = [
     (Action::WellUp, ""),
     (Action::WellDown, ""),
     (Action::ToggleBrush, ""),
-    (Action::NextStamp, ""),
+    (Action::Stamp(crate::suggest::Act::Menu), ""),
     (Action::RotateStamp, "Rotate (R)"),
     (Action::MirrorStamp, "Mirror (F)"),
     (Action::FillMore, ""),
@@ -1466,7 +1466,7 @@ pub(crate) fn button_width(action: Action, label: &str) -> f32 {
         Action::Chip(Chip::Citizens) => 130.0,
         Action::Chip(_) => 120.0,
         Action::WellUp | Action::WellDown => 150.0,
-        Action::NextStamp => 220.0,
+        Action::Stamp(crate::suggest::Act::Menu) => 220.0,
         Action::FillMore => 150.0,
         Action::FillFewer | Action::FillMost => 90.0,
         Action::FillAccept | Action::FillCancel | Action::FixCancel => 100.0,
@@ -1560,6 +1560,7 @@ pub(crate) fn spawn_panels(commands: &mut Commands) {
             },
             BackgroundColor(PANEL),
             SidePanel,
+            Hovered::default(),
         ))
         .add_child(header)
         .id();

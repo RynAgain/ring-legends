@@ -200,6 +200,11 @@ fn game(app: &mut App) {
                     .after(ui_buttons)
                     .before(pointer),
                 ui::float::panel,
+                suggest::stamp_menu
+                    .after(ui_buttons)
+                    .before(camera_controls)
+                    .before(iso_camera)
+                    .before(pointer),
             )
                 .run_if(in_state(Screen::Playing)),
         )

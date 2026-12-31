@@ -117,6 +117,15 @@ fn hub_pages(sim: &Sim, fails: &mut Vec<String>, tag: &str) {
         });
         views.push((format!("Assign {kind:?}"), view));
     }
+    let mut menu = test_view();
+    menu.panel = Some(Panel::StampPick);
+    for n in 0..40 {
+        let name = format!("Captured {n}: the long hall beside the eastern stair");
+        let text = format!("stamp {name}\nlevel 0\nmmm\n");
+        menu.stamps.push(sim::Stamp::from_text(&text).unwrap());
+    }
+    menu.stamp = menu.stamps.len() - 1;
+    views.push(("Stamp menu".to_string(), menu));
     for (name, view) in &views {
         let page = panels::side_page(sim, view);
         let reading = view.panel == Some(Panel::History);

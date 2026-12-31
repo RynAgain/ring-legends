@@ -293,3 +293,254 @@ fn a_drag_up_two_levels_places_the_tower_level_three_high() {
     sim.world.apply_pending();
     assert!(!sim.world.planned_roofs().is_empty());
 }
+
+const MENU: Action = Action::Stamp(suggest::Act::Menu);
+
+fn own_stamp(name: &str) -> sim::Stamp {
+    sim::Stamp::from_text(&format!("stamp {name}\nlevel 0\nmmm\n")).unwrap()
+}
+
+/// The list's rows: what each picks and how it reads.
+fn menu_rows(sim: &Sim, view: &View) -> Vec<(usize, String)> {
+    let mut rows = Vec::new();
+    for block in panels::side_page(sim, view).blocks {
+        if let ui::Block::Table(_, table) = block {
+            for row in table {
+                let Some(Action::Stamp(suggest::Act::Choose(i))) = row.action else {
+                    panic!("a row that picks nothing: {row:?}");
+                };
+                rows.push((i, row.flat.unwrap().1));
+            }
+        }
+    }
+    rows
+}
+
+fn sections(sim: &Sim, view: &View) -> Vec<String> {
+    panels::side_page(sim, view)
+        .blocks
+        .into_iter()
+        .filter_map(|b| match b {
+            ui::Block::Section(name) => Some(name),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_current_stamp_button_opens_and_closes_the_list() {
+    let mut sim = yard(1);
+    let mut view = test_view();
+    assert!(!view.shown(&sim.world, MENU));
+    view.stamp_tool();
+    assert!(view.shown(&sim.world, MENU));
+    assert!(shell_spawn::TRAY_OPTIONS.iter().any(|o| o.0 == MENU));
+    assert!(
+        !shell_spawn::TRAY_OPTIONS
+            .iter()
+            .any(|o| o.0 == Action::NextStamp)
+    );
+    let label = systems::bar_label(&sim, &view, MENU).unwrap();
+    assert!(label.starts_with("Stamp: Bedroom "), "{label}");
+    dispatch(&mut view, &mut sim, MENU);
+    assert_eq!(view.panel, Some(Panel::StampPick));
+    assert_eq!(view.stamp, 0, "opening steps nothing");
+    dispatch(&mut view, &mut sim, MENU);
+    assert_eq!(view.panel, None);
+}
+
+#[test]
+fn every_stamp_is_listed_once_and_your_own_under_yours() {
+    let sim = yard(1);
+    let mut view = test_view();
+    view.stamp_tool();
+    view.panel = Some(Panel::StampPick);
+    let built_in = stamps::STARTER_SECTIONS.map(|s| s.0.to_string()).to_vec();
+    assert_eq!(sections(&sim, &view), built_in, "no empty Yours heading");
+
+    view.stamps.push(own_stamp("Pantry"));
+    let mut with_own = built_in;
+    with_own.push("Yours".into());
+    assert_eq!(sections(&sim, &view), with_own);
+    let rows = menu_rows(&sim, &view);
+    let mut picks: Vec<usize> = rows.iter().map(|r| r.0).collect();
+    picks.sort_unstable();
+    assert_eq!(picks, (0..view.stamps.len()).collect::<Vec<_>>());
+    for (i, text) in &rows {
+        let stamp = &view.stamps[*i];
+        let want = format!("{} {}", stamp.name(), stamps::size_words(stamp));
+        assert!(text.starts_with(&want), "{text}");
+        assert_eq!(text.ends_with(" chosen"), *i == view.stamp, "{text}");
+    }
+    assert_eq!(rows.last().unwrap().1, "Pantry 3x1");
+}
+
+#[test]
+fn a_pick_sets_the_stamp_closes_the_list_and_keeps_the_tool() {
+    for tool in [Tool::Stamp, Tool::FillArea] {
+        let mut sim = yard(1);
+        let mut view = test_view();
+        view.tool = tool;
+        dispatch(&mut view, &mut sim, MENU);
+        let temple = index_of("Temple");
+        dispatch(
+            &mut view,
+            &mut sim,
+            Action::Stamp(suggest::Act::Choose(temple)),
+        );
+        assert_eq!((view.stamp, view.tool, view.panel), (temple, tool, None));
+    }
+}
+
+#[test]
+fn a_pick_with_a_fill_box_down_plans_the_picked_stamp() {
+    let mut sim = yard(1);
+    let mut view = test_view();
+    view.tool = Tool::FillArea;
+    view.fill
+        .pick(Area::new(at(GROUND), at(GROUND).offset(20, 20, 0)));
+    let fill = |view: &mut View, world: &World| {
+        let stamp = view.stamps.get(view.stamp);
+        view.fill.refresh(world, stamp);
+        view.fill.total()
+    };
+    let bedrooms = fill(&mut view, &sim.world);
+    dispatch(&mut view, &mut sim, MENU);
+    let temple = Action::Stamp(suggest::Act::Choose(index_of("Temple")));
+    dispatch(&mut view, &mut sim, temple);
+    let temples = fill(&mut view, &sim.world);
+    assert!(temples < bedrooms, "{temples} of {bedrooms}");
+}
+
+#[test]
+fn the_next_click_on_the_map_places_the_picked_stamp() {
+    let mut sim = yard(1);
+    let mut view = test_view();
+    view.stamp_tool();
+    let temple = index_of("Temple");
+    dispatch(&mut view, &mut sim, MENU);
+    dispatch(
+        &mut view,
+        &mut sim,
+        Action::Stamp(suggest::Act::Choose(temple)),
+    );
+    let placed = view.stamp_commands(Area::single(at(GROUND)));
+    let [Command::PlaceStamp { stamp, .. }] = &placed[..] else {
+        panic!("{placed:?}");
+    };
+    assert_eq!(stamp.name(), "Temple");
+}
+
+#[test]
+fn stepping_back_closes_the_list_and_changes_nothing() {
+    let mut sim = yard(1);
+    let mut view = test_view();
+    view.tool = Tool::FillArea;
+    let area = Area::single(at(GROUND));
+    view.fill.pick(area);
+    view.stamp = index_of("Office");
+    dispatch(&mut view, &mut sim, MENU);
+    assert_eq!(view.modes().first(), Some(&ui::nav::Mode::StampMenu));
+    dispatch(&mut view, &mut sim, Action::Back);
+    assert_eq!(view.panel, None);
+    assert_eq!(view.stamp, index_of("Office"));
+    assert_eq!(view.tool, Tool::FillArea);
+    assert_eq!(view.fill.area, Some(area));
+}
+
+#[test]
+fn a_rotated_stamp_still_shows_as_current() {
+    let sim = yard(1);
+    let mut view = test_view();
+    view.stamp = index_of("Bedroom row");
+    view.stamp_tool();
+    let (w, h, _) = view.current_stamp().unwrap().size();
+    assert_ne!(w, h);
+    view.act(Action::RotateStamp);
+    view.panel = Some(Panel::StampPick);
+    let chosen: Vec<_> = menu_rows(&sim, &view)
+        .into_iter()
+        .filter(|r| r.1.ends_with("chosen"))
+        .collect();
+    let want = format!("Bedroom row {h}x{w} chosen");
+    assert_eq!(chosen, vec![(index_of("Bedroom row"), want)]);
+}
+
+#[test]
+fn no_built_in_name_size_or_mark_is_cut_in_the_narrowest_panel() {
+    let sim = yard(1);
+    let mut view = test_view();
+    view.stamp_tool();
+    view.panel = Some(Panel::StampPick);
+    let room = ui::shell::Layout::compute(Vec2::new(853.0, 480.0), 44.0, 140.0).hub_room();
+    for i in 0..stamps::starter_count() {
+        view.stamp = i;
+        let name = view.stamps[i].name().to_string();
+        let lines = panels::side_page(&sim, &view).lines_in(room);
+        let row = lines
+            .iter()
+            .find(|l| l.cells[0].label == name)
+            .expect("a row for every built-in stamp");
+        for (j, cell) in row.cells.iter().enumerate() {
+            assert_eq!(ui::fit::shown_label(row, j, false, false), cell.label);
+        }
+    }
+}
+
+#[test]
+fn the_open_list_keeps_clicks_and_the_wheel_off_the_map() {
+    use bevy::picking::hover::Hovered;
+    let mut app = App::new();
+    let mut view = test_view();
+    view.stamp_tool();
+    app.insert_resource(view)
+        .init_resource::<ButtonInput<MouseButton>>()
+        .add_systems(Update, suggest::stamp_menu);
+    let frame = app
+        .world_mut()
+        .spawn((shell_spawn::SidePanel, Hovered(false)))
+        .id();
+    let opener = app.world_mut().spawn((UiButton(MENU), Hovered(false))).id();
+    let run = |app: &mut App, over: Option<Entity>, click: bool| {
+        for e in [frame, opener] {
+            app.world_mut()
+                .entity_mut(e)
+                .insert(Hovered(over == Some(e)));
+        }
+        let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        mouse.release(MouseButton::Left);
+        mouse.clear();
+        if click {
+            mouse.press(MouseButton::Left);
+        }
+        app.world_mut().resource_mut::<View>().pointer_on_ui = false;
+        app.update();
+        let view = app.world().resource::<View>();
+        (view.panel.is_some(), view.pointer_on_ui)
+    };
+    assert_eq!(run(&mut app, None, true), (false, false), "nothing open");
+    app.world_mut().resource_mut::<View>().panel = Some(Panel::StampPick);
+    assert_eq!(run(&mut app, None, false), (true, false), "the map zooms");
+    assert_eq!(run(&mut app, Some(frame), false), (true, true));
+    assert_eq!(run(&mut app, Some(frame), true), (true, true));
+    assert_eq!(run(&mut app, Some(opener), true), (true, true));
+    assert_eq!(run(&mut app, None, true), (false, true), "swallowed");
+    app.world_mut().resource_mut::<View>().panel = Some(Panel::StampPick);
+    let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+    mouse.release_all();
+    mouse.clear();
+    mouse.press(MouseButton::Right);
+    app.world_mut().resource_mut::<View>().pointer_on_ui = false;
+    app.update();
+    let view = app.world().resource::<View>();
+    assert!(view.pointer_on_ui, "a right click inspects nothing");
+    let mouse = app
+        .world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .into_inner();
+    mouse.release_all();
+    mouse.clear();
+    let mut view = app.world_mut().resource_mut::<View>();
+    view.tool = Tool::Dig(sim::DigKind::Floor);
+    assert_eq!(run(&mut app, None, false), (false, false));
+}
