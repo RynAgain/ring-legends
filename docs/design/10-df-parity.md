@@ -164,7 +164,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | DF feature | Status | Milestone | Notes |
 |---|---|---|---|
 | Positions and nobles (leader, manager, bookkeeper, broker, sheriff, ...) | Match | M5 | |
-| Noble demands and mandates | Improve | M5 | Demands are shown with their consequences, no surprise hammerings |
+| Noble demands and mandates | Improve | M5 | Demands are shown with their consequences, no surprise hammerings. Where a jeweler's workshop stands, a noble may also ask for 1 to 4 new plain rings or amulets by rank, and the ruler for a crown while there is none, then for rings or amulets (#218) |
 | Justice: crimes, investigation, punishment, jail | Improve | M5 | Witnesses and evidence are visible |
 | Elevation to village, town, city and capital | Match | M5 | Wealth, citizens and working places for each step. The monarch's arrival as a person is not built |
 | Religion, temples, deities | Match | M5 | Original pantheons from worldgen |

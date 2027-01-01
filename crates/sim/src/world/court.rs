@@ -359,6 +359,39 @@ mod tests {
     }
 
     #[test]
+    fn a_ruler_wants_a_crown_first_then_rings_and_amulets() {
+        use crate::{Ask, ItemKind, WorkshopKind};
+        use std::collections::BTreeSet;
+        let (mut w, _) = capital();
+        assert!(w.court_needs().is_empty());
+        let asked = |w: &mut World| {
+            let ask = |tick| {
+                w.tick = tick;
+                match w.ruler_ask() {
+                    Some(Ask::Make { kind, total }) => Some((kind, total)),
+                    _ => None,
+                }
+            };
+            (0..80).filter_map(ask).collect::<BTreeSet<_>>()
+        };
+        assert!(asked(&mut w).is_empty());
+        let free = w
+            .furniture
+            .keys()
+            .next_back()
+            .expect("rooms")
+            .offset(0, 3, 0);
+        w.place_furniture(
+            crate::Area::single(free),
+            Furniture::Workshop(WorkshopKind::Jeweler),
+        );
+        assert_eq!(asked(&mut w), BTreeSet::from([(ItemKind::Crown, 1)]));
+        w.make_item(at(1), ItemKind::Crown, crate::material::GOLD, 0, None);
+        let want = crate::world::nobles::ADORNMENTS.map(|kind| (kind, 4));
+        assert_eq!(asked(&mut w), BTreeSet::from(want));
+    }
+
+    #[test]
     fn nobody_sets_out_until_the_rooms_stand_nor_in_a_war() {
         let mut w = realm();
         w.rank = Rank::Capital;

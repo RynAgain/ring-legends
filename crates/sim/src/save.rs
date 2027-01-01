@@ -17,7 +17,7 @@ pub(crate) const MAGIC: &[u8; 4] = b"RLSV";
 /// 92: the fort's name and who struck which coins, last in the world.
 /// 93: bones, no change of shape: an older game has no name for them.
 /// 94: boxes and barrels in the stores.
-/// 95: jewellery worn.
+/// 95: jewellery worn and gems set in things.
 /// 96: what each statue shows, last in the world.
 pub const SAVE_VERSION: u32 = 96;
 /// The oldest save still read; its labor experience counts on the old

@@ -12,7 +12,7 @@ use super::{Furniture, unit_value};
 use crate::LifeStage;
 use crate::{
     Event, FactionId, Happened, Home, ItemKind, MaterialId, PersonId, Purpose, Rng, SettlementId,
-    VisitorKind, material as m,
+    VisitorKind, WorkshopKind, material as m,
 };
 
 const DEMAND_SALT: u64 = 0x4b1d_9a3c_07e2_5f68;
@@ -42,6 +42,8 @@ const MAKEABLE: [ItemKind; 5] = [
     ItemKind::Pick,
     ItemKind::Axe,
 ];
+/// Jewellery a noble may ask for too, once a jeweler's workshop stands.
+pub(super) const ADORNMENTS: [ItemKind; 2] = [ItemKind::PlainRing, ItemKind::PlainAmulet];
 /// Rooms a noble may ask for.
 const ROOMS: [ZoneKind; 3] = [ZoneKind::Bedroom, ZoneKind::Dormitory, ZoneKind::Hospital];
 
@@ -156,6 +158,12 @@ impl Rank {
     pub fn noble_asks(self) -> (u16, u16) {
         let n = self as u16;
         (8 * n, 2 * n)
+    }
+
+    /// The count of new jewellery a noble of this rank asks for. It takes
+    /// dearer metal than the other things, so it is half as many.
+    pub fn jewel_asks(self) -> u16 {
+        self.noble_asks().1 / 2
     }
 
     /// Every place that must work to reach this rank.
@@ -648,7 +656,16 @@ impl World {
                 tiles,
             },
             1 => {
-                let kind = MAKEABLE[rng.range_i32(0, MAKEABLE.len() as i32) as usize];
+                let mut kinds = MAKEABLE.to_vec();
+                if self.has_jeweler() {
+                    kinds.extend(ADORNMENTS);
+                }
+                let kind = kinds[rng.range_i32(0, kinds.len() as i32) as usize];
+                let more = if kind.is_jewellery() {
+                    self.rank.jewel_asks()
+                } else {
+                    more
+                };
                 Ask::Make {
                     kind,
                     total: self.items_of(kind) as u16 + more,
@@ -661,9 +678,16 @@ impl World {
         self.open_demand(ask, realm);
     }
 
+    fn has_jeweler(&self) -> bool {
+        let mut shops = self.workshops.values();
+        shops.any(|w| w.kind == WorkshopKind::Jeweler)
+    }
+
     /// A lost room of the court first; else a bigger throne room, a
-    /// bigger bedroom or an export ban, whichever is not met already.
-    fn ruler_ask(&self) -> Option<Ask> {
+    /// bigger bedroom, jewellery where it can be made or an export ban,
+    /// whichever is not met already. Jewellery is a crown while the colony
+    /// has none, then rings and amulets.
+    pub(super) fn ruler_ask(&self) -> Option<Ask> {
         if let Some(&need) = self.court_needs().first() {
             return Some(Ask::Court(need));
         }
@@ -674,6 +698,21 @@ impl World {
             .filter(|&ask| !self.met(ask))
             .collect();
         let mut rng = Rng::mixed(self.tick ^ DEMAND_SALT);
+        if self.has_jeweler() {
+            asks.push(match self.items_of(ItemKind::Crown) {
+                0 => Ask::Make {
+                    kind: ItemKind::Crown,
+                    total: 1,
+                },
+                _ => {
+                    let kind = ADORNMENTS[rng.range_i32(0, ADORNMENTS.len() as i32) as usize];
+                    Ask::Make {
+                        kind,
+                        total: self.items_of(kind) as u16 + self.rank.jewel_asks(),
+                    }
+                }
+            });
+        }
         if self.allow_bans {
             let material = BANNABLE[rng.range_i32(0, BANNABLE.len() as i32) as usize];
             asks.push(Ask::NoExport { material });
@@ -755,6 +794,7 @@ pub(super) mod tests {
     use crate::world::guilds::Guild;
     use crate::world::testkit::{Z, citizen, hall};
     use crate::{ATLAS_SIZES, Area, Atlas, Command, Pos, WorldMap};
+    use std::collections::BTreeSet;
 
     pub(in crate::world) fn zoned(w: &mut World, kind: ZoneKind, x: i32) {
         let at = Pos::new(x, 4, Z);
@@ -863,6 +903,53 @@ pub(super) mod tests {
             }
         }
         assert!(rooms > 0);
+    }
+
+    #[test]
+    fn a_noble_wants_jewellery_only_where_a_jeweler_works() {
+        let mut w = realm();
+        w.rank = Rank::City;
+        w.posts[Post::Noble.code()] = w.citizens.iter().next().map(|(id, _)| id);
+        let asked = |w: &mut World| {
+            let ask = |tick| {
+                (w.tick, w.demand) = (tick, None);
+                w.make_demand();
+                w.demand().expect("asked").ask
+            };
+            (0..80).map(ask).collect::<Vec<_>>()
+        };
+        let jewels = |asks: &[Ask]| {
+            let asks = asks.iter().filter_map(|a| match a {
+                Ask::Make { kind, total } if kind.is_jewellery() => Some((*kind, *total)),
+                _ => None,
+            });
+            asks.collect::<BTreeSet<_>>()
+        };
+        assert!(jewels(&asked(&mut w)).is_empty());
+        let shop = Furniture::Workshop(WorkshopKind::Jeweler);
+        w.place_furniture(crate::Area::single(Pos::new(4, 4, Z)), shop);
+        assert!(w.has_jeweler());
+        let asks = asked(&mut w);
+        let want = BTreeSet::from(ADORNMENTS.map(|kind| (kind, 3)));
+        assert_eq!(jewels(&asks), want);
+        let plain = |a: &Ask| matches!(a, Ask::Make { kind, total: 6 } if MAKEABLE.contains(kind));
+        assert!(asks.iter().any(plain), "other things are still wanted");
+
+        w.demand = Some(Demand {
+            ask: Ask::Make {
+                kind: ItemKind::PlainRing,
+                total: 2,
+            },
+            realm: w.ruling_realm().expect("a realm").1,
+            deadline: w.tick + crate::DAY_TICKS,
+            broken: false,
+        });
+        let at = Pos::new(1, 1, Z);
+        for (metal, met) in [(m::SILVER, false), (m::GOLD, true)] {
+            w.make_item(at, ItemKind::PlainRing, metal, 0, None);
+            w.judge_demand();
+            assert_eq!(w.demand().is_none(), met);
+        }
     }
 
     /// A village with a leader and a sheriff and no beds, jail or tavern.

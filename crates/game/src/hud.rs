@@ -1683,7 +1683,10 @@ pub(crate) fn election_line(world: &World) -> Option<String> {
 pub(crate) fn ask_words(ask: sim::Ask) -> String {
     match ask {
         sim::Ask::Room { kind, tiles } => format!("a {} of {tiles} tiles", room_word(kind)),
-        sim::Ask::Make { kind, total } => format!("{total} {}s in the colony", kind.name()),
+        sim::Ask::Make { kind, total } => {
+            let s = if total == 1 { "" } else { "s" };
+            format!("{total} {}{s} in the colony", kind.name())
+        }
         sim::Ask::NoExport { material } => {
             format!("no export of {}", crate::render::material_name(material))
         }
