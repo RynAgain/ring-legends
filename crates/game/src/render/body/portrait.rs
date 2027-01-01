@@ -1339,7 +1339,7 @@ impl Sitter {
     fn stone(&self, f: &mut Canvas, at: (f32, f32), r: f32, gem: sim::MaterialId) {
         let (dark, mid, light) = worn::metal(gem);
         f.piece(|x, y| {
-            oval(x, y, at, (r, r)).then(|| match x - at.0 + y - at.1 {
+            oval(x, y, at, (r, r)).then_some(match x - at.0 + y - at.1 {
                 d if d < -0.8 => light,
                 d if d > 1.4 => dark,
                 _ => mid,
