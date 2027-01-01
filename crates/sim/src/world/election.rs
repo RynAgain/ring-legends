@@ -1,5 +1,5 @@
 //! The leader is elected: every adult citizen but the noble votes for one
-//! of the others, and the most voted leads. A tie goes to the higher score
+//! of the others not in jail, and the most voted leads. A tie goes to the higher score
 //! from all voters, then to who arrived first.
 
 use std::cmp::Reverse;
@@ -75,11 +75,14 @@ impl World {
             .map(|(id, _)| id)
             .filter(|&id| self.stage_of(id) >= LifeStage::Adult && Some(id) != self.noble())
             .collect();
-        // Votes and summed score of each candidate, in the order of `voters`.
-        let mut tally = vec![(0u16, 0i32); voters.len()];
+        let candidates: Vec<CitizenId> = (voters.iter().copied())
+            .filter(|&id| self.citizens.get(id).is_some_and(|c| c.jail.is_none()))
+            .collect();
+        // Votes and summed score of each candidate, in the order of `candidates`.
+        let mut tally = vec![(0u16, 0i32); candidates.len()];
         for &voter in &voters {
             let mut choice: Option<(i32, Reverse<u32>, usize)> = None;
-            for (i, &other) in voters.iter().enumerate() {
+            for (i, &other) in candidates.iter().enumerate() {
                 if other == voter {
                     continue;
                 }
@@ -94,15 +97,15 @@ impl World {
                 tally[i].0 += 1;
             }
         }
-        let mut order: Vec<usize> = (0..voters.len()).collect();
+        let mut order: Vec<usize> = (0..candidates.len()).collect();
         order.sort_by_key(|&i| {
             let (votes, score) = tally[i];
-            (Reverse(votes), Reverse(score), self.arrival(voters[i]))
+            (Reverse(votes), Reverse(score), self.arrival(candidates[i]))
         });
         let Some(&first) = order.first() else {
             return;
         };
-        let winner = voters[first];
+        let winner = candidates[first];
         let gave_up = self.post_of(winner).filter(|&p| p != Post::Leader);
         if let Some(post) = gave_up {
             self.posts[post.code()] = None;
@@ -111,7 +114,7 @@ impl World {
         self.election.votes = order
             .iter()
             .filter(|&&i| tally[i].0 > 0)
-            .map(|&i| (voters[i], tally[i].0))
+            .map(|&i| (candidates[i], tally[i].0))
             .collect();
         self.events.push(Event::LeaderElected {
             citizen: winner,
@@ -157,7 +160,7 @@ impl World {
 mod tests {
     use super::*;
     use crate::world::testkit::{citizen, folk, hall};
-    use crate::{Bond, Command, Pos, Rng};
+    use crate::{Bond, Command, Jail, Pos, Rng};
 
     /// A hall with `n` adults who have nothing to tell them apart.
     fn alike(n: i32) -> (World, Vec<CitizenId>) {
@@ -269,6 +272,25 @@ mod tests {
         let votes = w.leader_votes();
         assert_eq!(votes.iter().map(|v| v.1).sum::<u16>(), 2);
         assert!(votes.iter().all(|v| v.0 != child && v.0 != folk[2].0));
+    }
+
+    #[test]
+    fn the_jailed_vote_but_get_no_votes_and_a_leader_jailed_later_stays() {
+        let (mut w, ids) = alike(3);
+        let jail = |w: &mut World, who| {
+            w.citizens.get_mut(who).expect("live").jail = Some(Jail {
+                cell: Pos::new(0, 0, 0),
+                until: u64::MAX,
+                crime: 0,
+            });
+        };
+        jail(&mut w, ids[0]);
+        vote_on(&mut w, FIRST_ELECTION_DAY);
+        assert_eq!(w.holder(Post::Leader), Some(ids[1]));
+        assert_eq!(w.leader_votes(), [(ids[1], 2), (ids[2], 1)]);
+        jail(&mut w, ids[1]);
+        vote_on(&mut w, FIRST_ELECTION_DAY + 1);
+        assert_eq!(w.holder(Post::Leader), Some(ids[1]));
     }
 
     #[test]
