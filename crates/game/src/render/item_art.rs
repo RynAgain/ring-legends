@@ -205,6 +205,20 @@ fn art(kind: ItemKind) -> Art {
             "....kwwk....",
             "....kggk....",
         ],
+        ItemKind::Hammer => [
+            "kkkkkkkkkk..",
+            "kllklllllkk.",
+            "kllkmmmmmmmk",
+            "kllkmmmmmmdk",
+            "klmkddddddk.",
+            "kkkkkwwkkk..",
+            "....kwwk....",
+            "....kwWk....",
+            "....kwWk....",
+            "....kwWk....",
+            "....krrk....",
+            "....kggk....",
+        ],
         ItemKind::Spear => [
             ".....kk.....",
             "....kllk....",
@@ -648,6 +662,8 @@ mod tests {
         ];
         let kinds = [
             ItemKind::Sword,
+            ItemKind::Hammer,
+            ItemKind::Spear,
             ItemKind::Helm,
             ItemKind::Pick,
             ItemKind::Mail,

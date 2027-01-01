@@ -922,11 +922,10 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
                 ", {}: {}{}, {} orders, {}, {}, input from {}, products to {}{}",
                 piece_name(Piece::Furniture(piece)),
                 recipe_text(&product, recipe),
-                if recipes > 1 {
-                    format!(
-                        " (recipe {} of {recipes})",
-                        shop.kind.base_of(usize::from(shop.recipe)) + 1
-                    )
+                if recipes.len() > 1 {
+                    let base = shop.kind.base_of(usize::from(shop.recipe));
+                    let at = recipes.iter().position(|&r| r == base);
+                    format!(" (recipe {} of {})", at.map_or(1, |i| i + 1), recipes.len())
                 } else {
                     String::new()
                 },

@@ -3462,6 +3462,7 @@ impl World {
                     Want::Nothing => 0,
                     Want::Any => 1,
                     Want::Kind(k) => 2 + k as u64,
+                    Want::BestForFoe => u64::MAX,
                 });
             }
             match s.schedule {

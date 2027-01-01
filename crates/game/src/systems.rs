@@ -1405,6 +1405,7 @@ fn raider_facts(world: &World, raider: &sim::Raider, glide: &Glide, now: f32) ->
         moving: glide.moving(now),
         down: raider.body.harm() >= sim::DOWN_AT,
         fighting: anim::citizen_beside(world, raider.pos),
+        hammer: raider.gear.iter().any(|g| g.kind == sim::ItemKind::Hammer),
     }
 }
 

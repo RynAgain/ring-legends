@@ -1,13 +1,14 @@
 //! The maths of a blow and the combat log (see 14). A fighter's weapon
-//! sets the damage and whether it cuts, pierces or crushes, their strength
-//! scales it, and armour on the part struck takes some off; fighting skill and agility, less the guard of
-//! a shield, set the chance to land it. A bow with arrows left shoots
-//! from a distance. Every blow adds a plain line to a capped log.
+//! sets the damage and whether it cuts, pierces or crushes, their
+//! strength scales it, and armour on the part struck takes some off;
+//! fighting skill and agility, less the guard of a shield, set the chance
+//! to land it. A bow with arrows left shoots from a distance. Every blow
+//! adds a plain line to a capped log.
 
 use std::collections::VecDeque;
 
 use super::arms::{Blow, Effect, Gear, gear_word, stat};
-use super::body::random_part;
+use super::body::{PART_ODDS, random_part};
 use super::{CitizenId, ItemKind, Quality, RaiderId, Stuff, World};
 use crate::{Attribute, BodyPart, Death, MaterialId, Pos, Rng, Wound};
 
@@ -151,6 +152,21 @@ impl Kit {
         let net = damage * (100 + make) / 100 - self.cover[part as usize];
         let turned = self.hide && blow != Blow::Crush && net * TURNED < damage;
         (net > 0 && !turned).then(|| (net / POINT).max(1) as u8)
+    }
+
+    /// Points ten landed blows with such a weapon do, one on each place a
+    /// blow can land, from an arm of usual strength.
+    pub fn hurt_by(&self, weapon: ItemKind, material: MaterialId, quality: Quality) -> u32 {
+        let Some(Effect::Damage(damage)) = stat(weapon, material, quality) else {
+            return 0;
+        };
+        PART_ODDS
+            .iter()
+            .filter_map(|&(part, odds)| {
+                let points = self.points(weapon.blow(), i32::from(damage), part)?;
+                Some(u32::from(points) * odds)
+            })
+            .sum()
     }
 
     /// A bow with an arrow to put on it.
@@ -425,6 +441,7 @@ mod tests {
         for (kit, want) in [
             (armed(ItemKind::Sword, 0), Wound::Cut),
             (armed(ItemKind::Spear, 0), Wound::Cut),
+            (armed(ItemKind::Hammer, 0), Wound::Break),
             (armed(ItemKind::Bow, 5), Wound::Cut),
             (armed(ItemKind::Bow, 0), Wound::Break),
             (Kit::default(), Wound::Break),
@@ -434,6 +451,7 @@ mod tests {
             assert!(got.iter().all(|&w| w == want), "{want:?}");
         }
         assert_eq!(ItemKind::Sword.blow(), Blow::Cut);
+        assert_eq!(ItemKind::Hammer.blow(), Blow::Crush);
         for k in [ItemKind::Spear, ItemKind::Arrow, ItemKind::BallistaBolt] {
             assert_eq!(k.blow(), Blow::Pierce);
         }
@@ -449,6 +467,17 @@ mod tests {
         assert_eq!(on_demon(ItemKind::Spear, m::IRON_BAR, Stuff::Iron), 0);
         assert_eq!(on_demon(ItemKind::Sword, m::STEEL_BAR, Stuff::Iron), 1);
         assert_eq!(on_demon(ItemKind::Sword, m::IRON_BAR, Stuff::Gold), 3);
+    }
+
+    #[test]
+    fn iron_and_obsidian_fear_a_hammer_and_gold_a_sword() {
+        for metal in [m::IRON_BAR, m::STEEL_BAR] {
+            let [iron, obsidian, gold] = [Stuff::Iron, Stuff::Obsidian, Stuff::Gold]
+                .map(|s| [ItemKind::Hammer, ItemKind::Sword].map(|k| on_demon(k, metal, s)));
+            assert!(iron[0] > iron[1], "{iron:?}");
+            assert!(obsidian[0] >= 2 * obsidian[1], "{obsidian:?}");
+            assert!(gold[1] >= 2 * gold[0], "{gold:?}");
+        }
     }
 
     #[test]

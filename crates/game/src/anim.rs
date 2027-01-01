@@ -7,7 +7,7 @@ use crate::MOVE_TICKS;
 use crate::motion::{Glide, Who};
 use crate::render::{CreaturePose, Pose};
 use bevy::prelude::Component;
-use sim::{Care, CitizenId, DOWN_AT, Furniture, LifeStage, Need, STRIKE_TICKS, World};
+use sim::{Care, CitizenId, DOWN_AT, Furniture, ItemKind, LifeStage, Need, STRIKE_TICKS, World};
 
 /// The sim clock as the animation sees it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -49,6 +49,8 @@ pub struct Facts {
     pub down: bool,
     /// Able to fight, with a raider or monster beside them.
     pub fighting: bool,
+    /// Carries a war hammer.
+    pub hammer: bool,
     /// On a chair, or eating where they stand.
     pub seated: bool,
     pub felling: bool,
@@ -81,6 +83,7 @@ pub fn facts_of(world: &World, id: CitizenId, moving: bool) -> Facts {
             || c.crew.is_some_and(|k| k.carrying),
         down: c.body.harm() >= DOWN_AT,
         fighting: c.body.can_fight() && foe_beside(world, c.pos),
+        hammer: c.arms.worn.iter().any(|w| w.kind == ItemKind::Hammer),
         seated: world.furniture().get(&c.pos) == Some(&Furniture::Chair)
             || c.errand
                 .is_some_and(|e| e.need == Need::Hunger && e.at == c.pos),
@@ -94,6 +97,10 @@ pub fn facts_of(world: &World, id: CitizenId, moving: bool) -> Facts {
     }
 }
 
+fn fight_pose(hammer: bool) -> Pose {
+    if hammer { Pose::Smash } else { Pose::Fight }
+}
+
 /// The pose for what a citizen is doing, most pressing first.
 pub fn pose_from(f: Facts) -> Pose {
     if f.lying {
@@ -105,7 +112,7 @@ pub fn pose_from(f: Facts) -> Pose {
     if f.down {
         Pose::Down
     } else if f.fighting {
-        Pose::Fight
+        fight_pose(f.hammer)
     } else if f.seated {
         Pose::Sit
     } else if f.felling {
@@ -202,7 +209,7 @@ pub fn frame_index(pose: Pose, step: Step, clock: Clock, who: Who) -> usize {
             IDLE[at.floor().max(0.0) as usize % IDLE.len()]
         }
         Pose::Dig | Pose::Chop | Pose::Craft => cycle(0.18),
-        Pose::Fight => {
+        Pose::Fight | Pose::Smash => {
             if clock.ticks_per_sec <= 30.0 {
                 // The sim lands a blow when `tick + index` is a multiple
                 // of STRIKE_TICKS: that is frame 2, the strike.
@@ -269,6 +276,8 @@ pub struct RaiderFacts {
     pub down: bool,
     /// A colonist in reach.
     pub fighting: bool,
+    /// Carries a war hammer.
+    pub hammer: bool,
 }
 
 /// The pose picker for raiders: down beats fighting beats walking.
@@ -276,7 +285,7 @@ pub fn raider_pose(f: RaiderFacts) -> Pose {
     if f.down {
         Pose::Down
     } else if f.fighting {
-        Pose::Fight
+        fight_pose(f.hammer)
     } else if f.moving {
         Pose::Walk
     } else {
@@ -284,7 +293,7 @@ pub fn raider_pose(f: RaiderFacts) -> Pose {
     }
 }
 
-/// A raider's frame of its strip (idle, walk, fight, down).
+/// A raider's frame of its strip (see [`crate::render::RAIDER_POSES`]).
 pub fn raider_index(f: RaiderFacts, step: Step, clock: Clock, who: Who) -> usize {
     let pose = raider_pose(f);
     crate::render::raider_start(pose) + frame_index(pose, step, clock, who).min(pose.frames() - 1)
@@ -599,6 +608,15 @@ mod tests {
             }),
             Pose::Fight
         );
+        assert_eq!(
+            on(Facts {
+                fighting: true,
+                hammer: true,
+                ..f
+            }),
+            Pose::Smash
+        );
+        assert_eq!(on(Facts { hammer: true, ..f }), Pose::Idle);
         assert_eq!(on(Facts { seated: true, ..f }), Pose::Sit);
         assert_eq!(on(Facts { down: true, ..f }), Pose::Down);
         let asleep = Facts { lying: true, ..f };
@@ -692,7 +710,8 @@ mod tests {
             on(RaiderFacts {
                 down: true,
                 moving: true,
-                fighting: true
+                fighting: true,
+                hammer: false,
             }),
             Pose::Down,
             "the most pressing wins"

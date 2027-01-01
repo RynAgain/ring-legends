@@ -51,7 +51,8 @@ pub(super) fn open(
     others: &[(Pos, What)],
 ) -> Entity {
     let shop = &world.workshops()[&bench];
-    let count = shop.kind.base_recipes();
+    let recipes = shop.kind.base_recipes();
+    let count = recipes.len();
     let columns = if count > ONE_COLUMN { 2 } else { 1 };
     let width = [620.0, 1240.0][columns - 1];
     commands
@@ -78,8 +79,7 @@ pub(super) fn open(
                     ..default()
                 })
                 .with_children(|sides| {
-                    for first in (0..count).step_by(count.div_ceil(columns)) {
-                        let last = (first + count.div_ceil(columns)).min(count);
+                    for part in recipes.chunks(count.div_ceil(columns)) {
                         let column = Node {
                             flex_direction: FlexDirection::Column,
                             flex_basis: Val::Px(0.0),
@@ -88,7 +88,7 @@ pub(super) fn open(
                             ..default()
                         };
                         sides.spawn(column).with_children(|rows| {
-                            for recipe in first..last {
+                            for &recipe in part {
                                 row(rows, world, bench, recipe as u8);
                             }
                         });

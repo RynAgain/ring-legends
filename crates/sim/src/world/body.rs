@@ -368,13 +368,23 @@ impl Body {
 
 /// Where a blow lands.
 pub(super) fn random_part(rng: &mut Rng) -> BodyPart {
-    match rng.range_i32(0, 10) {
-        0 => BodyPart::Head,
-        1..=3 => BodyPart::Torso,
-        4..=6 => BodyPart::Arm,
-        _ => BodyPart::Leg,
+    let mut roll = rng.range_i32(0, 10) as u32;
+    for (part, odds) in PART_ODDS {
+        if roll < odds {
+            return part;
+        }
+        roll -= odds;
     }
+    unreachable!("the odds come to ten")
 }
+
+/// Blows in ten that land on each part.
+pub(super) const PART_ODDS: [(BodyPart, u32); 4] = [
+    (BodyPart::Head, 1),
+    (BodyPart::Torso, 3),
+    (BodyPart::Arm, 3),
+    (BodyPart::Leg, 3),
+];
 
 impl Citizen {
     /// A marked doctor who can still do the work of medicine.

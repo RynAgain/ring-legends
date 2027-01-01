@@ -18,10 +18,12 @@ pub enum Pose {
     Sleep,
     Sit,
     Down,
+    /// Fighting with a war hammer.
+    Smash,
 }
 
 impl Pose {
-    pub const ALL: [Pose; 10] = [
+    pub const ALL: [Pose; 11] = [
         Pose::Idle,
         Pose::Walk,
         Pose::Dig,
@@ -32,13 +34,20 @@ impl Pose {
         Pose::Sleep,
         Pose::Sit,
         Pose::Down,
+        Pose::Smash,
     ];
 
     /// Frames in the strip of this pose, the same for every look.
     pub const fn frames(self) -> usize {
         match self {
             Pose::Idle => 3,
-            Pose::Walk | Pose::Dig | Pose::Chop | Pose::Craft | Pose::Carry | Pose::Fight => 4,
+            Pose::Walk
+            | Pose::Dig
+            | Pose::Chop
+            | Pose::Craft
+            | Pose::Carry
+            | Pose::Fight
+            | Pose::Smash => 4,
             Pose::Sleep | Pose::Sit => 2,
             Pose::Down => 1,
         }
@@ -178,6 +187,18 @@ fn swings(tool: Tool, side: bool) -> [Beat; 4] {
             ((1, -6), -62.0, 9.0, 0),
             ((-4, 2), 14.0, 8.0, 0),
             ((1, -1), -70.0, 9.0, 0),
+        ],
+        (Tool::WarHammer, false) => [
+            ((1, 0), -85.0, 6.0, 0),
+            ((1, -5), -78.0, 5.0, 0),
+            ((-6, 2), 78.0, 6.0, 1),
+            ((1, -2), -58.0, 6.0, 0),
+        ],
+        (Tool::WarHammer, true) => [
+            ((5, 0), -72.0, 7.0, 0),
+            ((1, -5), -128.0, 6.0, 0),
+            ((7, 2), 38.0, 6.0, 1),
+            ((6, -1), -35.0, 6.0, 0),
         ],
         (Tool::Sword, true) => [
             ((5, 1), -75.0, 9.0, 0),
@@ -365,6 +386,7 @@ pub fn citizen_frames(look: CitizenLook, pose: Pose) -> Vec<Vec<u8>> {
         Pose::Chop => armed(look, Tool::Axe),
         Pose::Craft => armed(look, Tool::Hammer),
         Pose::Fight => armed(look, Tool::Sword),
+        Pose::Smash => armed(look, Tool::WarHammer),
         Pose::Carry => (0..4)
             .map(|i| {
                 still(Stance {
@@ -496,6 +518,7 @@ mod tests {
             Pose::Craft,
             Pose::Carry,
             Pose::Fight,
+            Pose::Smash,
         ] {
             let frames = citizen_frames(l, pose);
             for i in 0..frames.len() {

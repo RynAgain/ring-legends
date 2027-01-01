@@ -380,11 +380,12 @@ pub fn monster_strip(art: &dyn Art, look: MonsterLook) -> Vec<u8> {
 
 /// The poses a raider is drawn in, in the order of its strip: the same
 /// frames as a citizen's, so a raider picks its pose as a citizen does.
-pub const RAIDER_POSES: [super::Pose; 4] = [
+pub const RAIDER_POSES: [super::Pose; 5] = [
     super::Pose::Idle,
     super::Pose::Walk,
     super::Pose::Fight,
     super::Pose::Down,
+    super::Pose::Smash,
 ];
 
 /// Where a raider's pose begins in its strip.
@@ -400,7 +401,7 @@ pub fn raider_strip_len() -> usize {
     RAIDER_POSES.iter().map(|p| p.frames()).sum()
 }
 
-/// A raider's idle, walk, fight and down frames, side by side.
+/// A raider's idle, walk, fight, down and hammer frames, side by side.
 pub fn raider_strip(art: &dyn Art, look: super::CitizenLook) -> Vec<u8> {
     let frames: Vec<Vec<u8>> = RAIDER_POSES
         .into_iter()
@@ -573,7 +574,7 @@ mod tests {
         }
         assert_eq!(raider_start(Pose::Idle), 0);
         assert_eq!(
-            raider_start(Pose::Down) + Pose::Down.frames(),
+            raider_start(Pose::Smash) + Pose::Smash.frames(),
             raider_strip_len()
         );
     }

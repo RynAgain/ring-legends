@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 
 use super::animals::{AnimalId, Species};
 use super::arms::{ArmsCategory, Effect, Slot};
-use super::blows::QUIVER;
+use super::blows::{Kit, QUIVER};
 use super::{AlertLevel, CitizenId, ItemId, ItemKind, RaiderId, World, ZoneKind};
 use crate::{BodyPart, LifeStage, MaterialId, Pos, Quality, Rng, Wound};
 
@@ -56,7 +56,12 @@ pub fn slot_name(slot: Slot) -> &'static str {
 /// The kinds that can fill a slot, for the loadout buttons.
 pub fn kinds_for(slot: Slot) -> &'static [ItemKind] {
     match slot {
-        Slot::Hand => &[ItemKind::Sword, ItemKind::Spear, ItemKind::Bow],
+        Slot::Hand => &[
+            ItemKind::Sword,
+            ItemKind::Spear,
+            ItemKind::Hammer,
+            ItemKind::Bow,
+        ],
         Slot::OffHand => &[ItemKind::Shield],
         Slot::Head => &[ItemKind::Helm],
         Slot::Body => &[ItemKind::Mail],
@@ -74,6 +79,9 @@ pub enum Want {
     /// The best piece lying about for the slot.
     Any,
     Kind(ItemKind),
+    /// The weapon that hurts the foes now on the map most. Saves keep a
+    /// choice's place in this list: a new one goes last.
+    BestForFoe,
 }
 
 impl Want {
@@ -82,6 +90,7 @@ impl Want {
             Want::Nothing => "none",
             Want::Any => "any",
             Want::Kind(kind) => kind.name(),
+            Want::BestForFoe => "best for the foe",
         }
     }
 
@@ -95,14 +104,22 @@ impl Want {
                 .iter()
                 .position(|&x| x == k)
                 .and_then(|i| kinds.get(i + 1))
-                .map_or(Want::Nothing, |&k| Want::Kind(k)),
+                .map_or(
+                    if slot == Slot::Hand {
+                        Want::BestForFoe
+                    } else {
+                        Want::Nothing
+                    },
+                    |&k| Want::Kind(k),
+                ),
+            Want::BestForFoe => Want::Nothing,
         }
     }
 
     fn fits(self, kind: ItemKind) -> bool {
         match self {
             Want::Nothing => false,
-            Want::Any => true,
+            Want::Any | Want::BestForFoe => true,
             Want::Kind(k) => k == kind,
         }
     }
@@ -608,6 +625,17 @@ impl World {
         }
     }
 
+    /// The bodies of the raiders in the open and the monsters on the map.
+    fn foe_kits(&self) -> Vec<Kit> {
+        let raiders = self.raiders.iter();
+        let mut kits: Vec<Kit> = raiders
+            .filter(|(_, r)| !self.raider_hidden(r.band))
+            .map(|(id, _)| self.raider_kit(id))
+            .collect();
+        kits.extend(self.monsters.list.iter().map(|m| self.monster_kit(m)));
+        kits
+    }
+
     /// A trip to the nearest free piece the loadout lacks.
     fn fetch_duty(
         &mut self,
@@ -621,10 +649,15 @@ impl World {
         let used = self.items_in_use();
         for slot in SLOTS {
             let want = squad.want(slot);
+            let foes = if want == Want::BestForFoe {
+                self.foe_kits()
+            } else {
+                Vec::new()
+            };
             if want == Want::Nothing || worn.iter().any(|w| w.kind.slot() == Some(slot)) {
                 continue;
             }
-            let mut best: Option<(u16, ItemId)> = None;
+            let mut best: Option<((u32, u16, bool), ItemId)> = None;
             for (id, item) in self.items.iter() {
                 let fits = item.kind.slot() == Some(slot)
                     && item.kind.arms_category() != Some(ArmsCategory::Ammo)
@@ -642,8 +675,15 @@ impl World {
                     Some(Effect::Damage(d) | Effect::Cover(d)) => d,
                     None => 0,
                 };
-                if best.is_none_or(|(b, _)| power > b) {
-                    best = Some((power, id));
+                let on_foes = foes
+                    .iter()
+                    .map(|f| f.hurt_by(item.kind, item.material, item.quality))
+                    .sum();
+                // Of two as strong, the one that leaves a bleeding wound.
+                let bleeds = want == Want::BestForFoe && item.kind.blow().wound() == Wound::Cut;
+                let worth = (on_foes, power, bleeds);
+                if best.is_none_or(|(b, _)| worth > b) {
+                    best = Some((worth, id));
                 }
             }
             if let Some((_, item)) = best {
@@ -799,7 +839,7 @@ impl World {
 mod tests {
     use super::*;
     use crate::world::fight::tests::{M, Z, scene};
-    use crate::{BodyPart, Command, Death, Map, Wound};
+    use crate::{BodyPart, Command, Death, Map, Wound, material as m};
 
     fn plain(citizens: i32) -> World {
         let mut w = World::new(Map::layered(1, 1, 1, Z, &mut Rng::new(1)));
@@ -844,6 +884,110 @@ mod tests {
             .body
             .hurt_part(BodyPart::Arm, Wound::Break, 3);
         assert!(!w.squad_can_fight(id));
+    }
+
+    fn lay(w: &mut World, kind: ItemKind, metal: MaterialId) -> ItemId {
+        w.make_item(Pos::new(M + 2, M, Z), kind, metal, 0, None)
+    }
+
+    fn fetched(w: &mut World, want: Want) -> Option<ItemId> {
+        let squad = Squad {
+            name: String::new(),
+            members: Vec::new(),
+            animals: Vec::new(),
+            loadout: [
+                want,
+                Want::Nothing,
+                Want::Nothing,
+                Want::Nothing,
+                Want::Nothing,
+            ],
+            schedule: Schedule::Off,
+            order: None,
+            equipping: true,
+        };
+        let id = first(w);
+        match w.fetch_duty(&squad, id, &mut BTreeSet::new()) {
+            Some(Duty::Fetch { item, .. }) => Some(item),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn best_for_the_foe_takes_the_weapon_that_hurts_what_is_on_the_map() {
+        let mut w = plain(1);
+        let sword = lay(&mut w, ItemKind::Sword, m::IRON_BAR);
+        let hammer = lay(&mut w, ItemKind::Hammer, m::IRON_BAR);
+        let steel_spear = lay(&mut w, ItemKind::Spear, m::STEEL_BAR);
+        let best = |w: &mut World| fetched(w, Want::BestForFoe);
+        assert_eq!(best(&mut w), Some(steel_spear), "no foe: the strongest");
+        assert_eq!(fetched(&mut w, Want::Kind(ItemKind::Sword)), Some(sword));
+        for (stuff, want) in [
+            (crate::Stuff::Iron, hammer),
+            (crate::Stuff::Obsidian, hammer),
+            (crate::Stuff::Gold, steel_spear),
+        ] {
+            w.monsters.list.clear();
+            w.place_demon_of(stuff, Pos::new(M + 9, M, Z));
+            assert_eq!(best(&mut w), Some(want), "{stuff:?}");
+        }
+        w.monsters.list.clear();
+        w.items.remove(steel_spear);
+        assert_eq!(best(&mut w), Some(sword), "as strong, and it bleeds");
+    }
+
+    /// The places a save of version 85 holds of a kind, a setting and a
+    /// forge line.
+    #[test]
+    fn a_save_from_before_the_hammer_keeps_its_weapons_and_settings() {
+        for (kind, place) in [
+            (ItemKind::Sword, 12u8),
+            (ItemKind::Spear, 13),
+            (ItemKind::Bow, 14),
+            (ItemKind::Amulet, 25),
+        ] {
+            assert_eq!(postcard::to_stdvec(&kind).unwrap(), [place], "{kind:?}");
+            let want = Want::Kind(kind);
+            assert_eq!(postcard::to_stdvec(&want).unwrap(), [2, place]);
+        }
+        let mut w = plain(1);
+        // As an old save loads.
+        w.set_auto_judge(false);
+        let id = first(&w);
+        for kind in [ItemKind::Sword, ItemKind::Spear, ItemKind::Bow] {
+            lay(&mut w, kind, m::IRON_BAR);
+            w.citizens.get_mut(id).unwrap().arms.worn.push(Worn {
+                kind,
+                material: m::STEEL_BAR,
+                quality: Quality::Plain,
+            });
+        }
+        w.add_squad();
+        w.squads[0].loadout[0] = Want::Kind(ItemKind::Spear);
+        let old = World::load_bytes(&w.save_bytes_as(85)).expect("an old save loads");
+        assert_eq!(old.state_hash(), w.state_hash());
+        assert_eq!(old.squads[0].loadout[0], Want::Kind(ItemKind::Spear));
+        assert_eq!(
+            old.citizens.get(id).unwrap().arms.worn,
+            w.citizens.get(id).unwrap().arms.worn
+        );
+        for kind in [ItemKind::Sword, ItemKind::Spear, ItemKind::Bow] {
+            assert_eq!(old.items.iter().filter(|(_, i)| i.kind == kind).count(), 1);
+        }
+    }
+
+    #[test]
+    fn a_soldier_with_a_weapon_keeps_it_when_a_better_one_for_the_foe_lies_about() {
+        let mut w = plain(1);
+        lay(&mut w, ItemKind::Hammer, m::IRON_BAR);
+        let id = first(&w);
+        w.citizens.get_mut(id).unwrap().arms.worn.push(Worn {
+            kind: ItemKind::Sword,
+            material: m::IRON_BAR,
+            quality: Quality::Plain,
+        });
+        w.place_demon_of(crate::Stuff::Iron, Pos::new(M + 9, M, Z));
+        assert_eq!(fetched(&mut w, Want::BestForFoe), None);
     }
 
     #[test]

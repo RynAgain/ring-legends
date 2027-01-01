@@ -97,11 +97,17 @@ fn loadout_cycles_and_orders_and_schedules_are_kept() {
     assert_eq!(w.squads()[0].loadout[0], Want::Any);
     let mut want = Want::Nothing;
     let mut seen = vec![];
-    for _ in 0..10 {
+    for _ in 0..14 {
         want = want.next(Slot::Hand);
         seen.push(want);
     }
-    assert!(seen.contains(&Want::Kind(ItemKind::Sword)));
+    for want in [
+        Want::Kind(ItemKind::Sword),
+        Want::Kind(ItemKind::Hammer),
+        Want::BestForFoe,
+    ] {
+        assert!(seen.contains(&want), "{want:?}");
+    }
     assert_eq!(seen.iter().filter(|w| **w == Want::Nothing).count(), 2);
     let at = Pos::new(5, 6, Z);
     cmd(

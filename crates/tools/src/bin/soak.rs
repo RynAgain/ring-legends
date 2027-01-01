@@ -335,12 +335,11 @@ const GOODS_TICKS: u64 = 5_000;
 
 /// The magic recipes of the forge, in order.
 fn magic_recipes() -> Vec<(u8, sim::Recipe)> {
+    let recipes = WorkshopKind::Forge.recipes();
     WorkshopKind::Forge
-        .recipes()
-        .iter()
-        .copied()
-        .take(WorkshopKind::Forge.base_recipes())
-        .enumerate()
+        .base_recipes()
+        .into_iter()
+        .map(|i| (i, recipes[i]))
         .filter(|(_, r)| matches!(r.product, sim::Product::Item(k) if k.is_magic()))
         .map(|(i, r)| (i as u8, r))
         .collect()

@@ -1,4 +1,4 @@
-//! Arms and armour (see 14 and 15). Swords, spears, bows, shields, helms,
+//! Arms and armour (see 14 and 15). Swords, spears, war hammers, bows, shields, helms,
 //! mail and greaves are finished items made of a material; arrows and
 //! bolts are ammunition, one item each. This holds the stat table the
 //! army and combat streams read, and the loadout a raider of a given
@@ -56,7 +56,7 @@ pub enum Effect {
 pub fn value_percent(kind: ItemKind) -> u64 {
     match kind {
         ItemKind::Arrow | ItemKind::Bolt | ItemKind::BallistaBolt => 10,
-        ItemKind::Sword | ItemKind::Mail => 150,
+        ItemKind::Sword | ItemKind::Hammer | ItemKind::Mail => 150,
         _ => 100,
     }
 }
@@ -78,7 +78,7 @@ pub fn tier(material: MaterialId) -> u16 {
 /// Stat per tier for each kind, before quality.
 fn base(kind: ItemKind) -> Option<Effect> {
     match kind {
-        ItemKind::Sword => Some(Effect::Damage(6)),
+        ItemKind::Sword | ItemKind::Hammer => Some(Effect::Damage(6)),
         ItemKind::Spear => Some(Effect::Damage(5)),
         ItemKind::Bow => Some(Effect::Damage(4)),
         ItemKind::Arrow => Some(Effect::Damage(2)),
@@ -128,6 +128,7 @@ impl ItemKind {
     pub fn slot(self) -> Option<Slot> {
         match self {
             ItemKind::Sword
+            | ItemKind::Hammer
             | ItemKind::Spear
             | ItemKind::Bow
             | ItemKind::Arrow
@@ -143,7 +144,9 @@ impl ItemKind {
     /// The stocks group the kind is counted in, if it is arms.
     pub fn arms_category(self) -> Option<ArmsCategory> {
         match self {
-            ItemKind::Sword | ItemKind::Spear | ItemKind::Bow => Some(ArmsCategory::Weapons),
+            ItemKind::Sword | ItemKind::Hammer | ItemKind::Spear | ItemKind::Bow => {
+                Some(ArmsCategory::Weapons)
+            }
             ItemKind::Shield | ItemKind::Helm | ItemKind::Mail | ItemKind::Greaves => {
                 Some(ArmsCategory::Armour)
             }
@@ -317,6 +320,7 @@ mod tests {
     fn slots_and_groups_cover_every_piece_of_arms() {
         for (k, slot, cat) in [
             (ItemKind::Sword, Slot::Hand, ArmsCategory::Weapons),
+            (ItemKind::Hammer, Slot::Hand, ArmsCategory::Weapons),
             (ItemKind::Bow, Slot::Hand, ArmsCategory::Weapons),
             (ItemKind::Arrow, Slot::Hand, ArmsCategory::Ammo),
             (ItemKind::Shield, Slot::OffHand, ArmsCategory::Armour),

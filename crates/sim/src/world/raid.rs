@@ -78,12 +78,20 @@ pub enum Loot {
 /// Colony wealth from which some raiders carry bows.
 const ARCHER_WEALTH: u64 = 2000;
 
-/// One raider in four is an archer, by a stable hash of their id.
-fn is_archer(id: RaiderId) -> bool {
+/// A stable hash of a raider's id.
+fn lot(id: RaiderId) -> u64 {
     (u64::from(id.index()) ^ u64::from(id.generation()).rotate_left(7))
         .wrapping_mul(0x9e37_79b9_7f4a_7c15)
-        >> 62
-        == 0
+}
+
+/// One raider in four is an archer.
+fn is_archer(id: RaiderId) -> bool {
+    lot(id) >> 62 == 0
+}
+
+/// One in four of those who would carry a sword has a hammer.
+fn is_hammerer(id: RaiderId) -> bool {
+    (lot(id) >> 60) & 3 == 0
 }
 
 impl Raider {
@@ -413,6 +421,11 @@ impl World {
                 material: crate::material::WOOD,
             });
             r.ammo = super::blows::QUIVER;
+        } else if !seeker && is_hammerer(id) {
+            let r = self.raiders.get_mut(id).expect("just inserted");
+            for g in r.gear.iter_mut().filter(|g| g.kind == ItemKind::Sword) {
+                g.kind = ItemKind::Hammer;
+            }
         }
     }
 

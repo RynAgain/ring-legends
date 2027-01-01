@@ -178,7 +178,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 
 | DF feature | Status | Milestone | Notes |
 |---|---|---|---|
-| Squads, uniforms, schedules, training, barracks | Improve | M7 | Loadouts and bulk equip (see 03) |
+| Squads, uniforms, schedules, training, barracks | Improve | M7 | Loadouts and bulk equip, a weapon chosen for the foe (see 03) |
 | Weapon racks, armor stands, ammo stockpiles | Match | M7 | |
 | Civilian alerts and military alert levels | Improve | M7 | One-click "everyone inside", built on burrows |
 | Ranged combat, ammunition, archery targets | Match | M7 | |

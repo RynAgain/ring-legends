@@ -5651,7 +5651,7 @@ mod tests {
         view.hover = Some(at);
         assert!(hud::info_text(&sim, &view).contains(&format!(
             "recipe 1 of {})",
-            WorkshopKind::Forge.base_recipes()
+            WorkshopKind::Forge.base_recipes().len()
         )));
         view.hover = Some(tile);
         click_line(&mut sim, &mut view, "Input from");

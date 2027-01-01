@@ -290,11 +290,11 @@ const METALS: [MaterialId; 5] = [
     material::STEEL_BAR,
 ];
 
-/// How many of [`FORGE_BASE`] take a bar of any metal.
-const fn metal_recipes() -> usize {
+/// How many of `list` take a bar of any metal.
+const fn metal_recipes(list: &[Recipe]) -> usize {
     let (mut i, mut n) = (0, 0);
-    while i < FORGE_BASE.len() {
-        if FORGE_BASE[i].input == material::METAL {
+    while i < list.len() {
+        if list[i].input == material::METAL {
             n += 1;
         }
         i += 1;
@@ -302,35 +302,49 @@ const fn metal_recipes() -> usize {
     n
 }
 
+const fn with_metals(list: &[Recipe]) -> usize {
+    list.len() + METALS.len() * metal_recipes(list)
+}
+
 /// [`FORGE_BASE`], then each of its metal recipes again for each of
-/// [`METALS`]. Saves keep a recipe's place in this list: a new forge recipe
-/// or metal goes after all that are here.
+/// [`METALS`], then [`FORGE_LATER`] the same way. Saves keep a recipe's
+/// place in this list: a new forge recipe or metal goes after all that are
+/// here.
 const fn forge_recipes<const N: usize>() -> [Recipe; N] {
     let mut out = [FORGE_BASE[0]; N];
     let mut at = 0;
-    while at < FORGE_BASE.len() {
-        out[at] = FORGE_BASE[at];
-        at += 1;
-    }
-    let mut m = 0;
-    while m < METALS.len() {
+    let mut part = 0;
+    while part < 2 {
+        let list = [FORGE_BASE, FORGE_LATER][part];
         let mut i = 0;
-        while i < FORGE_BASE.len() {
-            if FORGE_BASE[i].input == material::METAL {
-                out[at] = Recipe {
-                    input: METALS[m],
-                    ..FORGE_BASE[i]
-                };
-                at += 1;
-            }
+        while i < list.len() {
+            out[at] = list[i];
+            at += 1;
             i += 1;
         }
-        m += 1;
+        let mut m = 0;
+        while m < METALS.len() {
+            let mut i = 0;
+            while i < list.len() {
+                if list[i].input == material::METAL {
+                    out[at] = Recipe {
+                        input: METALS[m],
+                        ..list[i]
+                    };
+                    at += 1;
+                }
+                i += 1;
+            }
+            m += 1;
+        }
+        part += 1;
     }
     out
 }
 
-const FORGE: &[Recipe] = &forge_recipes::<{ FORGE_BASE.len() + METALS.len() * metal_recipes() }>();
+const FORGE: &[Recipe] = &forge_recipes::<{ with_metals(FORGE_BASE) + with_metals(FORGE_LATER) }>();
+
+const FORGE_LATER: &[Recipe] = &[Recipe::item(material::METAL, 2, 100, ItemKind::Hammer)];
 
 const FORGE_BASE: &[Recipe] = &[
     Recipe::item(material::METAL, 1, 90, ItemKind::Pick),
@@ -442,13 +456,14 @@ impl WorkshopKind {
         matches!(self, WorkshopKind::Forge | WorkshopKind::TripHammer)
     }
 
-    /// The recipes before the ones that name a metal.
-    pub fn base_recipes(self) -> usize {
-        if self.forges() {
-            FORGE_BASE.len()
-        } else {
-            self.recipes().len()
-        }
+    /// Where the recipes that name no metal are in [`Self::recipes`].
+    pub fn base_recipes(self) -> Vec<usize> {
+        let named = self.order_metals();
+        let recipes = self.recipes().iter().enumerate();
+        recipes
+            .filter(|(_, r)| !named.contains(&r.input))
+            .map(|(i, _)| i)
+            .collect()
     }
 
     /// The metals this bench can be ordered to use.
@@ -472,7 +487,7 @@ impl WorkshopKind {
     /// The base recipe `index` is, or is a named metal of.
     pub fn base_of(self, index: usize) -> usize {
         let recipes = self.recipes();
-        if index < self.base_recipes() {
+        if !self.order_metals().contains(&recipes[index].input) {
             return index;
         }
         recipes

@@ -114,7 +114,7 @@ fn item_of(work: Work) -> (ItemKind, MaterialId) {
         Work::Sword => (ItemKind::Sword, material::IRON_BAR),
         Work::Crown => (ItemKind::Helm, material::GOLD),
         Work::Harp => (ItemKind::Pipe, material::SILVER),
-        Work::Hammer => (ItemKind::Amulet, material::IRON_BAR),
+        Work::Hammer => (ItemKind::Hammer, material::IRON_BAR),
         Work::Cup => (ItemKind::Amulet, material::GOLD),
         Work::Mask => (ItemKind::Amulet, material::SILVER),
     }

@@ -1434,7 +1434,7 @@ fn a_click_on_a_bench_lists_what_it_makes_and_makes_it() {
         all.iter(app.world()).map(|(e, c)| (e, c.1)).collect()
     };
     let all = listed(&mut app);
-    let count = WorkshopKind::Carpenter.base_recipes();
+    let count = WorkshopKind::Carpenter.base_recipes().len();
     let orders = all.iter().filter(|c| matches!(c.1, What::Queue(_)));
     assert_eq!(orders.count(), count, "all can be ordered");
     let make = What::Do(Deed::Make {

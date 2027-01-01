@@ -340,6 +340,12 @@ impl World {
         }
     }
 
+    /// What its body is to a weapon.
+    pub(super) fn monster_kit(&self, m: &Monster) -> Kit {
+        let stuff = self.monster_stuff(m).def();
+        Kit::stuff(m.hide, stuff.edge, stuff.blunt)
+    }
+
     fn has_fists(&self, m: &Monster) -> bool {
         let beasts = &self.people.lore.beasts;
         matches!(m.breed, MonsterBreed::Megabeast(b)
@@ -425,6 +431,19 @@ impl World {
             at,
             self.tick,
         );
+        self.add_monster(m);
+    }
+
+    /// A demon made of `stuff` stood at `at`, for tests of what hurts it.
+    #[cfg(test)]
+    pub(super) fn place_demon_of(&mut self, stuff: Stuff, at: Pos) {
+        let seed = self.world_map.history_seed;
+        let name = (0..)
+            .map(|n| format!("Test {n} of the deep"))
+            .find(|n| stuff_of(seed, Source::Demon(n)) == stuff)
+            .expect("one of them is");
+        let mut m = Monster::new(MonsterBreed::Demon, name, at, self.tick);
+        m.made_of(stuff);
         self.add_monster(m);
     }
 
@@ -1115,7 +1134,7 @@ impl World {
             };
             let m = &self.monsters.list[i];
             let stuff = self.monster_stuff(m).def();
-            let (name, against) = (m.name.clone(), Kit::stuff(m.hide, stuff.edge, stuff.blunt));
+            let (name, against) = (m.name.clone(), self.monster_kit(m));
             let result = resolve(&mut rng, self.citizen_stats(cid), &kit, &against);
             let who = self.fighter_name(Who::Citizen(cid));
             self.log_combat(match result {

@@ -1707,6 +1707,20 @@ pub(super) mod tests {
             assert!(gear.iter().all(|g| g.kind != ItemKind::Bow));
             assert!(gear.iter().any(|g| g.kind == ItemKind::Sword));
         }
+        let young = w.people.adults_at(Home::Town(from))[1];
+        aged(&mut w, young, crate::Folk::Orc, SEEKING - 1);
+        let mut seen = std::collections::BTreeMap::new();
+        for _ in 0..64 {
+            w.put_raider(young, 77, at);
+            let id = w.raiders.id_at(w.raiders.len() - 1).unwrap();
+            for g in &w.raiders.get(id).unwrap().gear {
+                *seen.entry(g.kind).or_insert(0) += 1;
+            }
+        }
+        for kind in [ItemKind::Sword, ItemKind::Hammer, ItemKind::Bow] {
+            assert!(seen.contains_key(&kind), "{seen:?}");
+        }
+        assert!(seen[&ItemKind::Sword] > seen[&ItemKind::Hammer], "{seen:?}");
     }
 
     #[test]

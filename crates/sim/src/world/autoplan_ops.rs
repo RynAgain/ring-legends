@@ -563,7 +563,7 @@ fn spear_input(world: &World) -> MaterialId {
     }
 }
 
-/// Spears or swords the colony lacks of [`ARMED_WANTED`]: any count while
+/// Spears, swords or hammers the colony lacks of [`ARMED_WANTED`]: any count while
 /// spears are wooden, only metal ones once they can be metal.
 fn arms_short(world: &World) -> Option<Short> {
     let input = spear_input(world);
@@ -575,7 +575,7 @@ fn arms_short(world: &World) -> Option<Short> {
     let have = held
         .chain(lying)
         .filter(|&(k, m)| {
-            matches!(k, ItemKind::Spear | ItemKind::Sword)
+            matches!(k, ItemKind::Spear | ItemKind::Sword | ItemKind::Hammer)
                 && (input == material::WOOD || material::class(m) == input)
         })
         .count();
@@ -668,14 +668,14 @@ fn plan_tools(world: &World, out: &mut Vec<Proposal>) {
     }
 }
 
-/// A squad of a few able adults, hunters first, that wears the spears and
-/// swords the colony has; made when there is one to wear, topped up as
+/// A squad of a few able adults, hunters first, that wears the spears,
+/// swords and hammers the colony has; made when there is one to wear, topped up as
 /// members die, and sent to fetch what lies about.
 fn plan_guard(world: &World, out: &mut Vec<Proposal>) {
-    let free_arms = world
-        .items
-        .iter()
-        .any(|(_, i)| matches!(i.kind, ItemKind::Spear | ItemKind::Sword) && i.carrier.is_none());
+    let free_arms = world.items.iter().any(|(_, i)| {
+        matches!(i.kind, ItemKind::Spear | ItemKind::Sword | ItemKind::Hammer)
+            && i.carrier.is_none()
+    });
     let guard = world.squads.iter().position(|s| s.name == GUARD);
     if guard.is_none() && (!free_arms || world.squads.len() >= crate::MAX_SQUADS) {
         return;

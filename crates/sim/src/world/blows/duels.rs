@@ -13,7 +13,7 @@ const SEEDS: u64 = 200;
 /// Rounds a fight is given before it counts as one without an end.
 const ROUNDS: u64 = 3000;
 const SALT: u64 = 0x6d1f_92c3_7ab4_e805;
-const WEAPONS: [ItemKind; 2] = [ItemKind::Sword, ItemKind::Spear];
+const WEAPONS: [ItemKind; 3] = [ItemKind::Sword, ItemKind::Spear, ItemKind::Hammer];
 const DEMONS: [Stuff; 10] = [
     Stuff::Iron,
     Stuff::Gold,
@@ -208,7 +208,7 @@ fn tables() {
             for b in WEAPONS {
                 let t = skirmish(&kit(a, IRON_BAR, armour), &kit(b, IRON_BAR, armour));
                 let worn = armour.map_or("none", gear_word);
-                println!("{:6} v {:6} {worn:8} {}", a.name(), b.name(), t.row());
+                println!("{:10} v {:10} {worn:8} {}", a.name(), b.name(), t.row());
             }
         }
     }
@@ -219,7 +219,7 @@ fn tables() {
                 let t = demon_fight(&kit(a, metal, Some(metal)), stuff);
                 let word = gear_word(metal);
                 println!(
-                    "{word:5} {:6} v {:9} {}",
+                    "{word:5} {:10} v {:9} {}",
                     a.name(),
                     stuff.def().name,
                     t.row()

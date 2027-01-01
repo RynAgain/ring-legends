@@ -1087,17 +1087,19 @@ fn furnishing(k: &mut Kit, piece: Furniture) -> Option<()> {
                 (8.0, 11.0),
                 (19.0, 22.0),
             );
-            // A spear, a sword and an axe.
+            // A spear, a sword, a war hammer and an axe.
             let y = (11.0, 12.8);
             k.cube(Lumber, (7.0, 9.0), y, (1.0, 24.0))
                 .cube(Steel, (6.0, 10.0), y, (24.0, 27.0))
                 .cube(Steel, (7.2, 8.8), y, (27.0, 30.0))
-                .cube(Steel, (13.0, 16.0), y, (3.0, 19.0))
-                .cube(Brass, (11.0, 18.0), (11.0, 13.4), (19.0, 21.0))
-                .cube(DarkWood, (13.5, 15.5), y, (21.0, 26.0))
-                .cube(Lumber, (21.0, 23.0), y, (2.0, 28.0))
-                .cube(Iron, (19.0, 21.0), y, (21.0, 25.0))
-                .cube(Steel, (23.0, 27.0), (10.9, 13.0), (19.0, 27.0));
+                .cube(Steel, (11.5, 14.0), y, (3.0, 19.0))
+                .cube(Brass, (10.2, 15.3), (11.0, 13.4), (19.0, 21.0))
+                .cube(DarkWood, (12.0, 13.5), y, (21.0, 26.0))
+                .cube(Lumber, (17.2, 18.6), y, (2.0, 22.0))
+                .cube(Iron, (15.4, 20.4), (10.9, 14.0), (22.0, 27.0))
+                .cube(Lumber, (22.6, 24.4), y, (2.0, 28.0))
+                .cube(Iron, (21.4, 22.6), y, (21.0, 25.0))
+                .cube(Steel, (24.4, 28.0), (10.9, 13.0), (19.0, 27.0));
         }
         Furniture::ArmorStand => {
             k.cube(Wood, (7.0, 25.0), (14.0, 18.0), (0.0, 2.5))

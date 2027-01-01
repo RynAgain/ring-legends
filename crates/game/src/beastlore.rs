@@ -823,6 +823,11 @@ mod tests {
                 does(ItemKind::Sword, m::IRON_BAR) == 0,
                 "{text}"
             );
+            let [sword, hammer] = [ItemKind::Sword, ItemKind::Hammer].map(|k| does(k, m::IRON_BAR));
+            let crush = text.contains("a crushing blow hurts it more than a blade");
+            let blade = text.contains("a blade hurts it more than a crushing blow");
+            assert_eq!(crush, hammer > sword, "{hammer} {sword} {text}");
+            assert_eq!(blade, sword > hammer, "{hammer} {sword} {text}");
             if text.contains("plain wooden weapons") {
                 assert_eq!(does(ItemKind::Sword, m::WOOD), 0, "{text}");
                 assert_eq!(does(ItemKind::Spear, m::WOOD), 0, "{text}");

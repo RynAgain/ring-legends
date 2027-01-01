@@ -93,7 +93,7 @@ One screen lists every good the settlement has, where it is, how much is reserve
 
 - Ore smelts into its own bar: copper, tin or iron (2 ore make 1 bar). Every metal item names its metal.
 - Alloys are made when ordered: 1 copper bar and 1 tin bar make 2 bronze bars; 1 iron bar and 1 charcoal make 1 steel bar. The smelter burns 1 wood into 1 charcoal.
-- A forge order takes any metal or one named metal. Steel arms are better than iron or bronze, and syluvel better than steel.
+- A forge order takes any metal or one named metal. Swords, spears and war hammers are forged. Steel arms are better than iron or bronze, and syluvel better than steel.
 
 ### Wood
 
@@ -168,8 +168,10 @@ The colony is a fortress and will be besieged, so it needs ways to hold.
 - Monsters of every kind, megabeasts included, hunt only citizens they can see: within 8 tiles on the same level with no wall between. A great monster with no one in sight roams the map and turns on a citizen only once one comes within sight. Citizens react (fight or run) only to a monster they can see the same way. The "Beast comes" announcement stays fort-wide.
 - A **storyteller** paces events (RimWorld-style) but only picks from what the world state allows. It never spawns threats from nothing.
 - Combat is part-targeted with materials (DF-style), and the log is readable and collapsible.
-- The weapon decides the blow (#215): a sword cuts, a spear, arrow or bolt pierces, and fists, butts, stones, falls and a bow with no arrows crush. A cut and a pierce both leave a bleeding cut, a crush a break. What a beast is made of takes more or less from an edge than from a crush (`Stuff::def` in `beastform.rs`).
+- The weapon decides the blow (#215): a sword cuts, a spear, arrow or bolt pierces, and war hammers, fists, butts, stones, falls and a bow with no arrows crush. A cut and a pierce both leave a bleeding cut, a crush a break. What a beast is made of takes more or less from an edge than from a crush (`Stuff::def` in `beastform.rs`).
 - An edge or a point of which less than a quarter gets through a beast's hide glances off, and the log says so. A crush that gets through at all does at least 1 point, and so does any blow through worn armour, so no fight goes on for ever. The weapon lines of the beast page are checked against these numbers by a test.
+- A war hammer (#215) is forged from 2 bars of any metal and is as strong as a sword of that metal, so it is the better one against a body of iron, obsidian, ice or salt and the worse against gold. One raider in four who would carry a sword carries a hammer. A history's famed hammer is one when it is found; artifacts already in a save stay what they were.
+- A squad's weapon is any, sword, spear, war hammer, bow, or "best for the foe": a soldier with nothing in hand takes the piece within reach that does the most to the raiders and monsters now on the map (`Kit::hurt_by`), and the strongest when there are none. Of two as good it takes the one that leaves a bleeding wound. Nobody swaps a weapon they carry.
 
 ## Tantrums in the first two years (measured 2026-12-21)
 

@@ -988,7 +988,9 @@ fn recipe_rows(
 ) -> Vec<(PanelRow, bool)> {
     let recipes = shop.kind.recipes();
     let metals = shop.kind.order_metals();
-    (0..shop.kind.base_recipes())
+    shop.kind
+        .base_recipes()
+        .into_iter()
         .flat_map(|base| {
             let metal = view.order_metals.get(&base).copied();
             let i = shop.kind.in_metal(base, metal);

@@ -39,6 +39,12 @@ pub(super) fn colony(n: i32) -> Sim {
             at: Pos::new(2 + i % 16 * 3, 2 + i / 16 * 3, 10),
         });
     }
+    sim.world.submit(Command::AddSquad);
+    sim.world.submit(Command::SetLoadout {
+        squad: 0,
+        slot: sim::Slot::Hand,
+        want: sim::Want::BestForFoe,
+    });
     for (_, goods) in crate::panels::stock::LEDGER {
         for (_, materials) in goods.iter() {
             for &material in materials.iter() {

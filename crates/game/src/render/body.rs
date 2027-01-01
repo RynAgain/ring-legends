@@ -285,6 +285,7 @@ pub(super) enum Tool {
     Axe,
     Hammer,
     Sword,
+    WarHammer,
 }
 
 /// A tool in hand: where the hand is from the shoulder, and how the tool
@@ -437,7 +438,11 @@ impl Person {
         {
             let beside = Held {
                 hand: (2, 3),
-                angle: held.angle.min(40.0),
+                angle: held.angle.min(if held.tool == Tool::WarHammer {
+                    65.0
+                } else {
+                    40.0
+                }),
                 ..held
             };
             self.tool(f, shoulder, beside, 1);
@@ -1131,6 +1136,28 @@ impl Person {
                 );
                 for k in [-1, 1] {
                     head.put(guard.0 + across.0 * k, guard.1 + across.1 * k, CRATE_LIGHT);
+                }
+            }
+            Tool::WarHammer => {
+                haft.line(hand, tip, 1, WOOD);
+                // Every pixel the turned block covers, so that it has no
+                // holes at a slant: a beak behind and a wide face in front.
+                let (sin, cos) = angle.to_radians().sin_cos();
+                for dy in -5..=5 {
+                    for dx in -5..=5 {
+                        let (x, y) = (dx as f32, dy as f32);
+                        let out = x * cos + y * sin;
+                        let fore = (y * cos - x * sin) * way as f32;
+                        let high = if fore < -2.5 { 0.6 } else { 1.5 };
+                        if (-3.5..=3.5).contains(&fore) && (out - 1.0).abs() <= high {
+                            let shade = match fore {
+                                2.5.. => STEEL,
+                                _ if out < 0.5 => METAL_DARK,
+                                _ => METAL,
+                            };
+                            head.put(tip.0 + dx, tip.1 + dy, shade);
+                        }
+                    }
                 }
             }
             Tool::Pick => {
