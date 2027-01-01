@@ -1722,6 +1722,13 @@ impl World {
     /// Turns the walkable tile at `p` into `closed`, which nobody can
     /// stand in. Anyone on it steps to `landing`, and so do the goods there.
     pub(super) fn close_tile(&mut self, p: Pos, closed: Tile, landing: Pos) {
+        self.close_tile_unlinked(p, closed, landing);
+        self.reach.rebuild(&self.map);
+    }
+
+    /// [`Self::close_tile`] for one tile of a batch: the walk regions are
+    /// stale until the caller rebuilds them, so nothing here reads them.
+    pub(super) fn close_tile_unlinked(&mut self, p: Pos, closed: Tile, landing: Pos) {
         if self.job_at.contains_key(&p) {
             self.cancel(Area::single(p));
         }
@@ -1740,8 +1747,11 @@ impl World {
         }
         self.displace_goods(p, landing);
         self.displace_animals(p, landing);
-        self.reach.rebuild(&self.map);
         self.reach_version += 1;
+        #[cfg(test)]
+        if crate::reach::probe::EACH_TILE.get() {
+            self.reach.rebuild(&self.map);
+        }
     }
 
     /// Sites on free plain floor with sound supplies, each builder and

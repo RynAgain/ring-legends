@@ -323,7 +323,7 @@ impl World {
                     let Some(landing) = self.landing_beside(p) else {
                         continue;
                     };
-                    self.close_tile(p, water, landing);
+                    self.close_tile_unlinked(p, water, landing);
                 } else {
                     self.map.set(p, water);
                 }
@@ -462,6 +462,7 @@ mod tests {
     use super::super::testkit::{self, Z};
     use super::super::{Errand, Jail, ManEdit, MechKind, Need, Order, Piece, ZoneKind};
     use super::*;
+    use crate::reach::probe;
     use crate::{Area, Command, Labors, LifeStage, ThoughtKind};
 
     fn climate_world(temperature: i8, rain: u8) -> World {
@@ -906,6 +907,71 @@ mod tests {
 
     fn pond() -> World {
         iced(10..=29, 2..=13)
+    }
+
+    /// The pond with a stockpile, piles, hauls under way and a dig on the
+    /// ice, ready to melt.
+    fn stocked_pond() -> World {
+        let mut w = pond();
+        for (id, ..) in testkit::folk(&mut w, 4) {
+            w.citizens.get_mut(id).unwrap().labors = Labors::HAULING;
+        }
+        for x in 12..20 {
+            for y in 3..7 {
+                w.stockpile.insert(floor(x, y));
+            }
+        }
+        for x in 12..15 {
+            w.add_goods(floor(x, 3), material::STONE, 3);
+            w.add_goods(floor(x, 9), material::WOOD, 2);
+        }
+        w.add_goods(floor(2, 2), material::STONE, 3);
+        w.assign_hauls();
+        w.apply(Command::Designate {
+            area: Area::single(floor(16, 5)),
+            order: crate::DigOrder::new(crate::DigKind::Channel),
+        });
+        assert!(w.job_at.contains_key(&floor(16, 5)), "a dig on the ice");
+        assert!(w.citizens.iter().any(|(_, c)| c.haul.is_some()));
+        w
+    }
+
+    /// The stocked pond after a thaw, and the regions rebuilt in it.
+    fn melted(each_tile: bool) -> (World, usize) {
+        let mut w = stocked_pond();
+        set_degrees(&mut w, 20);
+        probe::EACH_TILE.set(each_tile);
+        probe::REBUILDS.set(0);
+        w.turn_ice();
+        let rebuilds = probe::REBUILDS.get();
+        probe::EACH_TILE.set(false);
+        (w, rebuilds)
+    }
+
+    #[test]
+    fn a_thaw_rebuilds_the_walk_regions_once_for_all_its_stocked_tiles() {
+        let (w, rebuilds) = melted(false);
+        assert!(w.stockpile.is_empty(), "every stocked tile melted");
+        assert_eq!(rebuilds, 1);
+        assert_eq!(melted(true).1, 33, "one a tile and the last, as before");
+    }
+
+    #[test]
+    fn a_thaw_rebuilding_once_leaves_the_world_a_rebuild_a_tile_did() {
+        let (once, each) = (melted(false).0, melted(true).0);
+        assert_eq!(once.state_hash(), each.state_hash());
+        assert_eq!(once.events(), each.events());
+        assert_eq!(once.reach_version(), each.reach_version());
+        assert!(once.save_bytes() == each.save_bytes(), "the saves differ");
+        for i in 0..once.map.volume() {
+            let p = once.map.pos_of(i);
+            assert_eq!(
+                once.reach.region(&once.map, p),
+                each.reach.region(&each.map, p),
+                "{p:?}"
+            );
+        }
+        assert_eq!(once.check_invariants(), Ok(()));
     }
 
     /// A river across the whole hall, `west` at x 15 to 17.

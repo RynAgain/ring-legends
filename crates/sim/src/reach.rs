@@ -8,6 +8,18 @@
 use crate::path::for_each_step;
 use crate::{Map, Pos};
 
+/// What a test counts and switches: whole rebuilds, and a rebuild after
+/// each tile of a batch as if it were closed on its own.
+#[cfg(test)]
+pub(crate) mod probe {
+    use std::cell::Cell;
+
+    thread_local! {
+        pub static REBUILDS: Cell<usize> = const { Cell::new(0) };
+        pub static EACH_TILE: Cell<bool> = const { Cell::new(false) };
+    }
+}
+
 #[derive(Default)]
 pub struct Reach {
     /// Region of each tile, 0 for tiles nobody can stand on.
@@ -44,6 +56,8 @@ impl Reach {
     }
 
     pub fn rebuild(&mut self, map: &Map) {
+        #[cfg(test)]
+        probe::REBUILDS.set(probe::REBUILDS.get() + 1);
         self.label.fill(0);
         self.size.clear();
         self.size.push(0);
