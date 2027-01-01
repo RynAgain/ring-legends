@@ -2489,6 +2489,70 @@ mod tests {
     }
 
     #[test]
+    fn a_library_page_names_the_librarian_and_what_waits() {
+        use crate::Action;
+        let mut w = pond();
+        let p = Pos::new(6, 0, 4);
+        w.submit(Command::SetZone {
+            area: Area::single(p),
+            zone: Some(sim::ZoneKind::Library),
+        });
+        w.apply_pending();
+        let (zone, _) = w.zone_at(p).unwrap();
+        let page = |w: &World| {
+            let view = crate::tests::test_view();
+            crate::pages::drawn_page(w, &view, super::SitePage::Library(zone)).flatten()
+        };
+        let posts = (
+            Some(Action::OpenPost(sim::Post::Librarian)),
+            "Posts".to_string(),
+        );
+        let none = vec![(None, "Librarian: none".to_string()), posts.clone()];
+        assert!(page(&w).contains(&none));
+        let mut view = crate::tests::test_view();
+        view.site_page = Some(super::SitePage::Library(zone));
+        let open = Action::OpenPost(sim::Post::Librarian);
+        assert!(view.shown(&w, open));
+        view.act(open);
+        assert_eq!(view.panel, Some(crate::action::Panel::Posts));
+        assert_eq!(view.post, Some(sim::Post::Librarian));
+        let text = |w: &World| format!("{:?}", page(w));
+        assert!(!text(&w).contains("Waiting"));
+        assert!(!text(&w).contains("Copies and translations"));
+        w.submit(Command::SpawnCitizen {
+            at: Pos::new(7, 0, 4),
+        });
+        w.apply_pending();
+        let (citizen, _) = w.citizens().iter().next().unwrap();
+        let post = sim::Post::Librarian;
+        w.submit(Command::Appoint { post, citizen });
+        w.apply_pending();
+        let who = crate::pages::name_of(&w, citizen);
+        let named = vec![
+            (None, "Librarian:".to_string()),
+            (Some(Action::SelectCitizen(citizen)), who),
+            posts,
+        ];
+        assert!(page(&w).contains(&named));
+        let (medium, folk) = (sim::Medium::Codex, sim::Folk::Men);
+        for _ in 0..2 {
+            w.write_book(p, "Songs".into(), None, medium, folk, Vec::new());
+        }
+        assert!(page(&w).contains(&vec![(None, "Waiting: 2 loose".to_string())]));
+        let switch = |on: &str| {
+            let label = format!("Copies and translations: {on}");
+            vec![(Some(Action::ToggleLibraryOrders), label)]
+        };
+        assert!(page(&w).contains(&switch("on")));
+        let view = crate::tests::test_view();
+        let off = view.world_command(Action::ToggleLibraryOrders, &w);
+        assert_eq!(off, Some(Command::SetLibraryOrders { on: false }));
+        w.submit(off.unwrap());
+        w.apply_pending();
+        assert!(page(&w).contains(&switch("off")));
+    }
+
+    #[test]
     fn phrases_split_on_commas_but_keep_brackets_whole() {
         assert_eq!(phrases("a, b, c"), ["A", "B", "C"]);
         assert_eq!(phrases("a (x, y), b"), ["A (x, y)", "B"]);

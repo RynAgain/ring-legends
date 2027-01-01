@@ -127,6 +127,53 @@ fn pictures_of_books() {
     }
 }
 
+/// A librarian with a copy in work, two loose books and one in water.
+fn staff(world: &mut World) {
+    use sim::material::{BINDING, INK, PAPER};
+    let folk = world.people().adults_at(sim::Home::Town(1));
+    for (i, &person) in folk.iter().take(14).enumerate() {
+        world.submit(Command::SpawnPerson {
+            at: at(32 + i as i32, 17),
+            person,
+        });
+    }
+    world.apply_pending();
+    let (citizen, _) = world.citizens().iter().last().expect("one");
+    world.submit(Command::Appoint {
+        post: sim::Post::Librarian,
+        citizen,
+    });
+    let bench = Furniture::Workshop(sim::WorkshopKind::Scriptorium);
+    world.submit(Command::PlaceFurniture {
+        area: Area::single(at(42, 19)),
+        furniture: bench,
+    });
+    for (x, material) in [(44, PAPER), (45, INK), (46, BINDING)] {
+        world.submit(Command::AddGoods {
+            at: at(x, 20),
+            material,
+            amount: 20,
+        });
+    }
+    world.apply_pending();
+    let (medium, folk) = (Medium::Codex, Folk::Men);
+    let title = "The Deeds of Ash-Gate";
+    let tells = vec![Knowledge::History(0)];
+    world.write_book(at(33, 12), title.into(), Some(1), medium, folk, tells);
+    for _ in 0..200 {
+        if world.library_waits().order.is_none() {
+            world.step();
+        }
+    }
+    assert!(world.library_waits().order.is_some(), "a copy in work");
+    let area = Area::single(at(31, 21));
+    world.submit(Command::Debug(DebugAction::Water { area, on: true }));
+    world.apply_pending();
+    for (x, y) in [(31, 20), (32, 20), (31, 21)] {
+        world.write_book(at(x, y), "Songs".into(), None, medium, folk, Vec::new());
+    }
+}
+
 /// A hall with a library of many books by several writers.
 fn library() -> (Sim, sim::ZoneId) {
     let mut map = sim::Map::layered(4, 4, FLAT_DEPTH, SURFACE, &mut sim::Rng::new(3));
@@ -178,6 +225,7 @@ fn library() -> (Sim, sim::ZoneId) {
             tells[i % tells.len()].clone(),
         );
     }
+    staff(&mut world);
     let (zone, _) = world.zone_at(at(33, 12)).expect("a library");
     (Sim::running(world), zone)
 }
@@ -241,7 +289,15 @@ fn pictures_of_the_posts_page() {
         view.z = Z;
         view.look_at = Some(at(38, 15));
         view.act(crate::action::Action::Panel(crate::action::Panel::Posts));
-        for _ in 0..20 {
+        view.act(crate::action::Action::PickPost(sim::Post::Librarian));
+        for _ in 0..10 {
+            walk.app.update();
+        }
+        let world = walk.app.world_mut();
+        for mut list in world.query::<&mut crate::scroll::Scroll>().iter_mut(world) {
+            list.bar.move_to(110.0);
+        }
+        for _ in 0..10 {
             walk.app.update();
         }
         let target = walk.target.clone();

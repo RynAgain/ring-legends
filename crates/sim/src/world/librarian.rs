@@ -43,7 +43,36 @@ impl LibraryPost {
     }
 }
 
+/// What the library waits for.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct LibraryWaits {
+    /// Books on no shelf of a library.
+    pub loose: usize,
+    /// Paper books lying in water.
+    pub wet: usize,
+    /// The copy or translation the librarian asked for.
+    pub order: Option<WriteKind>,
+}
+
 impl World {
+    pub fn library_waits(&self) -> LibraryWaits {
+        let mut waits = LibraryWaits {
+            order: self.librarian.order.map(|(_, o)| o.kind),
+            ..LibraryWaits::default()
+        };
+        for (&p, ids) in &self.item_at {
+            let books = ids.iter().filter_map(|&i| self.items.get(i)?.book);
+            for (n, book) in books.enumerate() {
+                if self.soaking(p, book) {
+                    waits.wet += 1;
+                } else if self.book_moves(p, book, n + 1).0 > 0 {
+                    waits.loose += 1;
+                }
+            }
+        }
+        waits
+    }
+
     /// The librarian, when nothing keeps them from a round of the books: no
     /// work or need of their own, no alert, no raider near.
     pub(super) fn free_librarian(&self) -> Option<CitizenId> {

@@ -447,6 +447,8 @@ pub(crate) enum Action {
     District(District),
     /// Picks the post the panel appoints to.
     PickPost(Post),
+    /// Opens the Posts page with this post picked.
+    OpenPost(Post),
     /// Names a citizen to a post.
     Appoint(Post, CitizenId),
     /// Empties a post.
@@ -471,6 +473,8 @@ pub(crate) enum Action {
     RefusePostDemand(sim::Post),
     /// Lets nobles ban exports, or stops them.
     ToggleBans,
+    /// Lets the librarian ask for copies and translations, or stops them.
+    ToggleLibraryOrders,
     /// Sets an auto fort part to a level.
     AutoLevel(sim::AutoPart, u8),
     AutoPreset(sim::Preset),

@@ -1339,20 +1339,23 @@ fn writing_rows(world: &World, view: &View, at: Pos) -> Vec<PanelRow> {
         }
     }
     for order in &shop.writes {
-        let what = match order.kind {
-            WriteKind::History => "history".to_string(),
-            WriteKind::Lore => "lore".to_string(),
-            WriteKind::Belief => "belief".to_string(),
-            WriteKind::Map => "map".to_string(),
-            WriteKind::Spells => "spells".to_string(),
-            WriteKind::Copy(id) => format!("copy of {}", short(&books[id as usize].title)),
-            WriteKind::Translate(id, to) => {
-                format!("{} in {}", short(&books[id as usize].title), to.name())
-            }
-        };
+        let what = write_label(world, order.kind);
         rows.push(heading(&format!("Queued: {what}, {}", order.medium.name())));
     }
     rows
+}
+
+fn write_label(world: &World, kind: WriteKind) -> String {
+    let title = |id: sim::BookId| short(&world.people().lore.books[id as usize].title);
+    match kind {
+        WriteKind::History => "history".to_string(),
+        WriteKind::Lore => "lore".to_string(),
+        WriteKind::Belief => "belief".to_string(),
+        WriteKind::Map => "map".to_string(),
+        WriteKind::Spells => "spells".to_string(),
+        WriteKind::Copy(id) => format!("copy of {}", title(id)),
+        WriteKind::Translate(id, to) => format!("{} in {}", title(id), to.name()),
+    }
 }
 
 /// A book title cut to fit a row.
@@ -1523,6 +1526,19 @@ fn library_blocks(rows: impl Iterator<Item = PanelRow>) -> Vec<Block> {
             [(None, head)] if LIBRARY_HEADS.contains(&head.as_str()) => {
                 Block::Section(head.clone())
             }
+            [(Some(a @ Action::ToggleLibraryOrders), label)] => {
+                let on = label.ends_with(": on");
+                Block::Line(vec![widgets::toggle(label, on, *a)])
+            }
+            [
+                (None, label),
+                (Some(a @ Action::SelectCitizen(_)), name),
+                posts,
+            ] => {
+                let posts = Cell::new(posts.0, &posts.1).width(64.0);
+                let label = Cell::text(label).width(104.0);
+                Block::Line(vec![label, widgets::link(name, *a).width(200.0), posts])
+            }
             _ => block_of(row),
         });
     }
@@ -1534,6 +1550,44 @@ fn library_blocks(rows: impl Iterator<Item = PanelRow>) -> Vec<Block> {
 
 const BOOK_COLS: [(&str, f32); 3] = [("Book", 228.0), ("State", 84.0), ("Worth", 48.0)];
 const LIBRARY_HEADS: [&str; 2] = ["Learned from books", "Lost books"];
+
+/// Who the librarian is, what waits for them, and whether they may order
+/// copies and translations.
+fn librarian_rows(world: &World) -> Vec<PanelRow> {
+    let holder = world.holder(sim::Post::Librarian);
+    let mut who = match holder {
+        Some(id) => vec![
+            (None, "Librarian:".to_string()),
+            (Some(Action::SelectCitizen(id)), name_of(world, id)),
+        ],
+        None => vec![(None, "Librarian: none".to_string())],
+    };
+    who.push((
+        Some(Action::OpenPost(sim::Post::Librarian)),
+        "Posts".to_string(),
+    ));
+    let mut rows = vec![who];
+    let waits = world.library_waits();
+    let mut words = Vec::new();
+    if waits.loose > 0 {
+        words.push(format!("{} loose", waits.loose));
+    }
+    if waits.wet > 0 {
+        words.push(format!("{} in water", waits.wet));
+    }
+    words.extend(waits.order.map(|kind| write_label(world, kind)));
+    if !words.is_empty() {
+        rows.push(one((None, format!("Waiting: {}", words.join(", ")))));
+    }
+    if holder.is_some() {
+        let on = if world.library_orders() { "on" } else { "off" };
+        rows.push(one((
+            Some(Action::ToggleLibraryOrders),
+            format!("Copies and translations: {on}"),
+        )));
+    }
+    rows
+}
 
 /// A library's value and its books with what each adds, the worthiest
 /// first. A book's row opens it. Its state is why nobody reads it.
@@ -1551,6 +1605,7 @@ fn library_rows(world: &World, zone: sim::ZoneId) -> Vec<PanelRow> {
         value_line(world, room),
     ];
     let mut rows: Vec<PanelRow> = lines.drain(..).map(one).collect();
+    rows.extend(librarian_rows(world));
     for (item, worth) in world.library_books(zone) {
         let Some(id) = world.items().get(item).and_then(|i| i.book) else {
             continue;

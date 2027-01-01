@@ -94,6 +94,26 @@ Haulers carry a book out of water to the nearest shelf or stockpile with room th
 
 A wet book is drawn dark, with water on and under it, and its line says "wet" in the water and "drying" out of it.
 
+### The librarian
+
+Built (#230). A post named on the Posts page, for adults only. The fort works without one.
+
+- **Books.** The librarian takes wet books out of water, then loose ones to a library shelf, before any hauler and before their other work, never before a need, an alert or a raider near. They wade no deeper than others (4 of 7) and need no hauling labor. What they cannot take on waits for the haulers.
+- **Copies and translations.** One order at a time, at a scriptorium with nothing queued, while no order of the player's waits for a scribe. Any order of the player's sends the librarian's away, even one begun. There must be paper, ink and binding for two such books, and for one more per other scriptorium at work. A copy is made of a book worth 20 or more with no other living book like it and no copy of it here. A translation is made of a book that fewer than half the adults read, into the tongue most of them read, when a scribe reads both. The switch on the library page stops both.
+- **Reading.** A book new to the reader also gives some practice: a book of a craft at that craft, any other at writing. It is 5, plus the librarian's writing skill, plus half their wits, in ticks of work, and stops at level 12.
+- **Scholars** offer a book of their town's that is not here, if it has one.
+- **Asks.** From a City on, a library, as a bookkeeper asks for an office.
+
+| Librarian | Writing, wits | Practice per book | New books from level 5 to 6 | From 10 to 11 |
+|---|---|---|---|---|
+| Low | 0, 1 | 5 | 24 | 81 |
+| Middle | 10, 10 | 20 | 6 | 21 |
+| High | 20, 20 | 35 | 4 | 12 |
+
+A reading takes 600 ticks, so the same time at work gives 600. The next reading comes two days later at the soonest.
+
+The library page says who the librarian is and how many books are loose or in water, and which copy or translation is in work.
+
 ## Readable text
 
 Opening a book shows prose rendered from its `contents` through templates, in the author's voice (dry chronicle, boastful saga, fearful rumour). Lost or drifted details appear as they were written, not as the truth.

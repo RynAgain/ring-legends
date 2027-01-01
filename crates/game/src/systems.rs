@@ -2279,6 +2279,7 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
         | Action::PickShelter(_)
         | Action::PickBurrow(_)
         | Action::PickPost(_)
+        | Action::OpenPost(_)
         | Action::PickCrime(_)
         | Action::Appoint(..)
         | Action::Dismiss(_)
@@ -2291,6 +2292,7 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
         | Action::RefuseDemand
         | Action::RefusePostDemand(_)
         | Action::ToggleBans
+        | Action::ToggleLibraryOrders
         | Action::AutoLevel(..)
         | Action::AutoPreset(_)
         | Action::AutoFavour(..)

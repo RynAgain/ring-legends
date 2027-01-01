@@ -593,6 +593,11 @@ impl View {
             Action::Squad(squads::Edit::Pick(i)) => self.squad = Some(i),
             Action::Mission(pick) => self.mission.pick(pick),
             Action::PickPost(post) => self.post = Some(post),
+            Action::OpenPost(post) => {
+                self.post = Some(post);
+                self.panel = None;
+                self.apply(Action::Panel(Panel::Posts));
+            }
             Action::PickCrime(id) => self.crime = Some(id),
             Action::ZoomIn => self.zoom_notches += 1.0,
             Action::ZoomOut => self.zoom_notches -= 1.0,
@@ -697,6 +702,7 @@ impl View {
             | Action::RefuseDemand
             | Action::RefusePostDemand(_)
             | Action::ToggleBans
+            | Action::ToggleLibraryOrders
             | Action::AutoLevel(..)
             | Action::AutoPreset(_)
             | Action::AutoFavour(..)
@@ -897,6 +903,9 @@ impl View {
             Action::RefusePostDemand(post) => Some(Command::RefusePostDemand { post }),
             Action::ToggleBans => Some(Command::AllowBans {
                 on: !world.allows_bans(),
+            }),
+            Action::ToggleLibraryOrders => Some(Command::SetLibraryOrders {
+                on: !world.library_orders(),
             }),
             Action::AutoLevel(part, level) => Some(Command::SetAutoLevel { part, level }),
             Action::AutoPreset(preset) => Some(Command::SetAutoPreset { preset }),
@@ -1494,6 +1503,7 @@ impl View {
             Action::ToggleDebugPanel => self.feel.debug_panel == 1,
             Action::Back
             | Action::Reclaim
+            | Action::OpenPost(_)
             | Action::Goto(_)
             | Action::QuickSave
             | Action::QuickLoad
@@ -1628,6 +1638,7 @@ impl View {
             | Action::RefuseDemand
             | Action::RefusePostDemand(_)
             | Action::ToggleBans
+            | Action::ToggleLibraryOrders
             | Action::AutoLevel(..)
             | Action::AutoPreset(_)
             | Action::AutoFavour(..)

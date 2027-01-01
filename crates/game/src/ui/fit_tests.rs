@@ -309,6 +309,14 @@ fn site_pages(sim: &mut Sim) -> Vec<(String, hud::SitePage)> {
 
 /// More books than a page shows, some with long names.
 fn stock_library(sim: &mut Sim, at: Pos) {
+    let ids: Vec<_> = sim.world.citizens().iter().map(|(id, _)| id).collect();
+    for citizen in ids {
+        let post = sim::Post::Librarian;
+        if sim.world.holder(post).is_none() {
+            sim.world.submit(Command::Appoint { post, citizen });
+            sim.world.apply_pending();
+        }
+    }
     for i in 0..40 {
         let title = ["Songs", "A Short Account of the Long Winter at Hollow Ford"];
         sim.world.write_book(
