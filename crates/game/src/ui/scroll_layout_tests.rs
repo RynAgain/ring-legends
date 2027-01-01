@@ -369,3 +369,68 @@ fn a_citizens_own_page_scrolls_inside_the_right_column() {
         assert!(sim.world.citizens().get(id).unwrap().doctor, "{at}");
     }
 }
+
+#[test]
+fn the_open_combat_log_keeps_its_button_and_shows_only_whole_lines() {
+    use bevy::ecs::system::RunSystemOnce;
+    let blows: Vec<String> = (0..12)
+        .map(|n| match n % 3 {
+            0 => format!("{n} Vorgtor misses Mizzle"),
+            1 => format!("{n} Korvma strikes Mizzle's leg but the armour holds"),
+            _ => format!("{n} Vorgtor of the long name cuts Mizzle's torso with a copper sword"),
+        })
+        .collect();
+    for (win, ui) in every_size() {
+        for panel in [None, Some(Panel::Citizens)] {
+            let at = format!("{win:?} at {ui}%, {panel:?}");
+            let mut app = app(win, ui, 3, false);
+            {
+                let mut view = app.world_mut().resource_mut::<View>();
+                view.panel = panel;
+                view.combat_log_open = true;
+            }
+            frames(&mut app, 2);
+            let dock = one::<ui::shell::CombatLogDock>(&mut app);
+            let lines = blows.clone();
+            app.world_mut()
+                .run_system_once(move |mut c: Commands, view: Res<View>| {
+                    show_combat_log(&mut c, dock, &view, lines.clone(), 60.0);
+                })
+                .unwrap();
+            frames(&mut app, 3);
+
+            let holder = rect(&app, dock);
+            let button = app
+                .world_mut()
+                .query::<(Entity, &UiButton)>()
+                .iter(app.world())
+                .find(|(_, b)| matches!(b.0, Action::ToggleCombatLog))
+                .unwrap()
+                .0;
+            let button = rect(&app, button);
+            assert!(
+                button.min.y >= holder.min.y - 1.0 && button.max.y <= holder.max.y,
+                "{at}: the button {button:?} is inside {holder:?}"
+            );
+            let list = one::<ui::shell::CombatLogLines>(&mut app);
+            let room = rect(&app, list);
+            let rows: Vec<Entity> = app.world().get::<Children>(list).unwrap().to_vec();
+            let (shown, cut): (Vec<Rect>, Vec<Rect>) = rows
+                .iter()
+                .map(|&row| rect(&app, row))
+                .partition(|row| row.min.x < room.max.x - 1.0);
+            for row in &shown {
+                assert!(
+                    row.min.y >= room.min.y - 1.0 && row.max.y <= room.max.y + 1.0,
+                    "{at}: {row:?} is whole in {room:?}"
+                );
+            }
+            assert!(cut.iter().all(|row| row.min.x >= room.max.x - 1.0), "{at}");
+            let newest = rect(&app, rows[0]);
+            assert!(newest.max.y >= room.max.y - 1.0, "{at}: newest at the foot");
+            let least = if panel.is_some() { 1 } else { 5 };
+            assert!(shown.len() >= least, "{at}: {} lines shown", shown.len());
+            println!("{at}: {} lines", shown.len());
+        }
+    }
+}

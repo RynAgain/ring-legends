@@ -8185,7 +8185,7 @@ mod m10_click_tests {
                 .despawn_related::<Children>();
             app.world_mut()
                 .run_system_once(move |mut c: Commands, view: Res<View>| {
-                    show_combat_log(&mut c, dock, &view, vec!["A goblin hits Ann".into()]);
+                    show_combat_log(&mut c, dock, &view, vec!["A goblin hits Ann".into()], 60.0);
                 })
                 .unwrap();
             let kids = app.world().get::<Children>(dock).unwrap();

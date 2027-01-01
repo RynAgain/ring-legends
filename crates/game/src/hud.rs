@@ -2127,10 +2127,33 @@ pub(crate) fn combat_log_lines(world: &World, open: bool) -> Vec<String> {
     }
 }
 
+/// Whether a combat log line tells of a blow that did no harm.
+pub(crate) fn idle_blow(line: &str) -> bool {
+    line.contains(" misses ") || line.contains(" but ") || line.ends_with(" lands wide")
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{care_words, clothes_line, phrases, water_words};
+    use super::{care_words, clothes_line, idle_blow, phrases, water_words};
     use sim::{Area, Command, Map, Pos, Shape, Tile, World, material};
+
+    #[test]
+    fn blows_that_do_no_harm_are_idle() {
+        for line in [
+            "Mizzle misses Drumma",
+            "Korvma strikes Mizzle's leg but the armour holds",
+            "A catapult stone from (3, 4) lands wide",
+        ] {
+            assert!(idle_blow(line), "{line}");
+        }
+        for line in [
+            "Vorgtor cuts Mizzle's torso with a copper sword",
+            "A ballista hits Mizzle",
+            "Old Grimjaw is slain",
+        ] {
+            assert!(!idle_blow(line), "{line}");
+        }
+    }
 
     /// A lake two levels deep at x 0, open ground over a floor elsewhere.
     fn pond() -> World {

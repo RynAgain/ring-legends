@@ -24,6 +24,10 @@ pub(crate) const HOVER_WIDTH: f32 = 460.0;
 pub(crate) const HOVER_HEIGHT: f32 = 84.0;
 /// The combat log above the hover box: its button and a few blows.
 pub(crate) const LOG_HEIGHT: f32 = 100.0;
+/// Room the combat log's button and frame take above and below its lines.
+const LOG_FRAME: f32 = 40.0;
+/// How tall the open log's lines may grow while no panel needs the room.
+const LOG_LINES_HEIGHT: f32 = 260.0;
 /// Padding of the hub frame and the inspector frame, and what a list's
 /// scroll track takes beside it.
 pub(crate) const HUB_PAD: f32 = 10.0;
@@ -216,6 +220,20 @@ impl Layout {
         (self.window.x - 2.0 * HELP_MARGIN - 2.0 * HELP_PAD - LIST_TRACK).clamp(0.0, HELP_WIDTH)
     }
 
+    /// The combat log's region: an open log grows over the hub's room
+    /// while the hub is shut.
+    pub(crate) fn log_room(&self, open: bool, hub_shown: bool) -> Rect {
+        if !open || hub_shown {
+            return self.log;
+        }
+        let h = (LOG_FRAME + LOG_LINES_HEIGHT).min(self.log.bottom() - self.hub.y);
+        Rect {
+            y: self.log.bottom() - h,
+            h,
+            ..self.log
+        }
+    }
+
     /// The column the alerts and the inspector share.
     pub(crate) fn column(&self) -> Rect {
         Rect {
@@ -331,6 +349,9 @@ pub(crate) struct RightColumn;
 /// Holds the combat log at the bottom left, above the hover box.
 #[derive(Component)]
 pub(crate) struct CombatLogDock;
+/// The combat log's lines, newest at the bottom.
+#[derive(Component)]
+pub(crate) struct CombatLogLines;
 /// The inspector's scrolling list.
 #[derive(Component)]
 pub(crate) struct CardList;
@@ -436,17 +457,29 @@ fn set<T: PartialEq>(field: &mut T, value: T) {
 }
 
 /// Puts the combat log's holder above the hover box.
+#[allow(clippy::type_complexity)]
 pub(crate) fn place_combat_log(
     layout: Res<Layout>,
+    view: Res<View>,
     mut holder: Query<&mut Node, With<CombatLogDock>>,
+    mut lines: Query<&mut Node, (With<CombatLogLines>, Without<CombatLogDock>)>,
 ) {
     let px = Val::Px;
+    let room = layout.log_room(view.combat_log_open, view.panel.is_some());
     for mut node in &mut holder {
-        set(&mut node.left, px(layout.log.x));
-        set(&mut node.top, px(layout.log.y));
-        set(&mut node.width, px(layout.log.w));
-        set(&mut node.height, px(layout.log.h));
+        set(&mut node.left, px(room.x));
+        set(&mut node.top, px(room.y));
+        set(&mut node.width, px(room.w));
+        set(&mut node.height, px(room.h));
     }
+    for mut node in &mut lines {
+        set(&mut node.max_height, px(log_lines_room(room)));
+    }
+}
+
+/// Pixels the lines of a log in `room` may take.
+pub(crate) fn log_lines_room(room: Rect) -> f32 {
+    (room.h - LOG_FRAME).max(0.0)
 }
 
 /// Cuts the two scrolling lists to the room their frames have left after

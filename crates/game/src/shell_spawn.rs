@@ -1,7 +1,9 @@
 //! The in-play chrome: its marker components, bar buttons and the spawn functions.
 
 use super::*;
-use crate::ui::shell::{CardList, CombatLogDock, Dock, HubTitle, RightColumn, TopBar, tab_name};
+use crate::ui::shell::{
+    CardList, CombatLogDock, CombatLogLines, Dock, HubTitle, RightColumn, TopBar, tab_name,
+};
 
 #[derive(Component)]
 pub(crate) struct MainCamera;
@@ -1115,7 +1117,9 @@ pub(crate) fn alert_list(
         commands.entity(list).add_child(entry);
     }
     if !fights.is_empty() {
-        show_combat_log(&mut commands, log, &view, fights);
+        let room = layout.log_room(view.combat_log_open, view.panel.is_some());
+        let room = ui::shell::log_lines_room(room);
+        show_combat_log(&mut commands, log, &view, fights, room);
     }
     *shown = (Some(list), now, asked);
 }
@@ -1127,20 +1131,28 @@ pub(crate) fn show_combat_log(
     dock: Entity,
     view: &View,
     lines: Vec<String>,
+    room: f32,
 ) {
-    let card = combat_log_card(commands, view, lines);
+    let card = combat_log_card(commands, view, lines, room);
     commands.entity(dock).add_child(card);
 }
 
-/// The combat log: a button that opens it, and the latest blows below.
-pub(crate) fn combat_log_card(commands: &mut Commands, view: &View, lines: Vec<String>) -> Entity {
-    let text = |label: String| {
+/// The combat log: a button that opens it, and the latest blows below,
+/// in `room` pixels.
+pub(crate) fn combat_log_card(
+    commands: &mut Commands,
+    view: &View,
+    lines: Vec<String>,
+    room: f32,
+) -> Entity {
+    let text = |label: String, color: Color| {
         (
             Text::new(label),
             TextFont {
                 font_size: FontSize::Px(14.0),
                 ..default()
             },
+            TextColor(color),
         )
     };
     let card = commands
@@ -1148,11 +1160,11 @@ pub(crate) fn combat_log_card(commands: &mut Commands, view: &View, lines: Vec<S
             Node {
                 flex_direction: FlexDirection::Column,
                 row_gap: Val::Px(4.0),
-                padding: UiRect::all(Val::Px(8.0)),
+                padding: UiRect::axes(Val::Px(8.0), Val::Px(6.0)),
                 max_width: Val::Px(460.0),
                 ..default()
             },
-            BackgroundColor(PANEL),
+            BackgroundColor(PANEL.with_alpha(0.97)),
         ))
         .id();
     let verb = if view.combat_log_open { "Hide" } else { "Show" };
@@ -1160,20 +1172,49 @@ pub(crate) fn combat_log_card(commands: &mut Commands, view: &View, lines: Vec<S
         .spawn((
             Hovered::default(),
             Node {
-                padding: UiRect::axes(Val::Px(6.0), Val::Px(6.0)),
+                padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
+                flex_shrink: 0.0,
                 ..default()
             },
             BackgroundColor(button_color(false, false)),
             UiButton(Action::ToggleCombatLog),
         ))
-        .with_child(text(format!("Combat log ({verb})")))
+        .with_child(text(format!("Combat log ({verb})"), ui::theme::TEXT))
         .id();
     commands.entity(card).add_child(button);
     if view.combat_log_open {
-        for line in lines {
-            let row = commands.spawn(text(line)).id();
-            commands.entity(card).add_child(row);
+        // Newest first from the bottom. A line without room for all of it
+        // wraps into a second column, which is cut off, so none shows in part.
+        let list = commands
+            .spawn((
+                Node {
+                    flex_direction: FlexDirection::ColumnReverse,
+                    flex_wrap: FlexWrap::Wrap,
+                    align_content: AlignContent::FlexStart,
+                    overflow: Overflow::clip(),
+                    max_height: Val::Px(room),
+                    ..default()
+                },
+                CombatLogLines,
+            ))
+            .id();
+        for line in lines.into_iter().rev() {
+            let color = if hud::idle_blow(&line) {
+                ui::theme::DIM
+            } else {
+                ui::theme::TEXT
+            };
+            let row = commands
+                .spawn(Node {
+                    width: Val::Percent(100.0),
+                    flex_shrink: 0.0,
+                    ..default()
+                })
+                .with_child(text(line, color))
+                .id();
+            commands.entity(list).add_child(row);
         }
+        commands.entity(card).add_child(list);
     }
     card
 }
