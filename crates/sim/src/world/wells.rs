@@ -4,7 +4,7 @@
 //! stair is always there to stand on or climb from for the next.
 
 use super::World;
-use crate::{Area, DigKind, DigOrder, Piece, Pos, Shape};
+use crate::{Area, DigKind, DigOrder, MaterialId, Picks, Piece, Pos, Shape};
 
 impl World {
     /// Stairwells still being made: bottom tile to the highest level.
@@ -13,15 +13,20 @@ impl World {
     }
 
     /// Joins the levels of `area` by stairs in every column of it.
-    pub(super) fn plan_stairwell(&mut self, area: Area) {
+    pub(super) fn plan_stairwell(&mut self, area: Area, material: Option<MaterialId>) {
         let Some(area) = area.clamped(self.map.size()) else {
             return;
         };
         let (lo, hi) = (area.min().z, area.max().z);
         for y in area.min().y..=area.max().y {
             for x in area.min().x..=area.max().x {
-                let top = self.wells.entry(Pos::new(x, y, lo)).or_insert(hi);
+                let bottom = Pos::new(x, y, lo);
+                let top = self.wells.entry(bottom).or_insert(hi);
                 *top = (*top).max(hi);
+                match material.filter(|&m| Piece::Stair.takes(m)) {
+                    Some(m) => self.well_picks.insert(bottom, m),
+                    None => self.well_picks.remove(&bottom),
+                };
             }
         }
         self.advance_stairwells();
@@ -34,6 +39,8 @@ impl World {
                 && (area.min().y..=area.max().y).contains(&bottom.y);
             !(column && bottom.z <= area.max().z && top >= area.min().z)
         });
+        let wells = &self.wells;
+        self.well_picks.retain(|p, _| wells.contains_key(p));
     }
 
     /// Whether a stairwell still being made covers `p`.
@@ -52,8 +59,10 @@ impl World {
                 .find(|&p| self.map.get(p).is_none_or(|t| t.shape() != Shape::Stair));
             let Some(p) = next else {
                 self.wells.remove(&bottom);
+                self.well_picks.remove(&bottom);
                 continue;
             };
+            let picks = Picks::from(self.well_picks.get(&bottom).copied());
             match self.map.get(p).map(|t| t.shape()) {
                 Some(Shape::Ramp) => {
                     let tile = self.map.get(p).expect("just matched");
@@ -62,12 +71,12 @@ impl World {
                     self.reach_version += 1;
                 }
                 Some(Shape::Wall) if self.dug_from_above(p, top) => {
-                    self.add_site(p.up(), Piece::Stair);
+                    self.add_site_of(p.up(), Piece::Stair, picks);
                 }
                 Some(Shape::Wall) => {
                     self.add_job(p, DigOrder::new(DigKind::Stair));
                 }
-                Some(Shape::Floor | Shape::Open) => self.add_site(p, Piece::Stair),
+                Some(Shape::Floor | Shape::Open) => self.add_site_of(p, Piece::Stair, picks),
                 _ => {}
             }
         }

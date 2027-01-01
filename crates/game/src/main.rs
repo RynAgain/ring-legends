@@ -1862,52 +1862,179 @@ mod tests {
     }
 
     #[test]
-    fn each_tool_remembers_its_own_material() {
+    fn every_pick_in_the_build_menu_asks_again_and_starts_at_any() {
         let mut view = test_view();
         let area = Area::single(Pos::new(1, 1, SURFACE));
-        view.act(Action::Pick(Tool::Build(Piece::Wall)));
-        view.act(Action::SetMaterial(Some(sim::BUILD_MATERIALS[0])));
-        view.act(Action::Pick(Tool::Build(Piece::Floor)));
-        assert_eq!(view.material_for(view.tool), None);
-        view.act(Action::SetMaterial(Some(sim::BUILD_MATERIALS[1])));
-        assert_eq!(
-            view.command(area),
-            Some(Command::PlanFloor {
-                area,
-                material: Some(sim::BUILD_MATERIALS[1])
-            })
-        );
-        view.act(Action::Pick(Tool::Build(Piece::Wall)));
+        let wall = Tool::Build(Piece::Wall);
+        view.act(Action::Pick(wall));
+        assert_eq!(view.panel, Some(Panel::Materials));
         assert_eq!(
             view.command(area),
             Some(Command::PlanWall {
                 area,
-                material: Some(sim::BUILD_MATERIALS[0])
-            })
+                material: None
+            }),
+            "drawing with the page open is any"
         );
-        view.act(Action::Pick(Tool::Replace));
-        view.act(Action::SetMaterial(Some(sim::BUILD_MATERIALS[0])));
+        view.act(Action::SetMaterial(Some(sim::material::GRANITE)));
+        assert_eq!(view.panel, None);
+        for _ in 0..2 {
+            assert_eq!(
+                view.command(area),
+                Some(Command::PlanWall {
+                    area,
+                    material: Some(sim::material::GRANITE)
+                })
+            );
+        }
         assert_eq!(
-            view.command(area),
-            Some(Command::PlanReplace {
+            view.picks_for(Tool::Build(Piece::Floor)),
+            sim::Picks::Any,
+            "another piece drawn without a pick, as from first person"
+        );
+        view.act(Action::Pick(wall));
+        assert_eq!(view.panel, Some(Panel::Materials));
+        assert_eq!(view.material_for(wall), None);
+        view.act(Action::Back);
+        assert_eq!(view.panel, None);
+        assert_eq!(view.tool, wall, "closing leaves the tool in hand");
+    }
+
+    #[test]
+    fn a_piece_with_no_raw_material_opens_no_page() {
+        let mut view = test_view();
+        view.act(Action::Pick(Tool::Build(Piece::Wall)));
+        for piece in [
+            BED,
+            Piece::Furniture(Furniture::Chair),
+            Piece::Furniture(Furniture::Table),
+            Piece::Mechanism(sim::MechKind::Lever),
+        ] {
+            view.act(Action::Pick(Tool::Build(piece)));
+            assert_eq!(view.panel, None, "{piece:?}");
+        }
+    }
+
+    #[test]
+    fn the_build_key_asks_as_a_click_does() {
+        let mut view = test_view();
+        view.act(Action::Tool(Tool::Build(BED)));
+        assert_eq!(view.panel, None);
+        view.act(Action::Tool(Tool::Build(BED)));
+        assert_ne!(view.tool, Tool::Build(BED));
+        assert_eq!(view.panel, Some(Panel::Materials));
+        view.act(Action::Tool(Tool::Dig(DigKind::Floor)));
+        assert_eq!(view.panel, None);
+    }
+
+    #[test]
+    fn a_picked_material_goes_with_the_order() {
+        let mut view = test_view();
+        let area = Area::single(Pos::new(1, 1, SURFACE));
+        let pick = sim::Picks::One(sim::material::OAK);
+        for (piece, sent) in [
+            (Piece::Ramp, area),
+            (Piece::Stair, view.well_area(area)),
+            (
+                Piece::Furniture(Furniture::Workshop(WorkshopKind::Loom)),
                 area,
-                material: Some(sim::BUILD_MATERIALS[0])
-            })
-        );
-        let slots = [
-            Tool::Build(Piece::Wall),
-            Tool::Build(Piece::Floor),
-            Tool::Replace,
-            Tool::Stamp,
-        ];
-        let used: Vec<_> = slots.iter().map(|&t| view::material_slot(t)).collect();
-        assert_eq!(used, [Some(0), Some(1), Some(2), Some(3)]);
-        assert_eq!(view::material_slot(Tool::FillArea), Some(3));
-        assert_eq!(view::material_slot(Tool::Select), None);
+            ),
+            (Piece::Mechanism(sim::MechKind::Bridge), area),
+        ] {
+            view.act(Action::Pick(Tool::Build(piece)));
+            view.act(Action::SetMaterial(Some(sim::material::OAK)));
+            assert_eq!(
+                view.command(area),
+                Some(Command::PlanPiece {
+                    area: sent,
+                    piece,
+                    materials: pick
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn a_workshop_of_two_parts_asks_for_both() {
+        let mut sim = new_sim(1, AREA);
+        let at = Pos::new(1, 1, SURFACE);
+        for material in [
+            sim::material::OAK,
+            sim::material::GRANITE,
+            sim::material::COPPER_BAR,
+        ] {
+            sim.world.submit(Command::AddGoods {
+                at,
+                material,
+                amount: 5,
+            });
+        }
+        sim.world.apply_pending();
+        let mut view = test_view();
+        let piece = Piece::Furniture(Furniture::Workshop(WorkshopKind::Carpenter));
+        view.act(Action::Pick(Tool::Build(piece)));
+        let rows = side_rows(&sim, &view);
+        let listed = |a: Action| rows.iter().flatten().any(|(act, _)| *act == Some(a));
+        assert!(listed(Action::SetMaterial(Some(sim::material::OAK))));
+        assert!(listed(Action::SetMaterial(Some(sim::material::COPPER_BAR))));
+        assert!(!listed(Action::SetMaterial(Some(sim::material::GRANITE))));
+        assert!(listed(Action::PartAny(0)) && listed(Action::PartAny(1)));
+        view.act(Action::SetMaterial(Some(sim::material::COPPER_BAR)));
+        assert_eq!(view.panel, Some(Panel::Materials), "one part left");
+        view.act(Action::SetMaterial(Some(sim::material::OAK)));
+        assert_eq!(view.panel, None);
+        let picks = sim::Picks::Two(sim::material::OAK, sim::material::COPPER_BAR);
+        assert_eq!(view.picks_for(view.tool), picks);
         assert_eq!(
-            view::material_slot(Tool::Build(Piece::Furniture(Furniture::Bed))),
-            None
+            systems::bar_label(&sim, &view, Action::OpenMaterials),
+            Some(format!(
+                "Material: {}, {}",
+                render::material_name(sim::material::OAK),
+                render::material_name(sim::material::COPPER_BAR)
+            ))
         );
+        view.act(Action::OpenMaterials);
+        view.act(Action::PartAny(0));
+        view.act(Action::PartAny(1));
+        assert_eq!(view.panel, None);
+        assert_eq!(view.picks_for(view.tool), sim::Picks::Any);
+    }
+
+    #[test]
+    fn no_two_parts_of_a_piece_take_the_same_material() {
+        for piece in
+            tools::PIECES
+                .into_iter()
+                .chain([Piece::Wall, Piece::Floor, Piece::Stair, Piece::Ramp])
+        {
+            let cost = piece.cost();
+            assert!(cost.len() <= 2, "{piece:?}");
+            if let [a, b] = cost {
+                assert!(
+                    !a.materials.iter().any(|m| b.materials.contains(m)),
+                    "{piece:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn stamps_keep_their_own_material() {
+        let mut view = test_view();
+        view.act(Action::Pick(Tool::Stamp));
+        assert_eq!(view.panel, None);
+        view.act(Action::SetMaterial(Some(sim::BUILD_MATERIALS[0])));
+        view.act(Action::Pick(Tool::Build(Piece::Wall)));
+        assert_eq!(
+            view.material_for(Tool::Stamp),
+            Some(sim::BUILD_MATERIALS[0])
+        );
+        assert_eq!(
+            view.material_for(Tool::FillArea),
+            Some(sim::BUILD_MATERIALS[0])
+        );
+        assert!(view::has_choice(Tool::FillArea));
+        assert!(!view::has_choice(Tool::Select));
     }
 
     #[test]
@@ -3117,7 +3244,8 @@ mod tests {
             tool: Tool::Select,
             hover: None,
             drag_start: None,
-            materials: [None; view::MATERIAL_SLOTS],
+            choice: Default::default(),
+            stamp_material: None,
             well_up: 0,
             well_down: 0,
             selected: None,

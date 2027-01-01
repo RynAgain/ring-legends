@@ -371,7 +371,8 @@ fn hand_area(command: &Command) -> Option<Area> {
         | Command::Flatten { area }
         | Command::PlaceMechanism { area, .. }
         | Command::PlanMechanism { area, .. }
-        | Command::PlanMechanismOf { area, .. } => Some(*area),
+        | Command::PlanMechanismOf { area, .. }
+        | Command::PlanPiece { area, .. } => Some(*area),
         Command::KeepSet { at, .. }
         | Command::QueueAdd { at, .. }
         | Command::QueueAddOf { at, .. }

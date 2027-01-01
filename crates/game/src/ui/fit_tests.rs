@@ -54,6 +54,38 @@ pub(super) fn colony(n: i32) -> Sim {
     sim
 }
 
+#[test]
+fn the_material_page_fits_with_every_material_in_stock() {
+    use sim::WorkshopKind::{Carpenter, Forge, Stonecutter};
+    let sim = colony(1);
+    let shop = |kind| Piece::Furniture(Furniture::Workshop(kind));
+    let mut fails = Vec::new();
+    for piece in [
+        Piece::Wall,
+        shop(Carpenter),
+        shop(Stonecutter),
+        shop(Forge),
+        Piece::Mechanism(sim::MechKind::Floodgate),
+    ] {
+        let mut view = test_view();
+        view.act(Action::Pick(Tool::Build(piece)));
+        assert_eq!(view.panel, Some(Panel::Materials));
+        let page = panels::side_page(&sim, &view);
+        for (at, layout) in layouts() {
+            let lines = page.lines_in(layout.hub_room());
+            check(
+                &mut fails,
+                &format!("material {piece:?}"),
+                &at,
+                &lines,
+                layout.hub_room(),
+                false,
+            );
+        }
+    }
+    assert!(fails.is_empty(), "{}", fails.join("\n"));
+}
+
 /// Panels that are a hub tab, then Settings.
 fn panels() -> Vec<Panel> {
     let mut all: Vec<Panel> = Hub::ALL.iter().flat_map(|h| h.tabs().to_vec()).collect();

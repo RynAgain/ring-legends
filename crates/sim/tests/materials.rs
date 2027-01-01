@@ -2,7 +2,8 @@
 //! over bare soil.
 
 use sim::{
-    Area, Command, Map, MaterialId, Piece, Pos, Priority, Rng, Shape, Stamp, Tile, World, material,
+    Area, Command, Furniture, ItemKind, Map, MaterialId, Picks, Piece, Pos, Priority, Rng, Shape,
+    Stamp, Tile, WorkshopKind, World, material,
 };
 
 const GROUND: i32 = 5;
@@ -71,7 +72,7 @@ fn builders_bring_only_the_chosen_material_though_another_is_nearer() {
     let mut w = room();
     let p = at(5, 3, GROUND);
     plan_wall(&mut w, p, Some(material::WOOD));
-    assert_eq!(w.sites()[&p].material, Some(material::WOOD));
+    assert_eq!(w.sites()[&p].material, Picks::One(material::WOOD));
     run(&mut w, 2_500);
     assert_eq!(tile(&w, p), (Shape::Wall, material::WOOD));
     assert!(w.sites().is_empty());
@@ -89,7 +90,7 @@ fn any_material_takes_the_nearest() {
     let mut w = room();
     let p = at(5, 3, GROUND);
     plan_wall(&mut w, p, None);
-    assert_eq!(w.sites()[&p].material, None);
+    assert_eq!(w.sites()[&p].material, Picks::Any);
     run(&mut w, 2_500);
     assert_eq!(tile(&w, p), (Shape::Wall, material::STONE));
 }
@@ -130,7 +131,7 @@ fn replacing_a_wall_brings_the_chosen_material() {
         material: Some(material::WOOD),
     });
     w.apply_pending();
-    assert_eq!(w.sites()[&p].material, Some(material::WOOD));
+    assert_eq!(w.sites()[&p].material, Picks::One(material::WOOD));
     run(&mut w, 2_500);
     assert_eq!(tile(&w, p), (Shape::Wall, material::WOOD));
 }
@@ -273,7 +274,7 @@ fn a_stamp_builds_its_walls_and_roof_of_the_chosen_material() {
     place(&mut w, &hut(), spot(4, 4), Some(material::WOOD));
     assert!(!w.planned_roofs().is_empty(), "roofs wait for walls");
     for site in w.sites().values().filter(|s| s.piece == Piece::Wall) {
-        assert_eq!(site.material, Some(material::WOOD));
+        assert_eq!(site.material, Picks::One(material::WOOD));
     }
     run(&mut w, 6_000);
     assert_eq!(tile(&w, spot(3, 3)), (Shape::Wall, material::WOOD));
@@ -284,7 +285,11 @@ fn a_stamp_builds_its_walls_and_roof_of_the_chosen_material() {
         .filter(|s| s.piece == Piece::Floor)
         .collect();
     assert!(!roofs.is_empty(), "the roof is on order");
-    assert!(roofs.iter().all(|s| s.material == Some(material::WOOD)));
+    assert!(
+        roofs
+            .iter()
+            .all(|s| s.material == Picks::One(material::WOOD))
+    );
     let walls = w
         .map()
         .tiles()
@@ -305,7 +310,7 @@ fn a_stamp_builds_its_walls_and_roof_of_the_chosen_material() {
 fn a_stamp_without_a_choice_leaves_its_sites_open() {
     let mut w = surface();
     place(&mut w, &hut(), spot(4, 4), None);
-    assert!(w.sites().values().all(|s| s.material.is_none()));
+    assert!(w.sites().values().all(|s| s.material == Picks::Any));
 }
 
 #[test]
@@ -319,7 +324,7 @@ fn a_stamps_furniture_ignores_the_chosen_material() {
         .filter(|s| matches!(s.piece, Piece::Furniture(_)))
         .collect();
     assert!(!furniture.is_empty());
-    assert!(furniture.iter().all(|s| s.material.is_none()));
+    assert!(furniture.iter().all(|s| s.material == Picks::Any));
 }
 
 #[test]
@@ -332,7 +337,7 @@ fn a_stamps_door_stays_wood_whatever_is_chosen() {
         .values()
         .find(|s| s.piece == Piece::Mechanism(sim::MechKind::Door))
         .expect("the door is on order");
-    assert_eq!(door.material, None);
+    assert_eq!(door.material, Picks::Any);
 }
 
 #[test]
@@ -424,4 +429,118 @@ fn an_any_door_uses_wood_though_metal_is_nearer() {
     assert!(w.sites().is_empty());
     assert_eq!(w.door_material(p), Some(material::WOOD));
     assert_eq!(w.stock(material::METAL), 2);
+}
+
+fn plan_piece(w: &mut World, area: Area, piece: Piece, materials: Picks) {
+    w.submit(Command::PlanPiece {
+        area,
+        piece,
+        materials,
+    });
+    w.apply_pending();
+}
+
+fn left(w: &World, material: MaterialId) -> u32 {
+    w.piles()
+        .values()
+        .filter(|pile| pile.material == material)
+        .map(|pile| u32::from(pile.amount))
+        .sum()
+}
+
+#[test]
+fn a_workshop_of_two_parts_takes_both_picks() {
+    let mut w = room();
+    goods(&mut w, at(3, 0, GROUND), material::METAL, 3);
+    goods(&mut w, at(10, 0, GROUND), material::OAK, 4);
+    goods(&mut w, at(11, 0, GROUND), material::COPPER_BAR, 2);
+    let p = at(5, 2, GROUND);
+    let bench = Piece::Furniture(Furniture::Workshop(WorkshopKind::Carpenter));
+    let picks = Picks::Two(material::OAK, material::COPPER_BAR);
+    plan_piece(&mut w, Area::single(p), bench, picks);
+    assert_eq!(w.sites()[&p].material, picks);
+    run(&mut w, 6_000);
+    assert!(w.sites().is_empty(), "built");
+    assert_eq!(left(&w, material::OAK), 2);
+    assert_eq!(left(&w, material::COPPER_BAR), 1);
+    assert_eq!(left(&w, material::WOOD), 4, "the nearer wood stayed");
+    assert_eq!(left(&w, material::METAL), 3, "the nearer metal stayed");
+}
+
+#[test]
+fn a_ramp_waits_for_its_pick_though_another_is_near() {
+    let mut w = surface();
+    goods(&mut w, spot(1, 0), material::STONE, 4);
+    goods(&mut w, spot(2, 0), material::WOOD, 4);
+    let p = spot(4, 4);
+    plan_piece(
+        &mut w,
+        Area::single(p),
+        Piece::Ramp,
+        Picks::One(material::OAK),
+    );
+    assert!(w.sites().contains_key(&p));
+    run(&mut w, 2_500);
+    assert_eq!(w.site_short_of(p), Some(material::OAK));
+    assert_eq!(left(&w, material::STONE), 4);
+    assert_eq!(left(&w, material::WOOD), 4);
+    goods(&mut w, spot(3, 0), material::OAK, 2);
+    run(&mut w, 2_500);
+    assert!(w.sites().is_empty(), "built");
+    assert_eq!(tile(&w, p), (Shape::Ramp, material::OAK));
+}
+
+#[test]
+fn a_stairwell_builds_its_stairs_of_the_pick() {
+    let mut w = room();
+    let p = at(5, 3, GROUND);
+    let area = Area::new(p, p.up());
+    plan_piece(&mut w, area, Piece::Stair, Picks::One(material::WOOD));
+    let stairs: Vec<_> = w
+        .sites()
+        .values()
+        .filter(|s| s.piece == Piece::Stair)
+        .collect();
+    assert!(!stairs.is_empty());
+    assert!(
+        stairs
+            .iter()
+            .all(|s| s.material == Picks::One(material::WOOD))
+    );
+    run(&mut w, 2_500);
+    assert_eq!(left(&w, material::STONE), 4, "no stone was taken");
+    assert!(left(&w, material::WOOD) < 4);
+}
+
+#[test]
+fn a_piece_waiting_for_a_tree_keeps_both_picks() {
+    let mut w = surface();
+    let p = spot(5, 5);
+    w.submit(Command::AddItem {
+        at: spot(0, 0),
+        kind: ItemKind::Axe,
+        material: material::STONE,
+    });
+    w.submit(Command::PlantTree { at: p, grown: true });
+    w.apply_pending();
+    assert!(w.trees().contains_key(&p));
+    let bench = Piece::Furniture(Furniture::Workshop(WorkshopKind::Forge));
+    let granite = material::block_of(material::GRANITE);
+    let picks = Picks::Two(granite, material::IRON_BAR);
+    plan_piece(&mut w, Area::single(p), bench, picks);
+    assert!(w.sites().is_empty(), "the tree is in the way");
+    let loaded = World::load_bytes(&w.save_bytes()).expect("loads");
+    assert_eq!(loaded.state_hash(), w.state_hash());
+    let mut w = loaded;
+    for (material, amount) in [(granite, 2), (material::IRON_BAR, 2)] {
+        goods(&mut w, spot(1, 1), material, amount);
+    }
+    for _ in 0..6_000 {
+        w.step();
+        if let Some(site) = w.sites().get(&p) {
+            assert_eq!(site.material, picks);
+            return;
+        }
+    }
+    panic!("the site never came");
 }

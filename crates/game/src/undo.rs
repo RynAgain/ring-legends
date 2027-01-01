@@ -94,7 +94,8 @@ fn area_of(command: &Command) -> Option<Area> {
         | Command::PlanReplace { area, .. }
         | Command::PlanRamp { area }
         | Command::PlanMechanism { area, .. }
-        | Command::PlanMechanismOf { area, .. } => Some(area),
+        | Command::PlanMechanismOf { area, .. }
+        | Command::PlanPiece { area, .. } => Some(area),
         _ => None,
     }
 }

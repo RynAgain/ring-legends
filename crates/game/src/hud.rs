@@ -1093,10 +1093,12 @@ pub(crate) fn site_note(world: &World, p: Pos) -> String {
     let Some(site) = world.sites().get(&p) else {
         return String::new();
     };
-    let only = site
-        .material
-        .map(|m| format!(", only {}", render::material_name(m)))
-        .unwrap_or_default();
+    let picks: Vec<_> = site.material.iter().map(render::material_name).collect();
+    let only = if picks.is_empty() {
+        String::new()
+    } else {
+        format!(", only {}", picks.join(" and "))
+    };
     if let Some(m) = world.site_short_of(p) {
         return format!("{only}, no {} available, waits", render::material_name(m));
     }

@@ -326,7 +326,7 @@ pub(crate) enum Action {
     PriorityCycle,
     CycleSelect,
     ToggleBlueprint,
-    /// Next material walls, floors and stamps are built of, or any.
+    /// The page that picks what the tool in hand builds of.
     OpenMaterials,
     /// Next count of levels up, or down, the stairwell tool reaches.
     WellUp,
@@ -563,6 +563,8 @@ pub(crate) enum Action {
     SetSiegeDig(Option<sim::SiegeDig>),
     /// Picks the material the current tool builds with; none is any.
     SetMaterial(Option<sim::MaterialId>),
+    /// Leaves one part of a piece of two at any.
+    PartAny(u8),
     /// Picks the treaty to offer on a town's page.
     PickOffer(sim::TreatyKind),
     /// Picks the citizen to send as envoy.

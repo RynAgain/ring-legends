@@ -650,7 +650,7 @@ mod tests {
                     builder: None,
                     progress: 0,
                     item: None,
-                    material: None,
+                    material: Default::default(),
                     lead: Default::default(),
                 },
             );

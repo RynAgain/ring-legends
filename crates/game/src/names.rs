@@ -208,6 +208,15 @@ pub(crate) fn cost_word(m: sim::MaterialId) -> &'static str {
     }
 }
 
+/// One part of a cost, for example "2 stone or ore".
+pub(crate) fn part_text(part: &sim::Part) -> String {
+    if part.materials == sim::BUILD_MATERIALS {
+        return format!("{} of any material", part.amount);
+    }
+    let names: Vec<_> = part.materials.iter().map(|&m| cost_word(m)).collect();
+    format!("{} {}", part.amount, names.join(" or "))
+}
+
 /// What a piece costs, for example "2 stone or ore + 1 any metal".
 pub(crate) fn cost_text(piece: Piece) -> String {
     let mechanism = matches!(piece, Piece::Mechanism(_)) && piece.item().is_some();
@@ -217,13 +226,7 @@ pub(crate) fn cost_text(piece: Piece) -> String {
         return format!("1 {} of any material", item_name(kind));
     }
     let made = mechanism.then(|| "1 mechanism".to_string());
-    let parts = piece.cost().iter().map(|part| {
-        if part.materials == sim::BUILD_MATERIALS {
-            return format!("{} of any material", part.amount);
-        }
-        let names: Vec<_> = part.materials.iter().map(|&m| cost_word(m)).collect();
-        format!("{} {}", part.amount, names.join(" or "))
-    });
+    let parts = piece.cost().iter().map(part_text);
     made.into_iter()
         .chain(parts)
         .collect::<Vec<_>>()

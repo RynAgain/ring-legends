@@ -54,6 +54,53 @@ pub struct Part {
     pub amount: u16,
 }
 
+/// The materials builders are held to, one for a part of a piece's cost; a
+/// part with none takes any. One or none is saved as the `Option` it was.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Picks {
+    #[default]
+    Any,
+    One(MaterialId),
+    Two(MaterialId, MaterialId),
+}
+
+impl Picks {
+    pub fn new(first: Option<MaterialId>, second: Option<MaterialId>) -> Picks {
+        match (first, second) {
+            (Some(a), Some(b)) => Picks::Two(a, b),
+            (Some(m), None) | (None, Some(m)) => Picks::One(m),
+            (None, None) => Picks::Any,
+        }
+    }
+
+    pub fn iter(self) -> impl Iterator<Item = MaterialId> {
+        let (a, b) = match self {
+            Picks::Any => (None, None),
+            Picks::One(a) => (Some(a), None),
+            Picks::Two(a, b) => (Some(a), Some(b)),
+        };
+        a.into_iter().chain(b)
+    }
+
+    /// The pick `part` is held to.
+    pub fn for_part(self, part: &Part) -> Option<MaterialId> {
+        self.iter()
+            .find(|&m| part.materials.contains(&material::class(m)))
+    }
+
+    /// Those `piece` can use, in the order of its cost.
+    pub fn for_piece(self, piece: Piece) -> Picks {
+        let mut parts = piece.cost().iter().filter_map(|p| self.for_part(p));
+        Picks::new(parts.next(), parts.next())
+    }
+}
+
+impl From<Option<MaterialId>> for Picks {
+    fn from(m: Option<MaterialId>) -> Picks {
+        Picks::new(m, None)
+    }
+}
+
 const ROUGH: &[MaterialId] = &[material::STONE, material::ORE, material::BLOCK];
 /// What a door or hatch can be made of: planks, blocks or metal. Left on
 /// Any, a door takes no metal, so it stays for the walls; metal is for a
@@ -468,8 +515,8 @@ pub struct Site {
     pub progress: u32,
     /// The item brought, for pieces set up from one.
     pub item: Option<ItemId>,
-    /// The one building material builders may bring, or any.
-    pub material: Option<MaterialId>,
+    /// The building materials builders are held to.
+    pub material: Picks,
     /// The exact material brought into each of [`BUILD_MATERIALS`]' slots,
     /// 0 for none yet. A slot takes one exact material, so a wall is of
     /// granite blocks, not a mix.
@@ -513,7 +560,7 @@ impl Site {
     /// A wall, floor, stair or ramp left on Any: it takes metal last, so
     /// bars stay for the forge and the benches while other stuff is there.
     fn bars_last(&self) -> bool {
-        self.material.is_none()
+        self.material == Picks::Any
             && matches!(
                 self.piece,
                 Piece::Wall | Piece::Floor | Piece::Stair | Piece::Ramp
@@ -532,7 +579,7 @@ impl Site {
 
     /// A door or hatch left on Any: it takes no metal.
     fn spares_metal(&self) -> bool {
-        self.material.is_none()
+        self.material == Picks::Any
             && matches!(
                 self.piece,
                 Piece::Mechanism(MechKind::Door | MechKind::Hatch)
@@ -562,13 +609,21 @@ impl Site {
         let fits = |a: MaterialId, b: MaterialId| {
             material::matches(a, b) || (class_wide && material::matches(b, a))
         };
-        if self.material.is_some_and(|only| !fits(only, m)) {
+        let class = material::class(m);
+        let part = self
+            .piece
+            .cost()
+            .iter()
+            .find(|p| p.materials.contains(&class));
+        if part
+            .and_then(|p| self.material.for_part(p))
+            .is_some_and(|only| !fits(only, m))
+        {
             return 0;
         }
         if self.spares_metal() && material::is_bar(m) {
             return 0;
         }
-        let class = material::class(m);
         if keep_lead
             && slot(class).is_some_and(|i| {
                 let lead = self.lead[i];
@@ -578,11 +633,7 @@ impl Site {
         {
             return 0;
         }
-        self.piece
-            .cost()
-            .iter()
-            .find(|p| p.materials.contains(&class))
-            .map_or(0, |p| p.amount.saturating_sub(self.has(p)))
+        part.map_or(0, |p| p.amount.saturating_sub(self.has(p)))
     }
 
     /// What the piece is made of: the exact material of the class brought
@@ -671,16 +722,18 @@ impl World {
         &self.sites
     }
 
-    /// The material a site is limited to and still wants, when no unreserved
-    /// pile of it is left to bring.
+    /// A material a site is held to and still wants, when no unreserved pile
+    /// of it is left to bring.
     pub fn site_short_of(&self, p: Pos) -> Option<MaterialId> {
         let site = self.sites.get(&p)?;
-        let only = site.material.filter(|&m| site.wanted(m) > 0)?;
-        let free = self
-            .piles
-            .values()
-            .any(|pile| material::matches(only, pile.material) && pile.amount > pile.reserved);
-        (!free).then_some(only)
+        let free = |only| {
+            self.piles
+                .values()
+                .any(|pile| material::matches(only, pile.material) && pile.amount > pile.reserved)
+        };
+        site.material
+            .iter()
+            .find(|&m| site.wanted(m) > 0 && !free(m))
     }
 
     pub(super) fn fits_site(&self, p: Pos, piece: Piece) -> bool {
@@ -757,12 +810,12 @@ impl World {
     }
 
     pub(super) fn add_site(&mut self, p: Pos, piece: Piece) {
-        self.add_site_of(p, piece, None);
+        self.add_site_of(p, piece, Picks::Any);
     }
 
     /// Like [`add_site`](Self::add_site), with builders bringing only
-    /// `material` when the piece can be made of it, else any.
-    pub(super) fn add_site_of(&mut self, p: Pos, piece: Piece, material: Option<MaterialId>) {
+    /// the picks the piece can be made of.
+    pub(super) fn add_site_of(&mut self, p: Pos, piece: Piece, picks: impl Into<Picks>) {
         if self.site_wet_and_held(p, piece) && self.fits_site(p, piece) {
             self.sites.insert(
                 p,
@@ -772,7 +825,7 @@ impl World {
                     builder: None,
                     progress: 0,
                     item: None,
-                    material: material.filter(|&m| piece.takes(m)),
+                    material: picks.into().for_piece(piece),
                     lead: [0; BUILD_MATERIALS.len()],
                 },
             );
@@ -834,20 +887,21 @@ impl World {
 
     /// A site on every free plain floor tile of the area.
     pub(super) fn plan(&mut self, area: Area, piece: Piece) {
-        self.plan_of(area, piece, None);
+        self.plan_of(area, piece, Picks::Any);
     }
 
-    /// Like [`plan`](Self::plan), with builders bringing only `material`.
-    pub(super) fn plan_of(&mut self, area: Area, piece: Piece, material: Option<MaterialId>) {
+    /// Like [`plan`](Self::plan), with builders bringing only `picks`.
+    pub(super) fn plan_of(&mut self, area: Area, piece: Piece, picks: impl Into<Picks>) {
+        let picks = picks.into();
         let Some(area) = area.clamped(self.map.size()) else {
             return;
         };
         if piece == Piece::Floor {
-            self.plan_floors(area.positions(), material);
+            self.plan_floors(area.positions(), picks.iter().next());
             return;
         }
         for p in area.positions() {
-            self.order_site(p, &[piece], material);
+            self.order_site(p, &[piece], picks);
         }
     }
 
@@ -1764,7 +1818,7 @@ mod tests {
             builder: None,
             progress: 0,
             item: None,
-            material: None,
+            material: Picks::Any,
             lead,
         };
         assert_eq!(site.wanted(material::BASALT), 1);
@@ -1772,7 +1826,7 @@ mod tests {
         assert_eq!(site.wanted_mixed(material::GRANITE), 1);
         assert_eq!(site.made(), material::BASALT);
         let picked = Site {
-            material: Some(material::BASALT),
+            material: Picks::One(material::BASALT),
             ..site
         };
         assert_eq!(picked.wanted_mixed(material::GRANITE), 0, "a pick holds");
@@ -1786,12 +1840,12 @@ mod tests {
             builder: None,
             progress: 0,
             item: None,
-            material: Some(material::WOOD),
+            material: Picks::One(material::WOOD),
             lead: [0; BUILD_MATERIALS.len()],
         };
         assert_eq!(site.wanted(material::WOOD), 1);
         assert_eq!(site.wanted(material::STONE), 0);
-        site.material = None;
+        site.material = Picks::Any;
         assert_eq!(site.wanted(material::STONE), 1);
         assert_eq!(site.wanted(material::WOOD), 1);
     }
@@ -1804,7 +1858,7 @@ mod tests {
             builder: None,
             progress: 0,
             item: None,
-            material: None,
+            material: Picks::Any,
             lead: [0; BUILD_MATERIALS.len()],
         };
         assert!(site.passes_over(material::METAL, false, true));
@@ -1816,7 +1870,7 @@ mod tests {
         assert!(!site.passes_over(material::METAL, true, true));
         assert!(site.passes_over(material::STONE, true, true));
         let picked = Site {
-            material: Some(material::METAL),
+            material: Picks::One(material::METAL),
             ..site
         };
         assert!(
@@ -1836,8 +1890,8 @@ mod tests {
         let (a, b) = (Pos::new(10, 8, Z), Pos::new(12, 8, Z));
         w.add_site_of(a, Piece::Wall, Some(material::WOOD));
         w.add_site_of(b, Piece::Mechanism(MechKind::Door), Some(material::STONE));
-        assert_eq!(w.sites[&a].material, Some(material::WOOD));
-        assert_eq!(w.sites[&b].material, None);
+        assert_eq!(w.sites[&a].material, Picks::One(material::WOOD));
+        assert_eq!(w.sites[&b].material, Picks::Any);
     }
 
     #[test]

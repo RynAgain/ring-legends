@@ -1052,6 +1052,13 @@ pub enum Command {
         keep: u16,
         stuff: MaterialId,
     },
+    /// As `PlanFurniture`, `PlanStairwell`, `PlanRamp` and `PlanMechanism`,
+    /// with builders bringing only `materials`.
+    PlanPiece {
+        area: Area,
+        piece: crate::Piece,
+        materials: crate::Picks,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]

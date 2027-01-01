@@ -242,7 +242,7 @@ mod tests {
             let p = at(10, 8);
             fruit_tree(&mut w, p, PlantKind::Apple, false);
             woodcutter(&mut w);
-            assert!(w.order_site(p, &[piece], None));
+            assert!(w.order_site(p, &[piece], Default::default()));
             assert!(w.orchard.contains_key(&p) && !w.sites.contains_key(&p));
             run(&mut w, 4000, |w| w.sites.contains_key(&p));
             assert!(!w.plants.contains_key(&p), "{piece:?}");

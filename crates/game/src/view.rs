@@ -36,9 +36,10 @@ pub(crate) struct View {
     pub(crate) priority: Priority,
     pub(crate) select: Select,
     pub(crate) blueprint: bool,
-    /// The material asked of each tool that builds walls or floors, kept
-    /// per tool (see [`material_slot`]); none is any.
-    pub(crate) materials: [Option<sim::MaterialId>; MATERIAL_SLOTS],
+    /// The material asked of the piece in hand.
+    pub(crate) choice: Choice,
+    /// The material asked of stamps and of filling an area; none is any.
+    pub(crate) stamp_material: Option<sim::MaterialId>,
     /// Drags paint tile by tile instead of marking a box.
     pub(crate) brush: bool,
     /// Last tile the brush touched while the button is held.
@@ -169,10 +170,93 @@ impl View {
         )
     }
 
-    /// The material asked of `tool`, none for any or for a tool that
-    /// builds nothing of one.
+    /// What is asked of `tool`: any unless it is the piece the choice was
+    /// made for.
+    pub(crate) fn picks_for(&self, tool: Tool) -> sim::Picks {
+        match tool {
+            Tool::Stamp | Tool::FillArea => self.stamp_material.into(),
+            _ if self.choice.tool == Some(choice_key(tool)) => {
+                let [first, second] = self.choice.picks;
+                sim::Picks::new(first, second)
+            }
+            _ => sim::Picks::Any,
+        }
+    }
+
+    /// The one material asked of `tool`, for a piece of one part.
     pub(crate) fn material_for(&self, tool: Tool) -> Option<sim::MaterialId> {
-        material_slot(tool).and_then(|slot| self.materials[slot])
+        self.picks_for(tool).iter().next()
+    }
+
+    /// A piece was picked to build: it starts at any, and asks if it is
+    /// made of raw material.
+    fn pick_anew(&mut self) {
+        if !matches!(self.tool, Tool::Build(_) | Tool::Replace) {
+            return;
+        }
+        self.choice = Choice {
+            tool: Some(choice_key(self.tool)),
+            ..Choice::default()
+        };
+        if !parts(self.tool).is_empty() {
+            self.open_materials();
+        }
+    }
+
+    fn open_materials(&mut self) {
+        self.choice.answered = [false; 2];
+        self.panel = Some(Panel::Materials);
+        self.world_page = None;
+        self.site_page = None;
+    }
+
+    /// Takes a click on the material page: `part` is set for the Any of
+    /// one part of a piece of two. The page closes once each part has had
+    /// its click.
+    fn choose(&mut self, part: Option<u8>, material: Option<sim::MaterialId>) {
+        let parts = parts(self.tool);
+        if matches!(self.tool, Tool::Stamp | Tool::FillArea) {
+            self.stamp_material = material;
+        } else if !parts.is_empty() {
+            if self.choice.tool != Some(choice_key(self.tool)) {
+                self.choice = Choice {
+                    tool: Some(choice_key(self.tool)),
+                    ..Choice::default()
+                };
+            }
+            let part = part.map(usize::from).or_else(|| {
+                let class = sim::material::class(material?);
+                parts.iter().position(|p| p.materials.contains(&class))
+            });
+            match part {
+                Some(i) if i < parts.len() => {
+                    self.choice.picks[i] = material;
+                    self.choice.answered[i] = true;
+                }
+                _ => {
+                    self.choice.picks = [None; 2];
+                    self.choice.answered = [true; 2];
+                }
+            }
+            if !self.choice.answered[..parts.len()].iter().all(|&a| a) {
+                return;
+            }
+        }
+        if self.panel == Some(Panel::Materials) {
+            self.panel = None;
+        }
+    }
+
+    /// `any`, or the order that carries the materials asked for.
+    fn picked(&self, area: Area, piece: Piece, any: Command) -> Command {
+        match self.picks_for(self.tool) {
+            sim::Picks::Any => any,
+            materials => Command::PlanPiece {
+                area,
+                piece,
+                materials,
+            },
+        }
     }
 
     /// What the current tool does to `area`, if anything.
@@ -198,7 +282,9 @@ impl View {
                 blueprint: false,
             },
             Tool::Stockpile(on) => Command::SetStockpile { area, on },
-            Tool::Build(Piece::Furniture(furniture)) => Command::PlanFurniture { area, furniture },
+            Tool::Build(piece @ Piece::Furniture(furniture)) => {
+                self.picked(area, piece, Command::PlanFurniture { area, furniture })
+            }
             Tool::Build(Piece::Wall) => Command::PlanWall {
                 area,
                 material: self.material_for(self.tool),
@@ -207,24 +293,30 @@ impl View {
                 area,
                 material: self.material_for(self.tool),
             },
-            Tool::Build(Piece::Stair) => Command::PlanStairwell {
-                area: self.well_area(area),
-            },
+            Tool::Build(Piece::Stair) => {
+                let area = self.well_area(area);
+                self.picked(area, Piece::Stair, Command::PlanStairwell { area })
+            }
             Tool::Flatten => Command::Flatten { area },
             Tool::Convert => Command::SwapSlopes { area },
             Tool::Replace => Command::PlanReplace {
                 area,
                 material: self.material_for(self.tool),
             },
-            Tool::Build(Piece::Ramp) => Command::PlanRamp { area },
-            Tool::Build(Piece::Mechanism(kind)) => match self.material_for(self.tool) {
-                Some(material) => Command::PlanMechanismOf {
-                    area,
-                    kind,
-                    material: Some(material),
-                },
-                None => Command::PlanMechanism { area, kind },
-            },
+            Tool::Build(Piece::Ramp) => self.picked(area, Piece::Ramp, Command::PlanRamp { area }),
+            Tool::Build(Piece::Mechanism(kind @ (MechKind::Door | MechKind::Hatch))) => {
+                match self.material_for(self.tool) {
+                    Some(material) => Command::PlanMechanismOf {
+                        area,
+                        kind,
+                        material: Some(material),
+                    },
+                    None => Command::PlanMechanism { area, kind },
+                }
+            }
+            Tool::Build(piece @ Piece::Mechanism(kind)) => {
+                self.picked(area, piece, Command::PlanMechanism { area, kind })
+            }
             Tool::Zone(zone) => Command::SetZone { area, zone },
             Tool::Fell(on) => Command::MarkTrees { area, on },
             Tool::Gather(on) => Command::SetGather { area, on },
@@ -307,6 +399,9 @@ impl View {
     pub(crate) fn act(&mut self, action: Action) {
         let before = self.tool;
         self.apply(action);
+        if self.tool != before && self.panel == Some(Panel::Materials) && !has_choice(self.tool) {
+            self.panel = None;
+        }
         if self.tool != before && !matches!(action, Action::Category(_)) {
             self.category = self.tool.home(self.category);
         }
@@ -315,6 +410,7 @@ impl View {
     pub(crate) fn apply(&mut self, action: Action) {
         match action {
             Action::Tool(tool) => {
+                let before = choice_key(self.tool);
                 self.tool = match (self.tool, tool) {
                     (Tool::Zone(kind), Tool::Zone(_)) => Tool::Zone(Tool::next_zone(kind)),
                     (Tool::Build(Piece::Furniture(Furniture::Belt(d))), Tool::Build(_))
@@ -342,12 +438,16 @@ impl View {
                 };
                 self.drag_start = None;
                 self.status = None;
+                if choice_key(self.tool) != before {
+                    self.pick_anew();
+                }
             }
             Action::Pick(tool) => {
                 self.tool = tool;
                 self.category = tool.home(self.category).or(self.category);
                 self.drag_start = None;
                 self.status = None;
+                self.pick_anew();
             }
             Action::Category(c) => {
                 self.category = (self.category != Some(c)).then_some(c);
@@ -462,20 +562,12 @@ impl View {
             Action::CycleSelect => self.select = next_select(self.select),
             Action::ToggleBlueprint => self.blueprint = !self.blueprint,
             Action::OpenMaterials => {
-                if material_slot(self.tool).is_some() {
-                    self.panel = Some(Panel::Materials);
-                    self.world_page = None;
-                    self.site_page = None;
+                if has_choice(self.tool) {
+                    self.open_materials();
                 }
             }
-            Action::SetMaterial(m) => {
-                if let Some(slot) = material_slot(self.tool) {
-                    self.materials[slot] = m;
-                }
-                if self.panel == Some(Panel::Materials) {
-                    self.panel = None;
-                }
-            }
+            Action::SetMaterial(m) => self.choose(None, m),
+            Action::PartAny(part) => self.choose(Some(part), None),
             Action::WellUp => self.well_up = (self.well_up + 1) % (MAX_WELL + 1),
             Action::WellDown => self.well_down = (self.well_down + 1) % (MAX_WELL + 1),
             Action::ToggleBrush => {
@@ -1273,7 +1365,7 @@ impl View {
             Action::PriorityCycle => tool.uses_priority(),
             Action::CycleSelect => matches!(tool, Tool::Dig(_)),
             Action::ToggleBlueprint => matches!(tool, Tool::Dig(_) | Tool::Stamp | Tool::FillArea),
-            Action::OpenMaterials => material_slot(tool).is_some(),
+            Action::OpenMaterials => has_choice(tool),
             Action::Stamp(crate::suggest::Act::Menu) => {
                 matches!(tool, Tool::Stamp | Tool::FillArea)
             }
@@ -1383,6 +1475,7 @@ impl View {
             | Action::SetDifficulty(_)
             | Action::SetSiegeDig(_)
             | Action::SetMaterial(_)
+            | Action::PartAny(_)
             | Action::PickOffer(_)
             | Action::PickEnvoy(_)
             | Action::ToggleNewsFilters
@@ -1495,18 +1588,34 @@ impl View {
     }
 }
 
-/// How many tools keep their own material.
-pub(crate) const MATERIAL_SLOTS: usize = 5;
+/// The material asked of the piece in hand, one for each part of its
+/// cost. It holds until a piece is picked to build again.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Choice {
+    tool: Option<Tool>,
+    picks: [Option<sim::MaterialId>; 2],
+    /// Parts clicked since the page opened.
+    answered: [bool; 2],
+}
 
-/// Where a tool keeps its material: walls, floors, replacing, and the
-/// stamps (one slot for a stamp and the fill-area tool).
-pub(crate) fn material_slot(tool: Tool) -> Option<usize> {
+/// A belt turned is still the same piece.
+fn choice_key(tool: Tool) -> Tool {
     match tool {
-        Tool::Build(Piece::Wall) => Some(0),
-        Tool::Build(Piece::Floor) => Some(1),
-        Tool::Replace => Some(2),
-        Tool::Stamp | Tool::FillArea => Some(3),
-        Tool::Build(Piece::Mechanism(MechKind::Door | MechKind::Hatch)) => Some(4),
-        _ => None,
+        Tool::Build(Piece::Furniture(Furniture::Belt(_))) => BELT_TOOL,
+        _ => tool,
     }
+}
+
+/// The parts of what `tool` builds that are made of raw material.
+pub(crate) fn parts(tool: Tool) -> &'static [sim::Part] {
+    match tool {
+        Tool::Build(piece) => piece.cost(),
+        Tool::Replace => Piece::Wall.cost(),
+        _ => &[],
+    }
+}
+
+/// Whether the material page has anything to ask of `tool`.
+pub(crate) fn has_choice(tool: Tool) -> bool {
+    matches!(tool, Tool::Stamp | Tool::FillArea) || !parts(tool).is_empty()
 }

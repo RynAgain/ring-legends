@@ -754,7 +754,7 @@ mod tests {
                 builder: None,
                 progress: 0,
                 item: None,
-                material: None,
+                material: Default::default(),
                 lead: [0; crate::BUILD_MATERIALS.len()],
             },
         );

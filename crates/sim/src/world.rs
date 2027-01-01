@@ -165,7 +165,8 @@ pub use bench::Lack;
 pub use body::{BLEED_PERIOD, Body, BodyPart, Care, Injury, MAX_SEVERITY, TREAT_TICKS, Wound};
 pub use bonds::{Bond, Bonds, FRIEND_AT, MAX_BONDS, RIVAL_AT};
 pub use build::{
-    BUILD_MATERIALS, BUILD_TICKS, BUILD_TRIPS_PER_PASS, Build, Fetch, ItemFetch, Part, Piece, Site,
+    BUILD_MATERIALS, BUILD_TICKS, BUILD_TRIPS_PER_PASS, Build, Fetch, ItemFetch, Part, Picks,
+    Piece, Site,
 };
 pub use burrow::{
     Burrow, BurrowId, DistrictBeds, NAME_MAX as DISTRICT_NAME_MAX, SPARE_MAX as DISTRICT_SPARE_MAX,
@@ -922,6 +923,10 @@ pub struct World {
     bag: Option<bag::Bag>,
     /// The exact materials workshop lines name, by bench.
     line_kinds: BTreeMap<Pos, craft::LineKinds>,
+    /// The second pick of a waiting piece, beside `wished`.
+    wished_second: BTreeMap<Pos, crate::MaterialId>,
+    /// The material of a stairwell held to one, by its bottom tile.
+    well_picks: BTreeMap<Pos, crate::MaterialId>,
 }
 
 impl World {
@@ -945,6 +950,8 @@ impl World {
             planned_smooth: BTreeSet::new(),
             planned_roofs: BTreeSet::new(),
             wished: BTreeMap::new(),
+            wished_second: BTreeMap::new(),
+            well_picks: BTreeMap::new(),
             smooth: BTreeSet::new(),
             smoothed: BTreeSet::new(),
             traffic: BTreeMap::new(),
@@ -1484,7 +1491,7 @@ impl World {
             Command::PlanWall { area, material } => self.plan_of(area, Piece::Wall, material),
             Command::PlanReplace { area, material } => self.plan_replace(area, material),
             Command::PlanFloor { area, material } => self.plan_of(area, Piece::Floor, material),
-            Command::PlanStairwell { area } => self.plan_stairwell(area),
+            Command::PlanStairwell { area } => self.plan_stairwell(area, None),
             Command::SwapSlopes { area } => self.swap_slopes(area),
             Command::PlanRamp { area } => self.plan(area, Piece::Ramp),
             Command::PlaceMechanism { area, kind } => self.place_mechanism(area, kind),
@@ -1519,6 +1526,16 @@ impl World {
             Command::LiveOn => self.live_on(),
             Command::HoldSlot { slot } => self.hold_slot(slot),
             Command::LetGo => self.let_go(),
+            Command::PlanPiece {
+                area,
+                piece: Piece::Stair,
+                materials,
+            } => self.plan_stairwell(area, materials.iter().next()),
+            Command::PlanPiece {
+                area,
+                piece,
+                materials,
+            } => self.plan_of(area, piece, materials),
             Command::QueueAdd { at, recipe, count } => {
                 self.queue_add(self.bench_of(at), recipe, count)
             }
@@ -1758,13 +1775,13 @@ impl World {
         for p in area.positions() {
             if let Some(at) = self.waiting_bench_over(p) {
                 self.planned_sites.remove(&at);
-                self.wished.remove(&at);
+                self.take_wish(at);
                 self.rooms_version += 1;
             }
             if self.planned_sites.remove(&p).is_some() {
                 self.rooms_version += 1;
             }
-            self.wished.remove(&p);
+            self.take_wish(p);
             self.planned_roofs.remove(&p);
             if self.planned_farms.remove(&p) {
                 self.farms_version += 1;
@@ -3156,7 +3173,11 @@ impl World {
             h.write(s.builder.map_or(u64::MAX, |c| u64::from(c.index())));
             h.write(u64::from(s.progress));
             h.write(s.item.map_or(u64::MAX, |i| u64::from(i.index())));
-            h.write(s.material.map_or(u64::MAX, u64::from));
+            let mut picks = s.material.iter();
+            h.write(picks.next().map_or(u64::MAX, u64::from));
+            if let Some(second) = picks.next() {
+                h.write(u64::from(second));
+            }
         }
         for holder in self.posts {
             h.write(holder.map_or(u64::MAX, |c| u64::from(c.index())));
@@ -3557,6 +3578,10 @@ impl World {
         for (&bottom, &top) in &self.wells {
             h.pos(bottom);
             h.write(top as u64);
+        }
+        for (&p, &m) in self.wished_second.iter().chain(&self.well_picks) {
+            h.pos(p);
+            h.write(u64::from(m));
         }
         for &p in &self.replacing {
             h.pos(p);

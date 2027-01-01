@@ -89,7 +89,7 @@ impl World {
                 waiting.insert(p);
                 true
             } else {
-                self.order_site(p, &[Piece::Floor], material)
+                self.order_site(p, &[Piece::Floor], material.into())
             };
             if taken {
                 todo.extend(
@@ -121,9 +121,7 @@ impl World {
     }
 
     fn plan_waiting_roof(&mut self, p: Pos, material: Option<MaterialId>) {
-        if let Some(m) = material {
-            self.wished.insert(p, m);
-        }
+        self.wish(p, material.into());
         self.planned_roofs.insert(p);
         self.rooms_version += 1;
         if let Some(base) = self.standing_at(p) {
@@ -161,7 +159,7 @@ impl World {
                 dropped = true;
                 // What waited to stand on it goes with it.
                 if !self.job_at.contains_key(&p) && self.planned_sites.remove(&p).is_some() {
-                    self.wished.remove(&p);
+                    self.take_wish(p);
                 }
             }
         }
@@ -740,7 +738,7 @@ mod tests {
                 builder: None,
                 progress: 0,
                 item: None,
-                material: None,
+                material: Default::default(),
                 lead: Default::default(),
             },
         );

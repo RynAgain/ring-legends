@@ -46,7 +46,11 @@ pub struct Suggest {
 /// The kind a command places, if it is a piece or zone worth repeating.
 fn kind_of(command: &Command) -> Option<(String, String)> {
     match *command {
-        Command::PlanFurniture { furniture, .. } => match furniture {
+        Command::PlanFurniture { furniture, .. }
+        | Command::PlanPiece {
+            piece: Piece::Furniture(furniture),
+            ..
+        } => match furniture {
             Furniture::Annex => None,
             Furniture::Belt(_) => Some(("belt".into(), "Belt".into())),
             f => {
@@ -103,7 +107,7 @@ impl Suggest {
             return;
         };
         let (area, tiles) = match *command {
-            Command::PlanFurniture { area, .. } => (area, true),
+            Command::PlanFurniture { area, .. } | Command::PlanPiece { area, .. } => (area, true),
             Command::SetZone { area, .. } => (area, false),
             _ => return,
         };

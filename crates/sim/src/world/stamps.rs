@@ -2,7 +2,7 @@
 
 use super::World;
 use crate::{
-    Area, Cell, CitizenId, DigKind, DigOrder, Furniture, MaterialId, MechKind, Piece, Pos,
+    Area, Cell, CitizenId, DigKind, DigOrder, Furniture, MaterialId, MechKind, Picks, Piece, Pos,
     Priority, Shape, Stamp, ZoneKind,
 };
 
@@ -105,7 +105,7 @@ impl World {
             if stamp.stacks() && cell.floor && cell.wall {
                 // Waits for its floor.
                 if let Some(m) = material.filter(|_| structural(choices[0])) {
-                    self.wished.insert(*p, m);
+                    self.wish(*p, Picks::One(m));
                 }
                 self.planned_sites.insert(*p, choices);
                 self.rooms_version += 1;
@@ -125,7 +125,7 @@ impl World {
             (*lo, *hi) = ((*lo).min(p.z), (*hi).max(p.z));
         }
         for (&(x, y), &(lo, hi)) in &columns {
-            self.plan_stairwell(Area::new(Pos::new(x, y, lo), Pos::new(x, y, hi)));
+            self.plan_stairwell(Area::new(Pos::new(x, y, lo), Pos::new(x, y, hi)), None);
         }
         let floors: Vec<Pos> = steps
             .iter()
@@ -145,7 +145,7 @@ impl World {
                 if !self.sites.contains_key(&p) {
                     self.planned_roofs.insert(p);
                     if let Some(m) = material {
-                        self.wished.insert(p, m);
+                        self.wish(p, Picks::One(m));
                     }
                 }
             }
@@ -280,8 +280,8 @@ impl World {
             }
             for p in ready {
                 self.planned_roofs.remove(&p);
-                let material = self.wished.get(&p).copied();
-                self.add_site_of(p, Piece::Floor, material);
+                let picks = self.wished_picks(p);
+                self.add_site_of(p, Piece::Floor, picks);
             }
             self.prune_wished();
         }
@@ -307,8 +307,8 @@ impl World {
         for p in ready {
             if let Some(choices) = self.planned_sites.remove(&p) {
                 self.rooms_version += 1;
-                let material = self.wished.remove(&p);
-                self.site_first_fit(p, &choices, material);
+                let picks = self.take_wish(p);
+                self.site_first_fit(p, &choices, picks);
             }
         }
     }
@@ -319,6 +319,35 @@ impl World {
         let (sites, roofs) = (&self.planned_sites, &self.planned_roofs);
         self.wished
             .retain(|p, _| sites.contains_key(p) || roofs.contains(p));
+        let wished = &self.wished;
+        self.wished_second.retain(|p, _| wished.contains_key(p));
+    }
+
+    /// Keeps the picks of an order that waits; none leaves what is there.
+    pub(super) fn wish(&mut self, p: Pos, picks: Picks) {
+        let mut picks = picks.iter();
+        let Some(first) = picks.next() else {
+            return;
+        };
+        self.wished.insert(p, first);
+        match picks.next() {
+            Some(second) => self.wished_second.insert(p, second),
+            None => self.wished_second.remove(&p),
+        };
+    }
+
+    pub(super) fn wished_picks(&self, p: Pos) -> Picks {
+        Picks::new(
+            self.wished.get(&p).copied(),
+            self.wished_second.get(&p).copied(),
+        )
+    }
+
+    pub(super) fn take_wish(&mut self, p: Pos) -> Picks {
+        let picks = self.wished_picks(p);
+        self.wished.remove(&p);
+        self.wished_second.remove(&p);
+        picks
     }
 
     /// Pieces of placed stamps waiting for their dig, the ones to try at
@@ -332,25 +361,18 @@ impl World {
     fn plan_pieces(&mut self, p: Pos, choices: Vec<Piece>, material: Option<MaterialId>) {
         let material = material.filter(|_| structural(choices[0]));
         if self.job_at.contains_key(&p) || self.bench_waits_for_dig(p, &choices) {
-            self.keep_planned(p, choices, material);
+            self.keep_planned(p, choices, material.into());
         } else {
-            self.order_site(p, &choices, material);
+            self.order_site(p, &choices, material.into());
         }
     }
 
     /// Keeps `choices` to site later and marks the trees in the way.
-    pub(super) fn keep_planned(
-        &mut self,
-        p: Pos,
-        choices: Vec<Piece>,
-        material: Option<MaterialId>,
-    ) {
+    pub(super) fn keep_planned(&mut self, p: Pos, choices: Vec<Piece>, picks: Picks) {
         for base in self.trees_in_way(p, choices[0]) {
             self.order_mark(base);
         }
-        if let Some(m) = material {
-            self.wished.insert(p, m);
-        }
+        self.wish(p, picks);
         self.planned_sites.insert(p, choices);
         self.rooms_version += 1;
     }
@@ -364,14 +386,9 @@ impl World {
         })
     }
 
-    pub(super) fn site_first_fit(
-        &mut self,
-        p: Pos,
-        choices: &[Piece],
-        material: Option<MaterialId>,
-    ) {
+    pub(super) fn site_first_fit(&mut self, p: Pos, choices: &[Piece], picks: Picks) {
         for &piece in choices {
-            self.add_site_of(p, piece, material);
+            self.add_site_of(p, piece, picks);
             if self.sites.contains_key(&p) {
                 break;
             }
@@ -399,8 +416,8 @@ impl World {
         for q in ready {
             if let Some(choices) = self.planned_sites.remove(&q) {
                 self.rooms_version += 1;
-                let material = self.wished.remove(&q);
-                self.site_first_fit(q, &choices, material);
+                let picks = self.take_wish(q);
+                self.site_first_fit(q, &choices, picks);
             }
         }
         self.forget_smooth(p);
@@ -535,7 +552,7 @@ mod tests {
         );
         w.job_at.remove(&p);
         w.settle_planned(p);
-        assert_eq!(w.sites[&p].material, Some(material::WOOD));
+        assert_eq!(w.sites[&p].material, crate::Picks::One(material::WOOD));
         assert!(w.wished.is_empty());
     }
 
@@ -579,7 +596,7 @@ mod tests {
             Tile::new(material::STONE, Shape::Floor).with_revealed(true),
         );
         w.settle_roofs();
-        assert_eq!(w.sites[&roof].material, Some(material::WOOD));
+        assert_eq!(w.sites[&roof].material, crate::Picks::One(material::WOOD));
         assert!(w.wished.is_empty());
     }
 

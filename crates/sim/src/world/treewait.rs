@@ -9,7 +9,7 @@
 use std::collections::BTreeSet;
 
 use super::World;
-use crate::{Furniture, MaterialId, Piece, Pos, ZoneKind};
+use crate::{Furniture, Picks, Piece, Pos, ZoneKind};
 
 /// The tiles `piece` at `p` stands on.
 pub(super) fn footprint(p: Pos, piece: Piece) -> Vec<Pos> {
@@ -87,12 +87,7 @@ impl World {
     /// A player's or stamp's order for the first of `choices` at `p`: a
     /// site, or with a tree in the way a waiting order. Every other reason
     /// to refuse it holds now. Says whether the order was taken.
-    pub(super) fn order_site(
-        &mut self,
-        p: Pos,
-        choices: &[Piece],
-        material: Option<MaterialId>,
-    ) -> bool {
+    pub(super) fn order_site(&mut self, p: Pos, choices: &[Piece], picks: Picks) -> bool {
         // The first order on a tile stands, as with a site.
         if self.waits_on_tree_at(p) {
             return false;
@@ -105,11 +100,10 @@ impl World {
             return false;
         };
         if self.trees_in_way(p, fit).is_empty() {
-            self.site_first_fit(p, choices, material);
+            self.site_first_fit(p, choices, picks);
             return self.sites.contains_key(&p);
         }
-        let material = material.filter(|&m| fit.takes(m));
-        self.keep_planned(p, choices.to_vec(), material);
+        self.keep_planned(p, choices.to_vec(), picks.for_piece(fit));
         true
     }
 
@@ -215,8 +209,8 @@ impl World {
         for p in ready {
             if let Some(choices) = self.planned_sites.remove(&p) {
                 self.rooms_version += 1;
-                let material = self.wished.remove(&p);
-                self.site_first_fit(p, &choices, material);
+                let picks = self.take_wish(p);
+                self.site_first_fit(p, &choices, picks);
             }
         }
     }
@@ -365,8 +359,8 @@ mod tests {
         let before = wood(&w);
         step_until(&mut w, |w| w.trees.is_empty());
         assert_eq!(
-            w.sites.get(&at(10, 8)).and_then(|s| s.material),
-            Some(material::BLOCK)
+            w.sites.get(&at(10, 8)).map(|s| s.material),
+            Some(crate::Picks::One(material::BLOCK))
         );
         for _ in 0..50 {
             w.step();

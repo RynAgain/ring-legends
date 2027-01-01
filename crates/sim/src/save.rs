@@ -9,7 +9,7 @@ use crate::{Atlas, World};
 pub(crate) const MAGIC: &[u8; 4] = b"RLSV";
 /// Bump whenever a saved type changes shape, so old saves are refused
 /// instead of misread.
-pub const SAVE_VERSION: u32 = 84;
+pub const SAVE_VERSION: u32 = 85;
 /// The oldest save still read; its labor experience counts on the old
 /// curve.
 pub(crate) const OLD_CURVE_VERSION: u32 = 74;
@@ -26,6 +26,8 @@ const PART_MADE_VERSION: u32 = 81;
 const BAG_VERSION: u32 = 83;
 /// The first version where workshop lines name a material.
 const LINE_KINDS_VERSION: u32 = 84;
+/// The first version that saves a second pick and a stairwell's.
+const PICKS_VERSION: u32 = 85;
 pub(crate) const HEADER: usize = MAGIC.len() + 4;
 const ATLAS_MAGIC: &[u8; 4] = b"RLWD";
 pub const ATLAS_VERSION: u32 = 25;
@@ -68,6 +70,10 @@ impl World {
     pub(crate) fn save_bytes_as(&self, version: u32) -> Vec<u8> {
         let mut bytes = self.save_bytes();
         bytes[MAGIC.len()..HEADER].copy_from_slice(&version.to_le_bytes());
+        if version < PICKS_VERSION {
+            assert_eq!(bytes.pop(), Some(0), "no stairwell has a pick");
+            assert_eq!(bytes.pop(), Some(0), "no waiting piece has two");
+        }
         if version < LINE_KINDS_VERSION {
             assert_eq!(bytes.pop(), Some(0), "no line names a material");
         }
@@ -124,6 +130,10 @@ impl World {
             // No line names a material.
             body.to_mut().push(0);
         }
+        if version < PICKS_VERSION {
+            // No second picks, no stairwell held to a material.
+            body.to_mut().extend_from_slice(&[0, 0]);
+        }
         let (mut world, rest): (World, _) =
             postcard::take_from_bytes(&body).map_err(|e| LoadError::Corrupt(e.to_string()))?;
         if !rest.is_empty() {
@@ -164,5 +174,19 @@ impl Atlas {
             return Err(LoadError::Corrupt("world map has the wrong size".into()));
         }
         Ok(atlas)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Map, Rng};
+
+    #[test]
+    fn a_save_from_before_material_picks_loads() {
+        let w = World::new(Map::layered(1, 1, 1, 5, &mut Rng::new(3)));
+        let old =
+            World::load_bytes(&w.save_bytes_as(PICKS_VERSION - 1)).expect("an old save loads");
+        assert_eq!(old.state_hash(), w.state_hash());
     }
 }

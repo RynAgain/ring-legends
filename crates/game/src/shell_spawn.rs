@@ -325,7 +325,8 @@ pub(crate) fn setup(
         tool: Tool::Select,
         hover: None,
         drag_start: None,
-        materials: [None; view::MATERIAL_SLOTS],
+        choice: Default::default(),
+        stamp_material: None,
         well_up: 0,
         well_down: 0,
         selected: None,
@@ -1433,7 +1434,7 @@ pub(crate) fn button_row(
 pub(crate) fn button_width(action: Action, label: &str) -> f32 {
     match action {
         Action::PriorityCycle | Action::ToggleBlueprint | Action::ToggleBrush => 180.0,
-        Action::OpenMaterials => 180.0,
+        Action::OpenMaterials => 300.0,
         Action::CycleSelect => 130.0,
         Action::Undo => 150.0,
         Action::Chip(Chip::Drink) => 190.0,

@@ -1848,11 +1848,18 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
                 "arrived"
             }
         ),
-        Action::OpenMaterials => format!(
-            "Material: {}",
-            view.material_for(view.tool)
-                .map_or("any", render::material_name)
-        ),
+        Action::OpenMaterials => {
+            let names: Vec<_> = view
+                .picks_for(view.tool)
+                .iter()
+                .map(render::material_name)
+                .collect();
+            if names.is_empty() {
+                "Material: any".to_string()
+            } else {
+                format!("Material: {}", names.join(", "))
+            }
+        }
         Action::WellUp => format!("Levels up: {}", view.well_up),
         Action::WellDown => format!("Levels down: {}", view.well_down),
         Action::ToggleBrush => {
@@ -2070,6 +2077,7 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
         | Action::SetDifficulty(_)
         | Action::SetSiegeDig(_)
         | Action::SetMaterial(_)
+        | Action::PartAny(_)
         | Action::PickOffer(_)
         | Action::PickEnvoy(_)
         | Action::ToggleNewsFilters
