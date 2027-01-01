@@ -163,6 +163,15 @@ fn status_tab(blocks: &mut Vec<Block>, card: &hud::Card) {
         &card.bedroom,
         if bedless { Tone::Warn } else { Tone::Normal },
     );
+    notes_of(
+        blocks,
+        &card.clothes,
+        if card.tattered {
+            Tone::Warn
+        } else {
+            Tone::Normal
+        },
+    );
     notes_of(blocks, &card.debug, Tone::Dim);
 }
 

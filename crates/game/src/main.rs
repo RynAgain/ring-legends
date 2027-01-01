@@ -5720,6 +5720,8 @@ mod tests {
         let card = hud::card(&sim, &view).expect("a card");
         assert!(!card.name.is_empty());
         assert!(card.debug.is_empty(), "debug is off");
+        let page = ui::inspector::page(&sim, &view).expect("a page");
+        assert!(format!("{page:?}").contains(&card.clothes));
         view.act(Action::ToggleDebug);
         assert!(!hud::card(&sim, &view).unwrap().debug.is_empty());
         view.act(Action::CloseCard);

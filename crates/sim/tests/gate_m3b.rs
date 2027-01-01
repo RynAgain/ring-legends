@@ -6,8 +6,7 @@ use sim::{
 };
 
 const SURFACE: i32 = 10;
-/// A new set lasts 30 days; a citizen looks for a spare at 8 left.
-const CLOTHES_DAYS: u16 = 30;
+const CLOTHES_DAYS: u16 = 60;
 const REPLACE_AT: u16 = 8;
 
 /// A small surface colony with food, drink and `n` citizens in a row.
@@ -567,7 +566,7 @@ mod auto_parts {
 
     #[test]
     fn level_one_advises_and_never_queues_or_acts() {
-        let w = at_level(12, 1, 40);
+        let w = at_level(12, 1, u64::from(CLOTHES_DAYS));
         assert!(w.auto_pending().is_empty());
         assert_eq!(w.auto_log().count(), 0);
         let parts: Vec<_> = w.auto_advice().iter().map(|a| a.part).collect();
@@ -926,7 +925,7 @@ mod auto_parts {
 
     #[test]
     fn clothing_without_a_loom_or_tannery_only_advises() {
-        let w = only(AutoPart::Clothing, 3, 30);
+        let w = only(AutoPart::Clothing, 3, u64::from(CLOTHES_DAYS));
         assert_eq!(w.auto_log().count(), 0);
         assert!(
             w.auto_advice()

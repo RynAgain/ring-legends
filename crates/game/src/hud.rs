@@ -261,6 +261,9 @@ pub(crate) struct Card {
     /// Each need's bar, from full to empty, and its word.
     pub needs: [(Need, f32, &'static str); 3],
     pub bedroom: String,
+    /// "Clothes: cloth, 43 days left, 5 spares".
+    pub clothes: String,
+    pub tattered: bool,
     pub skills: String,
     /// "Fame: 2 masterworks", or empty before the first.
     pub fame: String,
@@ -374,6 +377,12 @@ pub(crate) fn card(sim: &Sim, view: &View) -> Option<Card> {
                 "none"
             }
         ),
+        clothes: clothes_line(
+            world.clothes_left(id),
+            world.clad_warm(id),
+            world.pack_sets(id),
+        ),
+        tattered: world.tattered(id),
         skills: format!(
             "{}{}",
             skills.strip_prefix("Skills: ").unwrap_or(&skills),
@@ -383,6 +392,22 @@ pub(crate) fn card(sim: &Sim, view: &View) -> Option<Card> {
         nature: c.mind.words(),
         debug,
     })
+}
+
+/// What they wear, how long it lasts and the spare sets in their pack.
+fn clothes_line(days: u16, warm: bool, spares: usize) -> String {
+    let made_of = if warm { "warm leather" } else { "cloth" };
+    let worn = match days {
+        0 => "rags".to_string(),
+        1 => format!("{made_of}, 1 day left"),
+        n => format!("{made_of}, {n} days left"),
+    };
+    let pack = match spares {
+        0 => "no spares".to_string(),
+        1 => "1 spare".to_string(),
+        n => format!("{n} spares"),
+    };
+    format!("Clothes: {worn}, {pack}")
 }
 
 /// How many masterworks they made, as the history tells it.
@@ -2102,7 +2127,7 @@ pub(crate) fn combat_log_lines(world: &World, open: bool) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{care_words, phrases, water_words};
+    use super::{care_words, clothes_line, phrases, water_words};
     use sim::{Area, Command, Map, Pos, Shape, Tile, World, material};
 
     /// A lake two levels deep at x 0, open ground over a floor elsewhere.
@@ -2121,6 +2146,17 @@ mod tests {
 
     fn words(w: &World, p: Pos) -> Option<String> {
         water_words(w, p, w.map().get(p).unwrap())
+    }
+
+    #[test]
+    fn clothes_say_what_they_are_how_long_they_last_and_the_spares() {
+        for (days, warm, spares, said) in [
+            (43, false, 5, "Clothes: cloth, 43 days left, 5 spares"),
+            (1, true, 1, "Clothes: warm leather, 1 day left, 1 spare"),
+            (0, true, 0, "Clothes: rags, no spares"),
+        ] {
+            assert_eq!(clothes_line(days, warm, spares), said);
+        }
     }
 
     #[test]

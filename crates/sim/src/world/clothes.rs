@@ -10,13 +10,13 @@ use crate::{Quality, Rng, material};
 const DRESS_SALT: u64 = 0x31c7_a5d2_0e94_b6f3;
 
 /// Days a new set lasts.
-pub const CLOTHES_DAYS: u16 = 30;
+pub const CLOTHES_DAYS: u16 = 60;
 /// Days left at which a citizen looks for a new set.
 pub const REPLACE_AT: u16 = 8;
 /// Days left at which the set counts as tattered.
 pub const TATTERED_AT: u16 = 3;
 /// Spare sets in the pack of someone who arrives: with the set they have
-/// on, clothes for a year and a half.
+/// on, clothes for nearly two years.
 pub const ARRIVAL_SPARES: usize = 5;
 
 impl World {
@@ -64,11 +64,16 @@ impl World {
         ];
     }
 
+    /// Whether the citizen's clothes are tattered or gone.
+    pub fn tattered(&self, cid: CitizenId) -> bool {
+        self.clothes_left(cid) <= TATTERED_AT
+    }
+
     /// Citizens whose clothes are tattered or gone.
     pub fn tattered_count(&self) -> usize {
         self.citizens
             .iter()
-            .filter(|(_, c)| c.clothes <= TATTERED_AT)
+            .filter(|&(id, _)| self.tattered(id))
             .count()
     }
 
