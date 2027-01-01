@@ -3,6 +3,7 @@
 //! directly.
 
 mod baked;
+pub(crate) mod bins;
 pub(crate) mod body;
 mod bone_art;
 mod creature_frames;
@@ -904,6 +905,22 @@ pub fn lay_made(
     let sx = map.size().0;
     for (p, material) in made.filter(|(p, _)| p.z == z) {
         decor[(p.y * sx + p.x) as usize].made = material;
+    }
+}
+
+/// Puts the boxes and barrels of the stores on level `z` in `decor`, each
+/// with what lies on its tile inside it.
+pub fn lay_bins(
+    map: &Map,
+    decor: &mut [Decor],
+    stood: impl Iterator<Item = (Pos, bins::BinLook, MaterialId)>,
+    z: i32,
+) {
+    let sx = map.size().0;
+    for (p, look, made) in stood.filter(|(p, ..)| p.z == z) {
+        let d = &mut decor[(p.y * sx + p.x) as usize];
+        (d.part, d.made) = (Some(look.part()), made);
+        (d.goods, d.item) = (None, None);
     }
 }
 

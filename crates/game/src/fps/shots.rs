@@ -1131,6 +1131,33 @@ fn pictures_of_the_yard() {
     );
 }
 
+/// The boxes and barrels of a store, as a citizen beside them sees them.
+#[test]
+#[ignore = "draws with the GPU to $YARD_OUT"]
+fn pictures_of_the_boxes() {
+    let (map, decor) = crate::render::bins::tests::shelf();
+    let grid = Grid::build(&map, |z| decor[z as usize].clone());
+    let mut stage = Stage::new(&grid);
+    let mut sheet = |name: &str, across: usize, at: Vec<(i32, i32)>| {
+        let views = at.into_iter().map(|(x, y)| {
+            let m = middle(Pos::new(x, y, 0));
+            let eye = Vec3::new(m.x + 0.45, 0.85, m.y + 1.15);
+            (eye, Vec3::new(m.x, 0.3, m.y))
+        });
+        stage.sheet(name, across, views.collect());
+    };
+    let goods = (0..5).flat_map(|y| (0..11).map(move |x| (1 + 2 * x, 1 + 2 * y)));
+    sheet("fps-goods.png", 11, goods.collect());
+    let items = [1, 3, 5, 8, 10, 12]
+        .into_iter()
+        .flat_map(|y| (0..10).map(move |x| (23 + 2 * x, y)));
+    sheet(
+        "fps-items.png",
+        10,
+        items.filter(|&(x, y)| x < 41 || y < 8).collect(),
+    );
+}
+
 /// A hut, a balcony, bridges, a stairwell and a ramp from outside, from
 /// under and from within.
 #[test]

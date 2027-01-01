@@ -1060,6 +1060,15 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
         Some((p, look))
     });
     render::lay_items(map, &mut marks, items, z);
+    let bins = world.store_bins().iter().filter_map(|(&p, &id)| {
+        let made = world.items().get(id)?.material;
+        Some((
+            p,
+            render::bins::BinLook::at(world, p, world.store_bin(p)?),
+            made,
+        ))
+    });
+    render::lay_bins(map, &mut marks, bins, z);
     render::lay_plots(
         map,
         &mut marks,
@@ -2276,6 +2285,7 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
         | Action::OpenCage(..)
         | Action::Engine(..)
         | Action::Warehouse(..)
+        | Action::Store(..)
         | Action::Farm(..)
         | Action::GiveRoom(..)
         | Action::GiveHall(..)

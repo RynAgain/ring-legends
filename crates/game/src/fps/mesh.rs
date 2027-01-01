@@ -285,7 +285,11 @@ impl Builder<'_> {
             };
             let (u0, v0) = (cell(|s| s.1), cell(|s| s.2));
             let stuff = spots[0].0;
-            let dye = if stuff.dyed() { made } else { material::WOOD };
+            let dye = if stuff.dyed() {
+                cube.of.unwrap_or(made)
+            } else {
+                material::WOOD
+            };
             let mut face = [([0.0; 3], [0.0; 2], 1.0); 4];
             for (i, out) in face.iter_mut().enumerate() {
                 let (_, u, v) = spots[i];

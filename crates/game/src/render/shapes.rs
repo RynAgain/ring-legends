@@ -2,9 +2,10 @@
 //! from above for the fort view, from a corner in iso and as they are in
 //! first person.
 
-use super::pixel::{noise, scale};
+use super::bins::BinLook;
+use super::pixel::{goods_color, noise, scale};
 use super::{ItemLook, Rgb, wood};
-use sim::{Furniture, ItemKind, MaterialId, MechKind, Pos, WorkshopKind};
+use sim::{Furniture, ItemKind, MaterialId, MechKind, Pos, StoreBin, WorkshopKind, material};
 
 /// Units along a tile's edge, one for each pixel of its art.
 pub const UNIT: f32 = 32.0;
@@ -27,6 +28,8 @@ pub enum Thing {
     Grave,
     /// A coffin with someone in it.
     Coffin,
+    /// A box or barrel in a store, or a box put down somewhere.
+    Bin(BinLook),
 }
 
 /// One tile of a thing, which may stand on several.
@@ -96,9 +99,14 @@ impl Part {
 
     /// What an item put down looks like in the round; most are too small.
     pub fn item(item: ItemLook) -> Option<Part> {
+        let whole = match item.kind {
+            ItemKind::Barrel => Thing::Barrel,
+            ItemKind::Box => Thing::Bin(BinLook::empty(StoreBin::Box)),
+            _ => return None,
+        };
         let alone = item.below == [None; 2];
-        (item.kind == ItemKind::Barrel && alone).then_some(Part {
-            whole: Thing::Barrel,
+        alone.then_some(Part {
+            whole,
             x: 0,
             y: 0,
             facing: 0,
@@ -200,6 +208,14 @@ pub enum Stuff {
     Green,
     Grain,
     Earth,
+    /// What is in a box or barrel, in the colour of it: loose or squared,
+    /// a log and its sawn end, and something to drink.
+    Load,
+    Pole,
+    PoleEnd,
+    Wet,
+    /// The dark inside of one, through a slot.
+    Hollow,
 }
 
 /// A box: its near and far corners, in units from the north west corner of
@@ -209,6 +225,8 @@ pub struct Cube {
     pub lo: [f32; 3],
     pub hi: [f32; 3],
     pub stuff: Stuff,
+    /// What dyes it, where that is not what the whole was built from.
+    pub of: Option<MaterialId>,
     /// A slice of something round, whose edges are not drawn.
     round: bool,
 }
@@ -244,6 +262,7 @@ impl Cube {
         let grain = self.grain();
         let stuff = match self.stuff {
             Stuff::Log if axis == grain => Stuff::LogEnd,
+            Stuff::Pole if axis == grain => Stuff::PoleEnd,
             other => other,
         };
         let (a, b) = [(1, 2), (0, 2), (0, 1)][axis];
@@ -276,7 +295,16 @@ impl Stuff {
 
     /// Coloured by what the piece was built from.
     pub fn dyed(self) -> bool {
-        matches!(self, Stuff::Wood | Stuff::DarkWood | Stuff::Staves)
+        matches!(
+            self,
+            Stuff::Wood
+                | Stuff::DarkWood
+                | Stuff::Staves
+                | Stuff::Load
+                | Stuff::Pole
+                | Stuff::PoleEnd
+                | Stuff::Wet
+        )
     }
 
     /// Its texture has an up and a down.
@@ -420,25 +448,59 @@ impl Stuff {
             Stuff::Green => coarse([104, 156, 70], 0.18),
             Stuff::Grain => fine([226, 202, 130], 0.12),
             Stuff::Earth => coarse([96, 74, 54], 0.22),
+            Stuff::Load if material::class(made) == material::PLANKS => {
+                let seam = if v % 4 == 3 { 0.7 } else { 1.0 };
+                scale(goods_color(made), seam * wood::grain(made, u, v))
+            }
+            Stuff::Load => coarse(goods_color(made), 0.12),
+            Stuff::Pole => {
+                wood::bark(made, u, v).unwrap_or_else(|| scale(coarse([112, 82, 56], 0.16), 1.0))
+            }
+            Stuff::PoleEnd => wood::face(made).map_or([214, 172, 112], |c| scale(c, 1.12)),
+            Stuff::Hollow => fine([52, 41, 34], 0.1),
+            Stuff::Wet => scale(
+                goods_color(made),
+                if (u / 3 + v) % 6 == 0 { 1.25 } else { 1.0 },
+            ),
         }
     }
 }
 
 /// A shape being put together.
 #[derive(Default)]
-struct Kit(Vec<Cube>);
+pub(super) struct Kit(Vec<Cube>);
 
 /// From and to, along one way.
-type Span = (f32, f32);
+pub(super) type Span = (f32, f32);
 
 impl Kit {
-    fn cube(&mut self, stuff: Stuff, x: Span, y: Span, h: Span) -> &mut Kit {
+    pub(super) fn cube(&mut self, stuff: Stuff, x: Span, y: Span, h: Span) -> &mut Kit {
         self.0.push(Cube {
             lo: [x.0, y.0, h.0],
             hi: [x.1, y.1, h.1],
             stuff,
+            of: None,
             round: false,
         });
+        self
+    }
+
+    /// A slice of something round.
+    pub(super) fn curved(&mut self, stuff: Stuff, x: Span, y: Span, h: Span) -> &mut Kit {
+        self.cube(stuff, x, y, h);
+        self.0.last_mut().expect("just put").round = true;
+        self
+    }
+
+    /// Dyes the last box by `of`.
+    pub(super) fn of(&mut self, of: Option<MaterialId>) -> &mut Kit {
+        self.of_last(1, of)
+    }
+
+    pub(super) fn of_last(&mut self, n: usize, of: Option<MaterialId>) -> &mut Kit {
+        for cube in self.0.iter_mut().rev().take(n) {
+            cube.of = of;
+        }
         self
     }
 
@@ -455,7 +517,7 @@ impl Kit {
     }
 
     /// Something round standing on its end.
-    fn drum(&mut self, stuff: Stuff, (cx, cy): (f32, f32), r: f32, h: Span) -> &mut Kit {
+    pub(super) fn drum(&mut self, stuff: Stuff, (cx, cy): (f32, f32), r: f32, h: Span) -> &mut Kit {
         for ((from, to), half) in Kit::slices(r) {
             self.cube(stuff, (cx - half, cx + half), (cy + from, cy + to), h);
             self.0.last_mut().expect("just put").round = true;
@@ -473,7 +535,13 @@ impl Kit {
     }
 
     /// The same, facing east and west.
-    fn wheel_x(&mut self, stuff: Stuff, (cy, up): (f32, f32), r: f32, x: Span) -> &mut Kit {
+    pub(super) fn wheel_x(
+        &mut self,
+        stuff: Stuff,
+        (cy, up): (f32, f32),
+        r: f32,
+        x: Span,
+    ) -> &mut Kit {
         for ((from, to), half) in Kit::slices(r) {
             self.cube(stuff, x, (cy - half, cy + half), (up + from, up + to));
             self.0.last_mut().expect("just put").round = true;
@@ -536,6 +604,7 @@ fn cubes(thing: Thing) -> Option<Vec<Cube>> {
         Thing::Piece(Furniture::Ballista) => ballista(&mut kit),
         Thing::Piece(piece) => furnishing(&mut kit, piece)?,
         Thing::Mech(kind, on) => mechanism(&mut kit, kind, on)?,
+        Thing::Bin(look) => look.build(&mut kit),
         Thing::Barrel => {
             kit.barrel((16.0, 16.0), 9.5, 19.0, Stuff::DarkWood).drum(
                 Stuff::Lumber,
@@ -1684,7 +1753,11 @@ impl Lens<'_> {
             k => (k + usize::from(rot)) % 2,
         };
         let (stuff, u, v) = plain.texel(axis, [back.0, back.1, hit.at[2]]);
-        let c = stuff.pixel(self.made, u.floor() as i32, v.floor() as i32);
+        let c = stuff.pixel(
+            cube.of.unwrap_or(self.made),
+            u.floor() as i32,
+            v.floor() as i32,
+        );
         if stuff.glows() {
             return c;
         }
@@ -1800,9 +1873,9 @@ mod tests {
         MechKind::Lever,
     ];
 
-    fn barrel() -> ItemLook {
+    fn lone(kind: ItemKind) -> ItemLook {
         ItemLook {
-            kind: ItemKind::Barrel,
+            kind,
             material: material::WOOD,
             quality: sim::Quality::Plain,
             below: [None; 2],
@@ -1824,6 +1897,7 @@ mod tests {
             .map(Thing::Piece)
             .chain(mechs)
             .chain([Thing::Barrel, Thing::Grave, Thing::Coffin])
+            .chain([Thing::Bin(BinLook::empty(StoreBin::Box))])
             .collect()
     }
 
@@ -1834,7 +1908,8 @@ mod tests {
                 tiles.map(|(_, p)| p).collect()
             }
             Thing::Mech(kind, on) => vec![Part::mech(kind, on, false).unwrap()],
-            Thing::Barrel => Part::item(barrel()).into_iter().collect(),
+            Thing::Barrel => Part::item(lone(ItemKind::Barrel)).into_iter().collect(),
+            Thing::Bin(_) => Part::item(lone(ItemKind::Box)).into_iter().collect(),
             Thing::Grave => vec![Part::grave(false)],
             Thing::Coffin => vec![Part::grave(true)],
         }
