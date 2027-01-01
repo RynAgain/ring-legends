@@ -39,6 +39,10 @@ pub struct Visit {
     pub give: Vec<(MaterialId, u16)>,
 }
 
+/// Silkcap spores each caravan carries: a fort without them has no other
+/// way to start the crop.
+const SPORES: u16 = 10;
+
 /// What a town of this biome sends to trade.
 pub fn biome_goods(biome: Biome) -> Vec<(MaterialId, u16)> {
     match biome {
@@ -170,10 +174,11 @@ impl World {
     pub(super) fn begin_visit(&mut self, party: &Party, depot: Pos) {
         let town = &self.world_map.settlements[usize::from(party.from)];
         let (x, y) = (town.x, town.y);
-        let goods = self
+        let mut goods = self
             .world_map
             .biome(x, y)
             .map_or_else(|| super::CARAVAN_LOAD.to_vec(), biome_goods);
+        goods.push((m::SILKCAP_SEED, SPORES));
         self.visit = Some(Visit {
             party: party.clone(),
             depot,

@@ -248,6 +248,40 @@ fn trade_commands_do_nothing_without_a_visit() {
 }
 
 #[test]
+fn a_caravan_sells_silkcap_spores() {
+    let a = atlas();
+    let mut w = trader(&a, true, true);
+    assert!(until(&mut w, SEASON_TICKS * 3, |e| matches!(
+        e,
+        Event::CaravanAtDepot { .. }
+    )));
+    let spores = stock(&w, material::SILKCAP_SEED);
+    let give = w
+        .trade_stock()
+        .into_iter()
+        .max_by_key(|&(x, n)| sim::unit_value(x) * u64::from(n.min(5)))
+        .expect("the colony has goods")
+        .0;
+    for (side, m, lots) in [
+        (TradeSide::Ask, material::SILKCAP_SEED, 1),
+        (TradeSide::Give, give, 4),
+    ] {
+        for _ in 0..lots {
+            w.submit(Command::TradeLot {
+                side,
+                material: m,
+                add: true,
+            });
+            w.step();
+        }
+    }
+    assert_eq!(w.trade_blocked(), None);
+    w.submit(Command::TradeAccept);
+    w.step();
+    assert!(stock(&w, material::SILKCAP_SEED) > spores);
+}
+
+#[test]
 fn a_save_mid_visit_keeps_the_visit_and_offer() {
     let a = atlas();
     let mut w = trader(&a, true, true);
