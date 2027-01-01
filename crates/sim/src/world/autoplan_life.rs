@@ -92,16 +92,21 @@ pub(super) fn plan_food_for(
         plan_plots(world, cfg, &report.food, report.beds.people, &mut out);
     }
     if drink {
-        let days = DRINK_DAYS;
-        plan_keep(
-            world,
-            &report.drink,
-            "drink",
-            "brewery",
-            is_drink,
-            days,
-            &mut out,
-        );
+        // A moved order is raised at the next pass, not in the same one.
+        let moved = plan_brew_crop(world, &report.food);
+        if moved.is_empty() {
+            let days = DRINK_DAYS;
+            plan_keep(
+                world,
+                &report.drink,
+                "drink",
+                "brewery",
+                is_drink,
+                days,
+                &mut out,
+            );
+        }
+        out.extend(moved);
     }
     if food {
         let days = FOOD_DAYS;
@@ -292,6 +297,68 @@ fn plan_plots(
     }
 }
 
+/// The recipe the bench already keeps `first`'s product with, else `first`.
+pub(super) fn order_line(shop: &Workshop, first: u8) -> u8 {
+    let recipes = shop.kind.recipes();
+    let stock = |r: u8| recipes[usize::from(r)].stock();
+    let mut kept = shop.keeps.iter().map(|k| k.recipe);
+    kept.find(|&r| stock(r) == stock(first)).unwrap_or(first)
+}
+
+/// Moves a brewery's standing order to a crop it can brew: sunroot while
+/// there is any, else the first other one with [`CROPS_MIN`] in store, as
+/// long as `food` is not short, so the kitchen is left some. No seed is
+/// brewed, seeds being goods of their own.
+pub(super) fn plan_brew_crop(world: &World, food: &StockRow) -> Vec<Proposal> {
+    let fed = food.days_left.is_none_or(|d| d >= FOOD_DAYS);
+    let mut out = Vec::new();
+    for (&at, w) in &world.workshops {
+        if w.kind != WorkshopKind::Brewery || world.is_manual(at) {
+            continue;
+        }
+        let Some(keep) = w.keeps.iter().map(|k| k.keep).max() else {
+            continue;
+        };
+        let recipes = w.kind.recipes();
+        let has = |i: usize, n: u32| w.allows(i) && world.stock(recipes[i].input) >= n;
+        let other = || (1..recipes.len()).find(|&i| has(i, CROPS_MIN));
+        let pick = if has(0, u32::from(recipes[0].cost)) {
+            0
+        } else {
+            fed.then(other).flatten().unwrap_or(0) as u8
+        };
+        if w.keeps.len() == 1 && w.keeps[0].recipe == pick {
+            continue;
+        }
+        let set = |recipe, keep| Command::KeepSet { at, recipe, keep };
+        let old = w.keeps.iter().filter(|k| k.recipe != pick);
+        let mut commands: Vec<Command> = old.clone().map(|k| set(k.recipe, 0)).collect();
+        commands.push(set(pick, keep));
+        let mut undo = vec![set(pick, w.keep_of(pick))];
+        undo.extend(old.map(|k| set(k.recipe, k.keep)));
+        let input = recipes[usize::from(pick)].input;
+        out.push(Proposal {
+            label: format!("Brewery: keep drink from {}", crop_name(input)),
+            at: Some(at),
+            commands,
+            undo,
+        });
+    }
+    out
+}
+
+fn crop_name(m: crate::MaterialId) -> &'static str {
+    match m {
+        material::BERRIES => "berries",
+        material::APPLES => "apples",
+        material::PEARS => "pears",
+        _ => CropKind::ALL
+            .into_iter()
+            .find(|c| c.material() == m)
+            .map_or("crops", CropKind::name),
+    }
+}
+
 /// A standing order at a bench that makes `row`'s good, sized to cover
 /// `days` of use, set when none is and raised when use outgrows it.
 fn plan_keep(
@@ -307,7 +374,7 @@ fn plan_keep(
     let shops: Vec<(&Pos, &Workshop, u8)> = world
         .workshops
         .iter()
-        .filter_map(|(at, w)| Some((at, w, w.recipe_for(&makes)?)))
+        .filter_map(|(at, w)| Some((at, w, order_line(w, w.recipe_for(&makes)?))))
         .collect();
     if shops.is_empty() {
         if left < days {
@@ -1019,6 +1086,134 @@ mod tests {
         });
         w.apply_pending();
         assert!(!has(&w));
+    }
+
+    fn brew_moves(w: &World, food_days: Option<u32>) -> Vec<Vec<Command>> {
+        let moves = plan_brew_crop(w, &row(1, food_days));
+        moves.into_iter().map(|p| p.commands).collect()
+    }
+
+    fn order(at: Pos, recipe: u8, keep: u16) -> Command {
+        Command::KeepSet { at, recipe, keep }
+    }
+
+    const DIMCAP_BREW: u8 = 1;
+    const BERRY_BREW: u8 = 2;
+
+    #[test]
+    fn a_brewery_with_no_sunroot_moves_its_order_to_a_crop_in_store() {
+        let (mut w, brewery, _) = brew_world(0);
+        pile(&mut w, 2, material::DIMCAP, CROPS_MIN as u16 - 1);
+        assert!(brew_moves(&w, None).is_empty(), "the kitchen is left some");
+        pile(&mut w, 2, material::DIMCAP, CROPS_MIN as u16);
+        assert!(brew_moves(&w, Some(FOOD_DAYS - 1)).is_empty(), "food short");
+        let moves = plan_brew_crop(&w, &row(1, Some(FOOD_DAYS)));
+        assert_eq!(moves.len(), 1);
+        assert_eq!(moves[0].label, "Brewery: keep drink from dimcap");
+        assert_eq!(moves[0].at, Some(brewery));
+        assert_eq!(
+            moves[0].commands,
+            [
+                order(brewery, SUNROOT_BREW, 0),
+                order(brewery, DIMCAP_BREW, 10)
+            ]
+        );
+        assert_eq!(
+            moves[0].undo,
+            [
+                order(brewery, DIMCAP_BREW, 0),
+                order(brewery, SUNROOT_BREW, 10)
+            ]
+        );
+        pile(&mut w, 3, material::SUNROOT, 2);
+        assert!(brew_moves(&w, None).is_empty(), "sunroot as before");
+    }
+
+    #[test]
+    fn a_moved_order_is_the_one_raised_and_goes_back_to_sunroot() {
+        let (mut w, brewery, _) = brew_world(0);
+        w.workshops.get_mut(&brewery).unwrap().keeps.clear();
+        keep_line(&mut w, brewery, BERRY_BREW, 30);
+        pile(&mut w, 2, material::BERRIES, CROPS_MIN as u16);
+        assert!(brew_moves(&w, None).is_empty(), "berries still in store");
+        let mut out = Vec::new();
+        plan_keep(
+            &w,
+            &row(5, Some(3)),
+            "drink",
+            "brewery",
+            is_drink,
+            10,
+            &mut out,
+        );
+        assert_eq!(
+            keeps_of(&out),
+            [(Some(brewery), vec![order(brewery, BERRY_BREW, 50)])]
+        );
+        pile(&mut w, 3, material::SUNROOT, 2);
+        let back = vec![
+            order(brewery, BERRY_BREW, 0),
+            order(brewery, SUNROOT_BREW, 30),
+        ];
+        assert_eq!(brew_moves(&w, Some(0)), [back]);
+    }
+
+    #[test]
+    fn production_moves_the_brewery_order_when_the_food_part_is_off() {
+        let (mut w, brewery, _) = brew_world(0);
+        pile(&mut w, 2, material::DIMCAP, 20);
+        let plans =
+            super::super::autoplan_ops::plan_production(&w, &PartCfg::new(AutoPart::Production));
+        let moved = order(brewery, DIMCAP_BREW, 10);
+        assert!(plans.iter().any(|p| p.commands.contains(&moved)));
+    }
+
+    /// A brewery, barrel and drinkers with dimcap in store and no sunroot,
+    /// run under the Food part.
+    fn dimcap_fort(by_hand: bool) -> (World, Pos) {
+        let (mut w, brewery, carpenter) = brew_world(0);
+        for (at, kind) in [
+            (brewery, WorkshopKind::Brewery),
+            (carpenter, WorkshopKind::Carpenter),
+        ] {
+            w.furniture.insert(at, Furniture::Workshop(kind));
+        }
+        for x in 3..7 {
+            citizen(&mut w, x, 8);
+        }
+        lay_barrels(&mut w, 4, 0);
+        pile(&mut w, 2, material::DIMCAP, 30);
+        pile(&mut w, 3, material::DRINK, 50);
+        pile(&mut w, 4, material::MEAL, 50);
+        if by_hand {
+            w.submit(order(brewery, SUNROOT_BREW, 10));
+        }
+        w.submit(Command::SetAutoLevel {
+            part: AutoPart::Food,
+            level: 3,
+        });
+        for _ in 0..3000 {
+            w.step();
+        }
+        (w, brewery)
+    }
+
+    #[test]
+    fn the_auto_fort_brews_dimcap_when_there_is_no_sunroot() {
+        let (w, _) = dimcap_fort(false);
+        assert!(w.stock(material::BREW) > 0);
+    }
+
+    #[test]
+    fn a_standing_order_the_player_set_is_left_alone() {
+        let (w, brewery) = dimcap_fort(true);
+        let keeps: Vec<(u8, u16)> = w.workshops[&brewery]
+            .keeps
+            .iter()
+            .map(|k| (k.recipe, k.keep))
+            .collect();
+        assert_eq!(keeps, [(SUNROOT_BREW, 10)]);
+        assert_eq!(w.stock(material::BREW), 0);
     }
 
     #[test]

@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 
 use super::autofort::{AutoPart, PartCfg, Proposal};
 use super::autoplan::{advice, distance, window};
+use super::autoplan_life::order_line;
 use super::craft::{Product, Recipe, Workshop};
 use super::needs::Need;
 use super::needs_report::{NeedsReport, StockRow, StoreTier};
@@ -414,7 +415,7 @@ fn plan_stock(
     let shops: Vec<(&Pos, &Workshop, u8)> = world
         .workshops
         .iter()
-        .filter_map(|(at, w)| Some((at, w, w.recipe_for(&makes)?)))
+        .filter_map(|(at, w)| Some((at, w, order_line(w, w.recipe_for(&makes)?))))
         .collect();
     if shops.is_empty() {
         out.push(advice(
@@ -985,7 +986,11 @@ pub(super) fn plan_production(world: &World, _: &PartCfg) -> Vec<Proposal> {
     };
     let food = makes_meal(meal_tier(world));
     if world.auto_level(AutoPart::Food) == 0 {
-        plan_stock(world, &report.drink, "drink", "brewery", drink, &mut out);
+        let moved = super::autoplan_life::plan_brew_crop(world, &report.food);
+        if moved.is_empty() {
+            plan_stock(world, &report.drink, "drink", "brewery", drink, &mut out);
+        }
+        out.extend(moved);
         plan_stock(world, &report.food, "food", "kitchen", food, &mut out);
         super::autoplan_life::plan_barrels(world, &report.drink, &mut out);
     }
