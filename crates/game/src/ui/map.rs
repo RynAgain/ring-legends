@@ -344,7 +344,9 @@ pub(crate) fn footprint(world: &World, view: &View) -> Option<(Pos, Pos)> {
                 one(p)?
             }
         }
-        Lever(p) | Piston(p) | Gate(p) | Sink(p) | Power(p) | Farm(p) | Store(p) => one(p)?,
+        Lever(p) | Piston(p) | Gate(p) | Sink(p) | Power(p) | Farm(p) | Store(p) | Chest(p) => {
+            one(p)?
+        }
         Bedroom(id) | Library(id) | Warehouse(id) | Zone(id) => zone(id)?,
         Book(_) => return None,
         Beast(crate::beastlore::Great::Monster(id), _) => {

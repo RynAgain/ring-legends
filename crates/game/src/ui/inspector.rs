@@ -326,6 +326,7 @@ fn gear_tab(blocks: &mut Vec<Block>, sim: &Sim, id: CitizenId, card: &hud::Card)
             .collect();
         notes(blocks, &format!("Armed: {}", worn.join(", ")), Tone::Normal);
     }
+    notes_of(blocks, &card.things, Tone::Normal);
     notes_of(
         blocks,
         &card.bedroom,
@@ -552,6 +553,7 @@ mod tests {
                 &card.show,
                 &card.bedroom,
                 &card.clothes,
+                &card.things,
                 &card.skills,
                 &card.fame,
                 &card.nature,

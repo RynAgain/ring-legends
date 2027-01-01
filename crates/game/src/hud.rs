@@ -292,6 +292,8 @@ pub(crate) struct Card {
     pub bedroom: String,
     /// "Clothes: cloth, 43 days left, 5 spares".
     pub clothes: String,
+    /// "Own things: bone carving, copper coin", or empty.
+    pub things: String,
     pub tattered: bool,
     pub skills: String,
     /// "Fame: 2 masterworks", or empty before the first.
@@ -414,7 +416,12 @@ pub(crate) fn card(sim: &Sim, view: &View) -> Option<Card> {
             world.clothes_left(id),
             world.clad_warm(id),
             world.pack_sets(id),
+            world.hangs_clothes(id),
         ),
+        things: match world.things_of(id) {
+            [] => String::new(),
+            own => format!("Own things: {}", things_text(world, own)),
+        },
         tattered: world.tattered(id),
         skills: format!(
             "{}{}",
@@ -427,20 +434,38 @@ pub(crate) fn card(sim: &Sim, view: &View) -> Option<Card> {
     })
 }
 
-/// What they wear, how long it lasts and the spare sets in their pack.
-fn clothes_line(days: u16, warm: bool, spares: usize) -> String {
+/// Small things by name, one of each: "bone carving, copper coin".
+pub(crate) fn things_text(world: &World, own: &[sim::MaterialId]) -> String {
+    let names: Vec<String> = own
+        .iter()
+        .map(|&m| render::goods_name(world, m).replacen("coins", "coin", 1))
+        .collect();
+    names.join(", ")
+}
+
+/// "1 spare", "5 spares", or "no spares".
+pub(crate) fn spares_text(spares: usize) -> String {
+    match spares {
+        0 => "no spares".to_string(),
+        1 => "1 spare".to_string(),
+        n => format!("{n} spares"),
+    }
+}
+
+/// What they wear, how long it lasts and the spare sets they have.
+fn clothes_line(days: u16, warm: bool, spares: usize, hung: bool) -> String {
     let made_of = if warm { "warm leather" } else { "cloth" };
     let worn = match days {
         0 => "rags".to_string(),
         1 => format!("{made_of}, 1 day left"),
         n => format!("{made_of}, {n} days left"),
     };
-    let pack = match spares {
-        0 => "no spares".to_string(),
-        1 => "1 spare".to_string(),
-        n => format!("{n} spares"),
+    let place = if hung && spares > 0 {
+        " in the wardrobe"
+    } else {
+        ""
     };
-    format!("Clothes: {worn}, {pack}")
+    format!("Clothes: {worn}, {}{place}", spares_text(spares))
 }
 
 /// How many masterworks they made, as the history tells it.
@@ -1361,6 +1386,8 @@ pub(crate) enum SitePage {
     Sink(Pos),
     Engine(Pos),
     Power(Pos),
+    /// A chest or wardrobe: whose it is and what is in it.
+    Chest(Pos),
     Bedroom(sim::ZoneId),
     Library(sim::ZoneId),
     Warehouse(sim::ZoneId),
@@ -2369,12 +2396,31 @@ mod tests {
 
     #[test]
     fn clothes_say_what_they_are_how_long_they_last_and_the_spares() {
-        for (days, warm, spares, said) in [
-            (43, false, 5, "Clothes: cloth, 43 days left, 5 spares"),
-            (1, true, 1, "Clothes: warm leather, 1 day left, 1 spare"),
-            (0, true, 0, "Clothes: rags, no spares"),
+        for (days, warm, spares, hung, said) in [
+            (
+                43,
+                false,
+                5,
+                false,
+                "Clothes: cloth, 43 days left, 5 spares",
+            ),
+            (
+                1,
+                true,
+                1,
+                false,
+                "Clothes: warm leather, 1 day left, 1 spare",
+            ),
+            (0, true, 0, true, "Clothes: rags, no spares"),
+            (
+                9,
+                false,
+                2,
+                true,
+                "Clothes: cloth, 9 days left, 2 spares in the wardrobe",
+            ),
         ] {
-            assert_eq!(clothes_line(days, warm, spares), said);
+            assert_eq!(clothes_line(days, warm, spares, hung), said);
         }
     }
 

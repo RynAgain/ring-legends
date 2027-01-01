@@ -290,6 +290,42 @@ fn site_pages(sim: &mut Sim) -> Vec<(String, hud::SitePage)> {
             ));
         }
     }
+    let who: Vec<_> = sim
+        .world
+        .citizens()
+        .iter()
+        .map(|(id, _)| id)
+        .take(3)
+        .collect();
+    let room = Pos::new(sx / 2 + 6, sy / 2 + 6, 10);
+    if let Some((zone, _)) = sim.world.zone_at(room) {
+        for &citizen in &who {
+            sim.world.submit(Command::AssignBedroom {
+                zone,
+                citizen: Some(citizen),
+            });
+        }
+        sim.world.apply_pending();
+    }
+    for &id in &who {
+        sim.world.own_for_tests(
+            id,
+            &[
+                material::BONE_CARVING,
+                material::BEAST_CARVING,
+                material::SILVER_COINS,
+            ],
+        );
+    }
+    for (x, piece) in [Furniture::Chest, Furniture::Wardrobe]
+        .into_iter()
+        .enumerate()
+    {
+        let at = room.offset(x as i32, 1, 0);
+        sim.world.put_made_for_tests(at, piece, material::STEEL_BAR);
+        assert!(!sim.world.piece_owners(at).is_empty());
+        pages.push((format!("{piece:?}"), SitePage::Chest(at)));
+    }
     let store = Pos::new(sx / 2 + 6, sy / 2 + 10, 10);
     sim.world.submit(Command::SetStockpile {
         area: Area::new(store, store.offset(2, 0, 0)),

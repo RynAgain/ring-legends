@@ -41,6 +41,13 @@ impl World {
             .map_or(&[], Vec::as_slice)
     }
 
+    #[doc(hidden)]
+    pub fn own_for_tests(&mut self, cid: CitizenId, things: &[MaterialId]) {
+        if let Some(person) = self.citizens.get(cid).and_then(|c| c.person) {
+            self.belongings.insert(person, things.to_vec());
+        }
+    }
+
     /// Those who sleep in a bedroom, the owner first.
     fn sleepers(&self, room: ZoneId) -> Vec<CitizenId> {
         let z = self.zones.get(room).expect("live");

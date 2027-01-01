@@ -158,6 +158,14 @@ pub(crate) struct View {
     pub(crate) last_tab: [Panel; 3],
 }
 
+/// Whether a chest or wardrobe stands at `at`.
+fn holds_own(world: &World, at: Pos) -> bool {
+    matches!(
+        world.furniture().get(&at),
+        Some(Furniture::Chest | Furniture::Wardrobe)
+    )
+}
+
 impl View {
     pub(crate) fn order(&self, kind: DigKind) -> DigOrder {
         DigOrder::new(kind)
@@ -1109,6 +1117,8 @@ impl View {
             Some(hud::SitePage::Book(book))
         } else if world.farms().contains_key(&at) {
             Some(hud::SitePage::Farm(at))
+        } else if holds_own(world, at) {
+            Some(hud::SitePage::Chest(at))
         } else if let Some((id, z)) = world.zone_at(at) {
             Some(match z.kind {
                 ZoneKind::Library => hud::SitePage::Library(id),
@@ -1254,6 +1264,7 @@ impl View {
                 .get(zone)
                 .is_some_and(|z| z.kind == ZoneKind::Library),
             Some(hud::SitePage::Farm(at)) => world.farms().contains_key(&at),
+            Some(hud::SitePage::Chest(at)) => holds_own(world, at),
             Some(hud::SitePage::Store(at)) => world.stockpile().contains(&at),
             Some(hud::SitePage::Beast(great, _)) => match great {
                 crate::beastlore::Great::Monster(id) => world.monsters().iter().any(|m| m.id == id),

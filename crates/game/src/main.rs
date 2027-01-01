@@ -5566,6 +5566,65 @@ mod tests {
     }
 
     #[test]
+    fn a_click_on_a_chest_or_wardrobe_says_whose_it_is_and_what_is_in_it() {
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let id = sim.world.citizens().iter().next().unwrap().0;
+        let at = sim.world.citizens().get(id).unwrap().pos.offset(3, 3, 0);
+        sim.world.submit(Command::SetZone {
+            area: Area::new(at, at.offset(2, 0, 0)),
+            zone: Some(ZoneKind::Bedroom),
+        });
+        sim.world.apply_pending();
+        for (x, piece) in [Furniture::Chest, Furniture::Wardrobe]
+            .into_iter()
+            .enumerate()
+        {
+            let at = at.offset(x as i32, 0, 0);
+            sim.world
+                .put_made_for_tests(at, piece, sim::material::STEEL_BAR);
+        }
+        let click = |sim: &Sim, view: &mut View, x| {
+            view.hover = Some(at.offset(x, 0, 0));
+            assert_eq!(view.click_site(&sim.world), None);
+            let lines = side_lines(sim, view);
+            let text = lines.into_iter().map(|l| l.1).collect::<Vec<_>>().join("|");
+            text.trim_end_matches("|Back").to_string()
+        };
+        assert_eq!(click(&sim, &mut view, 0), "Steel chest|Owner: nobody");
+        assert!(click(&sim, &mut view, 2).starts_with("Bedroom"));
+        let (zone, _) = sim.world.zone_at(at).unwrap();
+        sim.world.submit(Command::AssignBedroom {
+            zone,
+            citizen: Some(id),
+        });
+        sim.world.apply_pending();
+        let things = [sim::material::BONE_CARVING, sim::material::COPPER_COINS];
+        sim.world.own_for_tests(id, &things);
+        let name = pages::name_of(&sim.world, id);
+        assert_eq!(
+            click(&sim, &mut view, 0),
+            format!("Steel chest|Owner: {name}|Bone carving, copper coin")
+        );
+        let spares = hud::spares_text(sim.world.pack_sets(id));
+        assert_eq!(
+            click(&sim, &mut view, 1),
+            format!("Steel wardrobe|Owner: {name}|Clothes: {spares}")
+        );
+        view.selected = Some(id);
+        let card = hud::card(&sim, &view).unwrap();
+        assert_eq!(card.things, "Own things: bone carving, copper coin");
+        assert!(
+            card.clothes.ends_with(&format!("{spares} in the wardrobe")),
+            "{}",
+            card.clothes
+        );
+        sim.world.own_for_tests(id, &[]);
+        assert_eq!(hud::card(&sim, &view).unwrap().things, "");
+        assert!(click(&sim, &mut view, 0).ends_with("|Empty"));
+    }
+
+    #[test]
     fn a_guildhall_page_lists_the_guilds_and_none_and_gives_the_hall() {
         let mut sim = world_sim();
         let mut view = test_view();

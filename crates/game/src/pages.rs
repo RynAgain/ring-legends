@@ -67,6 +67,7 @@ pub(crate) fn site_page_rows(world: &World, view: &View, page: hud::SitePage) ->
         hud::SitePage::Sink(at) => sink_page(world, at),
         hud::SitePage::Engine(at) => engine_page(world, view, at),
         hud::SitePage::Power(at) => power_page(world, at),
+        hud::SitePage::Chest(at) => chest_page(world, at),
         hud::SitePage::Bedroom(zone) => bedroom_page(world, zone),
         hud::SitePage::Library(_) => Vec::new(),
         hud::SitePage::Zone(zone) => zone_page(world, zone),
@@ -1460,6 +1461,38 @@ fn guild_rows(world: &World, zone: sim::ZoneId, owner: Option<u8>) -> Vec<PanelL
         ));
     }
     lines.push((Some(Action::GiveHall(zone, None)), "None".to_string()));
+    lines
+}
+
+/// Whose a chest or wardrobe is, and what each of them has in it.
+fn chest_page(world: &World, at: Pos) -> Vec<PanelLine> {
+    let Some(&piece) = world.furniture().get(&at) else {
+        return Vec::new();
+    };
+    let title = format!(
+        "{} {}",
+        capital(render::made_of(world.furniture_material(at))),
+        crate::names::piece_name(sim::Piece::Furniture(piece))
+    );
+    let mut lines = vec![(None, title)];
+    let owners = world.piece_owners(at);
+    if owners.is_empty() {
+        lines.push((None, "Owner: nobody".to_string()));
+    }
+    for id in owners {
+        lines.push((
+            Some(Action::SelectCitizen(id)),
+            format!("Owner: {}", name_of(world, id)),
+        ));
+        let holds = match (piece, world.things_of(id)) {
+            (sim::Furniture::Wardrobe, _) => {
+                format!("Clothes: {}", hud::spares_text(world.pack_sets(id)))
+            }
+            (_, []) => "Empty".to_string(),
+            (_, own) => capital(&hud::things_text(world, own)),
+        };
+        lines.push((None, holds));
+    }
     lines
 }
 
