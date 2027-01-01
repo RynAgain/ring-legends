@@ -129,6 +129,12 @@ fn mat() -> sim::World {
 }
 
 #[test]
+#[ignore = "counts on a saved fort"]
+fn pictures_a_saved_fort_asks_for() {
+    println!("{} pictures", build(&grid(&mat())));
+}
+
+#[test]
 #[ignore = "timing on a saved fort"]
 fn level_decor_over_every_level() {
     let world = mat();

@@ -123,6 +123,26 @@ Waves are worked out in the shader from a small picture of the water's kind, dep
 
 Near views cost the same with a shader that paints one flat colour, so what is left there is the fixed cost of two more kinds of material, not the waves.
 
+### Lands (#203)
+
+Ground is baked once for each patch of each land; where two meet, a tile copies runs of pixels from both by a table of edges. Measured offscreen on an Apple M4, release build, at the heart of a site of each land: ms, lower quarter of 30 rounds.
+
+| Frame | Meadow: before | after | Wetland: before | after | Steppe: before | after | Tundra: before | after |
+|---|---|---|---|---|---|---|---|---|
+| Flat | 1.65 | 1.66 | 1.68 | 1.67 | 1.66 | 1.65 | 1.65 | 1.65 |
+| Iso | 1.71 | 1.71 | 1.77 | 1.76 | 1.68 | 1.68 | 1.68 | 1.67 |
+| Flat, far out | 1.66 | 1.67 | 1.70 | 1.70 | 1.68 | 1.67 | 1.67 | 1.66 |
+| Iso, far out | 1.78 | 1.78 | 2.33 | 2.29 | 2.11 | 2.12 | 2.05 | 2.04 |
+| First person | 2.21 | 2.20 | 2.31 | 2.31 | 2.23 | 2.24 | 2.17 | 2.19 |
+
+| Work when the map changes | Meadow | Wetland | Steppe | Tundra |
+|---|---|---|---|---|
+| Bake of a chunk, flat | 0.44 to 0.45 | 0.75 to 0.79 | 0.89 to 0.91 | 0.98 to 0.98 |
+| Bake of a chunk, iso | 2.81 to 2.88 | 1.49 to 1.57 | 0.70 to 0.73 | 0.41 to 0.42 |
+| Marks of a whole level | 0.37 to 0.43 | 0.81 to 1.01 | 0.36 to 0.42 | 0.30 to 0.36 |
+| Whole site in first person | 49.7 to 51.5 | 50.4 to 51.7 | 46.8 to 50.5 | 40.5 to 43.3 |
+| Pictures in first person | 144 to 181 | 108 to 268 | 107 to 147 | 95 to 133 |
+
 ## Why DF slows down, and our answer
 
 | Cause in DF (as widely reported by players) | Our answer |

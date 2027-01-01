@@ -1,7 +1,7 @@
 //! First person: living in the running fort as one of its citizens. The
 //! player's steps reach the sim as commands, like any other order.
 
-mod atlas;
+pub(crate) mod atlas;
 mod bench;
 #[cfg(test)]
 mod bone_shots;

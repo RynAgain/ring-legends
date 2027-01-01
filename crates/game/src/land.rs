@@ -285,4 +285,24 @@ mod tests {
         assert!(count.iter().all(|&n| n > tiles / 12), "{count:?}");
         assert!(count[0] > tiles / 3, "{count:?}");
     }
+
+    /// First person paints a picture of each, and has room for 1,024 in all.
+    #[test]
+    fn a_site_among_four_other_lands_asks_for_few_pictures_of_ground() {
+        let lands = Lands::lay(Key {
+            size: (256, 256),
+            ..key(
+                Land::Hills,
+                [Land::Tundra, Land::Forest, Land::Steppe, Land::Wetland],
+            )
+        });
+        let mut pictures = std::collections::HashSet::new();
+        for (x, y) in (0..256).flat_map(|y| (0..256).map(move |x| (x, y))) {
+            let at = lands.at(x, y);
+            let plain = at.iter().all(|t| *t == at[0]);
+            let paintings = if plain { crate::fps::atlas::GROUNDS } else { 1 };
+            pictures.extend((0..paintings).map(|i| (at, i)));
+        }
+        assert!(pictures.len() <= 320, "{}", pictures.len());
+    }
 }
