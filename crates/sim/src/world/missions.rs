@@ -205,7 +205,7 @@ impl World {
         self.add_standing(faction, MISSION_ANGER);
     }
 
-    fn take_off_map(&mut self, cid: CitizenId) {
+    pub(super) fn take_off_map(&mut self, cid: CitizenId) {
         self.abandon(cid);
         self.shed(cid, |_| false);
         self.leave_squad(cid);
@@ -322,6 +322,7 @@ impl World {
         }
         for p in dead {
             let seeker = self.person_seeks(p);
+            self.leave_to_home(p);
             self.people.die(p, DeathCause::Expedition);
             if seeker {
                 self.chronicle(Happened::SoughtDeath {

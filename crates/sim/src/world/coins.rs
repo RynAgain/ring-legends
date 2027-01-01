@@ -89,6 +89,11 @@ impl World {
         }
     }
 
+    /// Copper coins `town` struck.
+    pub(super) fn town_coin(&mut self, town: SettlementId) -> MaterialId {
+        self.minted(m::COPPER_COINS, Mint::Town(town))
+    }
+
     /// Puts a town's own coins in its caravan's load, in place of its
     /// cheapest goods worth at least as much.
     pub(super) fn pack_coins(&mut self, town: SettlementId, goods: &mut Vec<(MaterialId, u16)>) {

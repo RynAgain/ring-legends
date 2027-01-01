@@ -18,7 +18,8 @@ pub(crate) const MAGIC: &[u8; 4] = b"RLSV";
 /// 93: bones, no change of shape: an older game has no name for them.
 /// 94: boxes and barrels in the stores.
 /// 95: jewellery worn and gems set in things.
-/// 96: what each statue shows, last in the world.
+/// 96: what each statue shows.
+/// 97: what citizens have of their own.
 /// 98: magma forges and smelters, no change of shape: an older game has no
 /// name for them.
 /// 99: wet books and whether the world's own books are graded, last in the
@@ -64,6 +65,8 @@ const STORES_VERSION: u32 = 94;
 const JEWELS_VERSION: u32 = 95;
 /// The first version that saves what statues show.
 const STATUES_VERSION: u32 = 96;
+/// The first version that saves what each person has of their own.
+const BELONGINGS_VERSION: u32 = 97;
 /// The first version that saves wet books.
 const BOOKS_VERSION: u32 = 99;
 /// The first version that saves the librarian.
@@ -131,6 +134,11 @@ impl World {
             let mark = bytes.pop().expect("the debug mark");
             bytes.pop();
             assert_eq!(bytes.pop(), Some(0), "no book got wet");
+            bytes.push(mark);
+        }
+        if version < BELONGINGS_VERSION {
+            let mark = bytes.pop().expect("the debug mark");
+            assert_eq!(bytes.pop(), Some(0), "nobody owns a thing");
             bytes.push(mark);
         }
         if version < STATUES_VERSION {
@@ -290,6 +298,10 @@ impl World {
             // No statues.
             body.to_mut().push(0);
         }
+        if version < BELONGINGS_VERSION {
+            // Nobody owns a thing.
+            body.to_mut().push(0);
+        }
         if version < BOOKS_VERSION {
             // No wet books, and the world's own stay plain.
             body.to_mut().extend_from_slice(&[0, 0]);
@@ -356,6 +368,7 @@ mod tests {
             COINS_VERSION,
             STORES_VERSION,
             STATUES_VERSION - 1,
+            BELONGINGS_VERSION - 1,
             BOOKS_VERSION - 1,
             LIBRARIAN_VERSION - 1,
         ] {

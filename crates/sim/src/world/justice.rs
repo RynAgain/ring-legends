@@ -518,7 +518,7 @@ impl World {
         self.events.push(Event::Sentenced { crime, verdict });
     }
 
-    fn exile(&mut self, cid: CitizenId) {
+    pub(super) fn exile(&mut self, cid: CitizenId) {
         self.abandon(cid);
         self.disown(cid);
         self.forget_crafter(cid);
@@ -527,6 +527,7 @@ impl World {
         let citizen = self.citizens.remove(cid).expect("live");
         if let Some(person) = citizen.person {
             self.exiled.push(person);
+            self.belongings.remove(&person);
             self.chronicle(Happened::ColonyExile { person });
         }
         self.reach_version += 1;

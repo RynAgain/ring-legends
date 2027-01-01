@@ -950,6 +950,14 @@ impl Register {
         self.kids[b as usize] = 0;
     }
 
+    /// Gives a person with no partner one parent, or none, and a year of
+    /// birth.
+    #[cfg(test)]
+    pub(crate) fn set_kin_for_tests(&mut self, id: PersonId, mother: Option<PersonId>, born: i32) {
+        let p = &mut self.people[id as usize];
+        (p.mother, p.father, p.partner, p.born) = (mother, None, None, born);
+    }
+
     /// The partner of a woman young enough for children, if he is a man.
     pub fn father_for(&self, mother: PersonId) -> Option<PersonId> {
         let p = &self.people[mother as usize];

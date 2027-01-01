@@ -978,6 +978,8 @@ pub struct World {
     jewels: jewels::Jewels,
     /// What each statue shows; see [`statues`].
     statues: BTreeMap<ItemId, statues::Statue>,
+    /// The small things each person has of their own; see [`belongings`].
+    belongings: BTreeMap<PersonId, Vec<crate::MaterialId>>,
     book_state: books::BookState,
     librarian: librarian::LibraryPost,
 }
@@ -1050,6 +1052,7 @@ impl World {
             store_bins: BTreeMap::new(),
             jewels: Default::default(),
             statues: BTreeMap::new(),
+            belongings: BTreeMap::new(),
             book_state: books::BookState::new(),
             librarian: Default::default(),
             housing: Housing::default(),
@@ -3130,6 +3133,7 @@ impl World {
         }
         self.jewels.hash_into(&mut h);
         self.hash_statues(&mut h);
+        self.hash_belongings(&mut h);
         self.book_state.hash_into(&mut h);
         self.librarian.hash_into(&mut h);
         h.write(self.rank as u64);

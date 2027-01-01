@@ -339,6 +339,9 @@ fn the_auto_fort_strikes_no_coins() {
 fn worlds_from_before_coins_load_unchanged() {
     let mut w = testkit::hostile_colony(0, 3);
     steps(&mut w, 20);
+    w.belongings.clear();
+    // Books in older worlds stay plain.
+    w.book_state.graded = false;
     for version in [89, 90, 91] {
         let old = World::load_bytes(&w.save_bytes_as(version)).expect("loads");
         assert_eq!(old.state_hash(), w.state_hash(), "version {version}");

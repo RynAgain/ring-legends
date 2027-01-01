@@ -63,6 +63,7 @@ impl World {
             };
             ARRIVAL_SPARES
         ];
+        self.bring_keepsake(cid);
     }
 
     /// Whether the citizen's clothes are tattered or gone.
