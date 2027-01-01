@@ -39,6 +39,8 @@ pub(crate) mod shots;
 #[cfg(test)]
 mod slab_tests;
 #[cfg(test)]
+mod star_shots;
+#[cfg(test)]
 mod statue_shots;
 #[cfg(test)]
 mod tests;
