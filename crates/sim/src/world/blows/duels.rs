@@ -1,12 +1,14 @@
-//! Fights on paper, blow by blow with the real numbers, to
-//! see what a change of weapon does to raids and to demons. The tables
-//! are printed by
+//! Fight tables. Raids are run on paper, blow by blow with the real
+//! numbers; demons and great beasts are fought in a real world. The
+//! tables are printed by
 //! `cargo test -p sim --lib duels -- --ignored --nocapture`.
 
-use super::super::squads::SQUAD_FLEE_AT;
-use super::super::{BLEED_PERIOD, Body, MonsterAttack, STRIKE_TICKS, Stuff};
+use super::super::squads::Worn;
+use super::super::{BLEED_PERIOD, Body, STRIKE_TICKS, Stuff, testkit};
 use super::*;
-use crate::material::{IRON_BAR, LEATHER, STEEL_BAR};
+use crate::BeastKind;
+use crate::material::{IRON_BAR, LEATHER, STEEL_BAR, WOOD};
+use crate::world::fire::FIRE_PERIOD;
 
 const FIVE: usize = 5;
 const SEEDS: u64 = 200;
@@ -54,10 +56,6 @@ fn bleed_out(side: &mut [Body], rng: &mut Rng) {
 
 fn up(b: &Body) -> bool {
     !b.lethal() && b.hands_free() && b.harm() < DOWN_AT
-}
-
-fn fit(b: &Body) -> bool {
-    !b.lethal() && b.hands_free() && b.harm() < SQUAD_FLEE_AT
 }
 
 /// What came of many fights, in hundredths.
@@ -137,66 +135,136 @@ fn skirmish(ours: &Kit, theirs: &Kit) -> Tally {
     t
 }
 
-/// A trained squad of five against one demon made of `stuff`, until it is
-/// dead or none of them can fight.
-fn demon_fight(ours: &Kit, stuff: Stuff) -> Tally {
-    let d = stuff.def();
-    let hide = Kit::stuff(d.cover, d.edge, d.blunt);
-    let size = (36 * d.hp / 100).clamp(3, 40) as u8;
-    let mut attacks = vec![MonsterAttack::Bite];
-    attacks.extend(d.attack);
-    let trained = Stats {
-        level: 3,
-        ..Stats::RAIDER
-    };
-    let mut t = Tally::default();
-    for seed in 0..SEEDS {
-        let mut rng = Rng::mixed(seed ^ SALT);
-        let mut squad = vec![Body::default(); FIVE];
-        let mut demon = Body::default();
-        let mut round = 0;
-        while round < ROUNDS && demon.harm() < size && squad.iter().any(fit) {
-            round += 1;
-            let attack = attacks[round as usize % attacks.len()];
-            let mut power = 600 * d.power / 100;
-            if attack == MonsterAttack::Fire {
-                power = power * d.fire / 100;
-            }
-            let by = Stats {
-                power,
-                ..Stats::RAIDER
-            };
-            let strikers = squad.iter().filter(|b| fit(b)).count();
-            for b in squad.iter_mut().filter(|b| fit(b)).take(4) {
-                if let Outcome::Hurt(part, _, points) = resolve(&mut rng, by, &Kit::default(), ours)
-                {
-                    let (wound, points) = match attack {
-                        MonsterAttack::Bite => (Wound::Cut, points),
-                        MonsterAttack::Fire => (Wound::Burn, points),
-                        MonsterAttack::Poison => (Wound::Cut, points.max(2)),
-                    };
-                    b.hurt_part(part, wound, points);
-                }
-            }
-            for _ in 0..strikers {
-                if let Outcome::Hurt(part, wound, points) = resolve(&mut rng, trained, ours, &hide)
-                {
-                    demon.hurt_beast(part, wound, points);
-                }
-            }
-            if (round * STRIKE_TICKS) % BLEED_PERIOD < STRIKE_TICKS {
-                for b in squad.iter_mut().filter(|b| b.is_bleeding()) {
-                    b.bleed_step(&mut rng);
-                }
-            }
+/// Who a squad of the fight tables meets: the demon of the deep, or a
+/// great beast from its lair.
+#[derive(Clone, Copy)]
+enum Foe {
+    Demon(Stuff),
+    Beast(BeastKind),
+}
+
+const BEASTS: [BeastKind; 3] = [BeastKind::Roc, BeastKind::Hydra, BeastKind::Titan];
+/// Squad sizes and the metals and weapons each is armed with.
+const SQUADS: [usize; 4] = [1, 3, 5, 10];
+const METALS: [MaterialId; 2] = [IRON_BAR, STEEL_BAR];
+const ARMS: [ItemKind; 2] = [ItemKind::Sword, ItemKind::Hammer];
+/// Fighting skill of a trained soldier.
+const TRAINED: u8 = 3;
+/// Ticks a fight is given before it counts as one without an end.
+const LIMIT: u64 = 24_000;
+
+impl Foe {
+    fn name(self) -> &'static str {
+        match self {
+            Foe::Demon(stuff) => stuff.def().name,
+            Foe::Beast(kind) => kind.def().name,
         }
-        t.won += u64::from(demon.harm() >= size);
-        t.lost += u64::from(demon.harm() < size && !squad.iter().any(fit));
-        t.rounds += round;
-        bleed_out(&mut squad, &mut rng);
-        t.dead += squad.iter().filter(|b| b.lethal()).count() as u64;
     }
-    t
+
+    fn all() -> impl Iterator<Item = Foe> {
+        let demons = DEMONS.into_iter().map(Foe::Demon);
+        demons.chain(BEASTS.into_iter().map(Foe::Beast))
+    }
+}
+
+/// What came of one fight in the world.
+struct Fight {
+    won: bool,
+    dead: u64,
+    ticks: u64,
+}
+
+/// `n` trained soldiers in one squad, each armed and armoured in `metal`,
+/// against `foe` on open floor, run by the game's own fighting, walking,
+/// bleeding and fire until the foe is dead or no soldier can fight.
+fn arena(foe: Foe, n: usize, weapon: ItemKind, metal: MaterialId, seed: u64) -> Fight {
+    let mut w = testkit::hall();
+    let start = seed * 100_000 + seed % STRIKE_TICKS;
+    w.tick = start;
+    let worn: Vec<Worn> = [
+        weapon,
+        ItemKind::Shield,
+        ItemKind::Helm,
+        ItemKind::Mail,
+        ItemKind::Greaves,
+    ]
+    .into_iter()
+    .map(|kind| Worn {
+        kind,
+        material: metal,
+        quality: Quality::Plain,
+    })
+    .collect();
+    let squad: Vec<CitizenId> = (0..n as i32)
+        .map(|i| {
+            let id = testkit::citizen(&mut w, 16 - i / 5, 6 + i % 5);
+            let c = w.citizens.get_mut(id).expect("live");
+            c.arms.worn.clone_from(&worn);
+            while c.skills.fighting() < TRAINED {
+                c.skills.practice_fighting();
+            }
+            id
+        })
+        .collect();
+    w.add_squad();
+    w.squads[0].members.clone_from(&squad);
+    let at = Pos::new(20, 8, testkit::Z);
+    match foe {
+        Foe::Demon(stuff) => w.place_true_demon(stuff, at),
+        Foe::Beast(kind) => w.place_megabeast(kind, at),
+    }
+    while w.tick - start < LIMIT
+        && !w.monsters.list.is_empty()
+        && squad.iter().any(|&c| w.squad_can_fight(c))
+    {
+        if w.tick.is_multiple_of(BLEED_PERIOD) {
+            w.bleed();
+        }
+        if w.tick % FIRE_PERIOD == 5 {
+            w.burn();
+        }
+        w.monsters_tick();
+        w.move_citizens();
+        w.tick += 1;
+    }
+    let ticks = w.tick - start;
+    let won = w.monsters.list.is_empty();
+    while squad
+        .iter()
+        .any(|&c| w.citizens.get(c).is_some_and(|c| c.body.is_bleeding()))
+    {
+        w.bleed();
+        w.tick += BLEED_PERIOD;
+    }
+    let dead = squad.iter().filter(|&&c| w.citizens.get(c).is_none()).count() as u64;
+    Fight { won, dead, ticks }
+}
+
+/// Many fights of one cell of the tables.
+#[derive(Debug, Default, Clone, Copy)]
+struct Cell {
+    /// Share of fights won, in percent.
+    won: f32,
+    /// Mean of the squad's dead.
+    dead: f32,
+    /// Mean length in blows of one fighter.
+    rounds: f32,
+}
+
+fn cell(foe: Foe, n: usize, weapon: ItemKind, metal: MaterialId, seeds: u64) -> Cell {
+    let (mut won, mut dead, mut ticks) = (0, 0, 0);
+    for seed in 0..seeds {
+        let f = arena(foe, n, weapon, metal, seed);
+        won += u64::from(f.won);
+        dead += f.dead;
+        ticks += f.ticks;
+    }
+    let per = |x: u64| x as f32 / seeds as f32;
+    Cell {
+        won: 100.0 * per(won),
+        dead: per(dead),
+        rounds: per(ticks) / STRIKE_TICKS as f32,
+    }
 }
 
 #[test]
@@ -212,19 +280,44 @@ fn tables() {
             }
         }
     }
-    println!("five v demon                     won   lost  rounds  dead");
-    for metal in [IRON_BAR, STEEL_BAR] {
-        for stuff in DEMONS {
-            for a in WEAPONS {
-                let t = demon_fight(&kit(a, metal, Some(metal)), stuff);
-                let word = gear_word(metal);
-                println!(
-                    "{word:5} {:10} v {:9} {}",
-                    a.name(),
-                    stuff.def().name,
-                    t.row()
-                );
+}
+
+#[test]
+#[ignore = "prints the tables"]
+fn foes() {
+    println!("squad, metal, weapon v foe: won, own dead, rounds");
+    let mut rows = Vec::new();
+    for n in SQUADS {
+        let wood = (n == 5).then_some(WOOD);
+        for metal in wood.into_iter().chain(METALS) {
+            for weapon in ARMS {
+                rows.push((n, metal, weapon));
             }
+        }
+    }
+    let tables: Vec<Vec<Cell>> = std::thread::scope(|scope| {
+        let running: Vec<_> = Foe::all()
+            .map(|foe| {
+                let rows = &rows;
+                scope.spawn(move || {
+                    let one = |&(n, metal, weapon)| cell(foe, n, weapon, metal, SEEDS);
+                    rows.iter().map(one).collect::<Vec<Cell>>()
+                })
+            })
+            .collect();
+        running.into_iter().map(|t| t.join().expect("ran")).collect()
+    });
+    for (foe, table) in Foe::all().zip(tables) {
+        for (&(n, metal, weapon), c) in rows.iter().zip(table) {
+            println!(
+                "{n:2} {:6} {:10} v {:9} {:5.1}% {:5.2} {:7.1}",
+                gear_word(metal),
+                weapon.name(),
+                foe.name(),
+                c.won,
+                c.dead,
+                c.rounds
+            );
         }
     }
 }

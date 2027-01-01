@@ -238,13 +238,18 @@ impl Monster {
 
     fn demon(seed: u64, rng: &mut Rng, at: Pos, came: u64) -> Monster {
         let name = format!("{} of the deep", made_up_name(rng));
+        let stuff = stuff_of(seed, Source::Demon(&name));
+        Monster::demon_of(name, stuff, at, came)
+    }
+
+    fn demon_of(name: String, stuff: Stuff, at: Pos, came: u64) -> Monster {
         let mut m = Monster::new(MonsterBreed::Demon, name, at, came);
         m.size = 36;
         m.power = 600;
         m.hide = 5;
         m.limbs = 4;
         m.attacks = vec![MonsterAttack::Bite];
-        m.made_of(stuff_of(seed, Source::Demon(&m.name.clone())));
+        m.made_of(stuff);
         m
     }
 
@@ -432,6 +437,38 @@ impl World {
             at,
             self.tick,
         );
+        self.add_monster(m);
+    }
+
+    /// The demon that comes up from the deep, made of `stuff`, for the
+    /// fight tables.
+    #[cfg(test)]
+    pub(super) fn place_true_demon(&mut self, stuff: Stuff, at: Pos) {
+        let seed = self.world_map.history_seed;
+        let name = (0..)
+            .map(|n| format!("Test {n} of the deep"))
+            .find(|n| stuff_of(seed, Source::Demon(n)) == stuff)
+            .expect("one of them is");
+        self.add_monster(Monster::demon_of(name, stuff, at, self.tick));
+    }
+
+    /// A megabeast of `kind` stood at `at`, for the fight tables.
+    #[cfg(test)]
+    pub(super) fn place_megabeast(&mut self, kind: BeastKind, at: Pos) {
+        let lore = &mut self.people.lore.beasts;
+        lore.push(crate::beast::Megabeast {
+            name: "Test".to_string(),
+            kind,
+            lair: (at.x as u32, at.y as u32),
+            woke: self.people.year,
+            kills: 0,
+            slain: None,
+            layer: 0,
+            freed: None,
+        });
+        let beast = (lore.len() - 1) as u16;
+        let seed = self.world_map.history_seed;
+        let m = Monster::megabeast(seed, beast, "Test".to_string(), kind, at, self.tick);
         self.add_monster(m);
     }
 
@@ -1120,7 +1157,10 @@ impl World {
             if !(self.tick + u64::from(cid.index())).is_multiple_of(STRIKE_TICKS) {
                 continue;
             }
-            let at = self.citizens.get(cid).expect("live").pos;
+            // A monster may have killed them on this same beat.
+            let Some(at) = self.citizens.get(cid).map(|c| c.pos) else {
+                continue;
+            };
             let kit = self.citizen_kit(cid);
             let shot = kit.shoots();
             let target = self.monsters.list.iter().position(|m| {
@@ -1958,6 +1998,20 @@ mod tests {
         w.tick = YEAR_TICKS;
         w.monsters_day();
         assert!(w.monsters.held.is_empty() && w.monsters.deep_broken);
+    }
+
+    #[test]
+    fn a_fighter_killed_on_their_own_beat_does_not_strike() {
+        let (mut w, ids) = knot(1);
+        let at = w.citizens.get(ids[0]).expect("live").pos;
+        w.place_true_demon(Stuff::Iron, at.offset(1, 0, 0));
+        w.monsters.list[0].id = ids[0].index();
+        w.citizens.get_mut(ids[0]).expect("live").body = Body::of_harm(crate::world::HEALTH - 1);
+        for beat in 0..20 {
+            w.tick = beat * STRIKE_TICKS + STRIKE_TICKS - u64::from(ids[0].index()) % STRIKE_TICKS;
+            w.monsters_trade_blows(&ids);
+        }
+        assert!(w.citizens.get(ids[0]).is_none(), "the demon killed them");
     }
 
     #[test]
