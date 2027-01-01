@@ -9,7 +9,8 @@ use bevy::render::RenderPlugin;
 use bevy::render::settings::{RenderCreation, WgpuSettings};
 use bevy::window::{CursorMoved, PrimaryWindow, WindowEvent};
 
-fn app(win: (u32, u32), ui: u32, n: i32, citizen: bool) -> App {
+/// The game with a window of `win` pixels that is never shown.
+pub(crate) fn windowless(win: (u32, u32), screen: Screen) -> App {
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -31,8 +32,13 @@ fn app(win: (u32, u32), ui: u32, n: i32, citizen: bool) -> App {
             .disable::<bevy::log::LogPlugin>()
             .disable::<bevy::audio::AudioPlugin>(),
     );
-    app.insert_state(Screen::Playing);
+    app.insert_state(screen);
     app.add_plugins(game);
+    app
+}
+
+fn app(win: (u32, u32), ui: u32, n: i32, citizen: bool) -> App {
+    let mut app = windowless(win, Screen::Playing);
     let mut sim = colony(n);
     // Held still, so the pages do not change under the pointer.
     sim.paused = true;
@@ -64,7 +70,7 @@ fn app(win: (u32, u32), ui: u32, n: i32, citizen: bool) -> App {
     app
 }
 
-fn frames(app: &mut App, n: usize) {
+pub(crate) fn frames(app: &mut App, n: usize) {
     for _ in 0..n {
         app.update();
     }
@@ -78,7 +84,7 @@ fn window_of(app: &mut App) -> Entity {
 }
 
 /// The pointer at `at` physical pixels, as the window backend reports it.
-fn point(app: &mut App, at: Vec2) {
+pub(crate) fn point(app: &mut App, at: Vec2) {
     let window = window_of(app);
     let mut w = app.world_mut().get_mut::<Window>(window).unwrap();
     w.set_physical_cursor_position(Some(at.as_dvec2()));
@@ -128,7 +134,7 @@ fn button(app: &mut App, state: ButtonState) {
 }
 
 /// Where layout put a node, in physical pixels.
-fn rect(app: &App, node: Entity) -> Rect {
+pub(crate) fn rect(app: &App, node: Entity) -> Rect {
     let size = app.world().get::<ComputedNode>(node).unwrap().size();
     let at = app.world().get::<UiGlobalTransform>(node).unwrap();
     Rect::from_center_size(at.translation, size)
@@ -190,7 +196,7 @@ fn map_view(app: &mut App) -> (f32, Vec3) {
 }
 
 /// Turns the wheel down until the list is at its end.
-fn to_the_end(app: &mut App, list: Entity) {
+pub(crate) fn to_the_end(app: &mut App, list: Entity) {
     for _ in 0..100 {
         wheel(app, -5.0);
     }
@@ -204,7 +210,7 @@ fn to_the_end(app: &mut App, list: Entity) {
     );
 }
 
-fn every_size() -> impl Iterator<Item = ((u32, u32), u32)> {
+pub(crate) fn every_size() -> impl Iterator<Item = ((u32, u32), u32)> {
     [(1280, 720), (1600, 900), (1920, 1080)]
         .into_iter()
         .flat_map(|win| [100, 125, 150].map(|ui| (win, ui)))

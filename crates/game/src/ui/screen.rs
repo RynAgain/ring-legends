@@ -131,6 +131,7 @@ pub(crate) fn spawn(
     let header = commands
         .spawn(Node {
             height: Val::Px(HEADER_HEIGHT),
+            flex_shrink: 0.0,
             align_items: AlignItems::Center,
             ..default()
         })
@@ -193,6 +194,7 @@ pub(crate) fn spawn(
     let footer = commands
         .spawn(Node {
             height: Val::Px(FOOTER_HEIGHT),
+            flex_shrink: 0.0,
             align_items: AlignItems::Center,
             justify_content: JustifyContent::SpaceBetween,
             ..default()
@@ -203,7 +205,8 @@ pub(crate) fn spawn(
         .spawn((
             Node {
                 width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
+                // A percentage grows with a form too long for the window.
+                height: Val::Vh(100.0),
                 flex_direction: FlexDirection::Column,
                 padding: UiRect::all(Val::Px(MARGIN)),
                 ..default()

@@ -4,7 +4,7 @@
 
 use crate::scroll;
 use crate::site::{Chosen, Picking};
-use crate::ui::screen::{self, button, column, line, text};
+use crate::ui::screen::{self, button, line, text};
 use crate::ui::theme::{self, Size};
 use crate::{
     LABORS, START_CITIZENS, START_SEEDS, START_SUPPLIES, START_TOOLS, START_TRIAL_SEEDS, Screen,
@@ -447,6 +447,14 @@ struct RealmText(usize);
 #[derive(Component)]
 struct RealmList;
 
+/// The scrolling box the founders drawn sit in.
+#[derive(Component)]
+struct DrawnList;
+
+/// The scrolling box the supplies sit in.
+#[derive(Component)]
+struct SupplyList;
+
 #[derive(Component)]
 struct DrawnText(usize, usize);
 
@@ -496,6 +504,10 @@ fn shown_button(commands: &mut Commands, tag: Pick, marker: impl Component, widt
     b
 }
 
+/// One supply: its two buttons and the longest name, amount and cost.
+const SUPPLY_WIDTH: f32 = 370.0;
+/// The height a realm in the list needs with the gap under it.
+const REALM_ROW: f32 = 32.0;
 pub(crate) const FOUNDER_COLUMNS: [f32; 3] = [200.0, 50.0, 120.0];
 
 fn open(mut commands: Commands, chosen: Res<Chosen>) {
@@ -515,7 +527,10 @@ fn open(mut commands: Commands, chosen: Res<Chosen>) {
         .id();
     let realms = scroll::spawn(
         &mut commands,
-        Node::default(),
+        Node {
+            min_height: Val::Px(realm_rows.len().min(2) as f32 * REALM_ROW),
+            ..default()
+        },
         Node {
             flex_direction: FlexDirection::Column,
             row_gap: Val::Px(4.0),
@@ -525,7 +540,7 @@ fn open(mut commands: Commands, chosen: Res<Chosen>) {
         RealmList,
     );
     commands.entity(realms.viewport).add_children(&realm_rows);
-    let realm_column = column(&mut commands, 4.0, &[heading, realms.wrapper]);
+    let realm_column = squeezed_column(&mut commands, 4.0, &[heading, realms.wrapper]);
 
     let fewer = button(&mut commands, "-", PickButton(Pick::FewerFounders));
     let more = button(&mut commands, "+", PickButton(Pick::MoreFounders));
@@ -536,34 +551,76 @@ fn open(mut commands: Commands, chosen: Res<Chosen>) {
     let heading = commands
         .spawn(screen::label("Founders drawn", Size::Heading.px()))
         .id();
-    let mut drawn = vec![heading];
-    drawn.push(founder_head(&mut commands));
-    for i in 0..MAX_FOUNDERS {
-        drawn.push(founder_row(&mut commands, i));
-    }
-    let drawn = column(&mut commands, 2.0, &drawn);
-    let left = column(&mut commands, 12.0, &[realm_column, counter, drawn]);
+    let head = founder_head(&mut commands);
+    let rows: Vec<Entity> = (0..MAX_FOUNDERS)
+        .map(|i| founder_row(&mut commands, i))
+        .collect();
+    let list = scroll::spawn(
+        &mut commands,
+        squeezed(),
+        Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(2.0),
+            ..default()
+        },
+        Val::Auto,
+        DrawnList,
+    );
+    commands.entity(list.viewport).add_children(&rows);
+    let drawn = squeezed_column(&mut commands, 2.0, &[heading, head, list.wrapper]);
+    let left = squeezed_column(&mut commands, 12.0, &[realm_column, counter, drawn]);
 
     let supplies: Vec<Entity> = (0..Supply::ALL.len())
         .map(|i| {
             let fewer = button(&mut commands, "-", PickButton(Pick::Fewer(i)));
             let more = button(&mut commands, "+", PickButton(Pick::More(i)));
             let label = commands.spawn((text(""), SupplyText(i))).id();
-            line(&mut commands, 6.0, &[fewer, more, label])
+            let row = line(&mut commands, 6.0, &[fewer, more, label]);
+            commands
+                .entity(row)
+                .entry::<Node>()
+                .and_modify(|mut node| node.width = Val::Px(SUPPLY_WIDTH));
+            row
         })
         .collect();
     let heading = commands
         .spawn(screen::label("Supplies", Size::Heading.px()))
         .id();
-    let mut right = vec![heading];
-    right.extend(supplies);
-    let right = column(&mut commands, 4.0, &right);
-    let body = line(&mut commands, 40.0, &[left, right]);
-    commands.entity(body).insert(Node {
-        column_gap: Val::Px(40.0),
-        align_items: AlignItems::FlexStart,
-        ..default()
-    });
+    let list = scroll::spawn(
+        &mut commands,
+        squeezed(),
+        Node {
+            flex_wrap: FlexWrap::Wrap,
+            align_content: AlignContent::FlexStart,
+            column_gap: Val::Px(12.0),
+            row_gap: Val::Px(4.0),
+            ..default()
+        },
+        Val::Auto,
+        SupplyList,
+    );
+    commands.entity(list.viewport).add_children(&supplies);
+    let right = commands
+        .spawn(Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(4.0),
+            flex_grow: 1.0,
+            flex_basis: Val::Px(0.0),
+            min_width: Val::Px(0.0),
+            ..default()
+        })
+        .add_children(&[heading, list.wrapper])
+        .id();
+    let body = commands
+        .spawn(Node {
+            column_gap: Val::Px(40.0),
+            flex_grow: 1.0,
+            flex_basis: Val::Px(0.0),
+            min_height: Val::Px(0.0),
+            ..default()
+        })
+        .add_children(&[left, right])
+        .id();
 
     let standard = button(&mut commands, "Default", PickButton(Pick::Standard));
     let difficulty = shown_button(
@@ -572,20 +629,36 @@ fn open(mut commands: Commands, chosen: Res<Chosen>) {
         Line::Difficulty,
         260.0,
     );
-    let siege_dig = shown_button(&mut commands, Pick::CycleSiegeDig, Line::SiegeDig, 260.0);
+    let siege_dig = shown_button(&mut commands, Pick::CycleSiegeDig, Line::SiegeDig, 310.0);
     let settings = line(&mut commands, 8.0, &[difficulty, siege_dig, standard]);
     let name = commands.spawn((text(""), Line::Name)).id();
     let points = commands.spawn((text(""), Line::Points)).id();
+    let top = line(&mut commands, 40.0, &[name, points]);
     let status = commands.spawn((text(""), Line::Status)).id();
-    screen::fill(
-        &mut commands,
-        slots.form,
-        &[name, points, body, settings, status],
-    );
+    screen::fill(&mut commands, slots.form, &[top, body, settings, status]);
     let found = screen::primary(&mut commands, "Found the colony", PickButton(Pick::Found));
     let back = button(&mut commands, "Back", PickButton(Pick::Back));
     screen::fill(&mut commands, slots.primary, &[found]);
     screen::fill(&mut commands, slots.back, &[back]);
+}
+
+/// A node that gives up height when the window is short of it.
+fn squeezed() -> Node {
+    Node {
+        min_height: Val::Px(0.0),
+        ..default()
+    }
+}
+
+fn squeezed_column(commands: &mut Commands, gap: f32, children: &[Entity]) -> Entity {
+    commands
+        .spawn(Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(gap),
+            ..squeezed()
+        })
+        .add_children(children)
+        .id()
 }
 
 fn founder_head(commands: &mut Commands) -> Entity {
@@ -749,6 +822,7 @@ fn show(
     mut drawn_text: Query<(&DrawnText, &mut Text), NotSupply>,
     mut supply_text: Query<(&SupplyText, &mut Text), Without<Line>>,
     mut lines: Query<(&Line, &mut Text)>,
+    mut rows: Query<(&FounderRow, &mut Node)>,
 ) {
     if !founding.is_changed() {
         return;
@@ -767,6 +841,13 @@ fn show(
             let [name, age, skill] = founder_cells(people, id);
             [name, age, skill][row.1].clone()
         });
+    }
+    for (row, mut node) in &mut rows {
+        node.display = if row.0 < f.plan.founders.len() {
+            Display::Flex
+        } else {
+            Display::None
+        };
     }
     for (row, mut text) in &mut supply_text {
         let supply = Supply::ALL[row.0];
@@ -1145,5 +1226,126 @@ mod siege_dig_tests {
         assert_eq!(siege_dig_label(&plan), "Siege digging: Full (storyteller)");
         plan.siege_dig = Some(sim::SiegeDig::Off);
         assert_eq!(siege_dig_label(&plan), "Siege digging: Off");
+    }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+    use crate::ui::scroll_layout_tests::{every_size, frames, point, rect, to_the_end, windowless};
+
+    /// Every button the player can press on the screen, and where it is.
+    fn buttons(app: &mut App) -> Vec<(Pick, Rect)> {
+        let all: Vec<(Entity, Pick)> = app
+            .world_mut()
+            .query::<(Entity, &PickButton)>()
+            .iter(app.world())
+            .map(|(e, b)| (e, b.0))
+            .collect();
+        all.into_iter().map(|(e, p)| (p, rect(app, e))).collect()
+    }
+
+    fn one<M: Component>(app: &mut App) -> Entity {
+        app.world_mut()
+            .query_filtered::<Entity, With<M>>()
+            .single(app.world())
+            .unwrap()
+    }
+
+    fn within(r: Rect, room: Rect) -> bool {
+        // A list's content shifts by two pixels with how far it is scrolled.
+        r.min.cmpge(room.min - 2.0).all() && r.max.cmple(room.max + 2.0).all()
+    }
+
+    #[test]
+    fn the_buttons_stay_in_the_window_and_every_row_can_be_scrolled_to() {
+        let few = Atlas::generate(5, 65);
+        let mut many = few.clone();
+        let realm = many.factions[realms(&few)[0]].clone();
+        while realms(&many).len() < 12 {
+            many.factions.push(realm.clone());
+        }
+        for atlas in [few, many] {
+            check_every_size(&atlas);
+        }
+    }
+
+    fn check_every_size(atlas: &Atlas) {
+        let at = crate::site::start(atlas);
+        let count = realms(atlas).len();
+        // The last is a full screen laptop window.
+        for (win, ui) in every_size().chain([((1512, 836), 100)]) {
+            let on = format!("{win:?} at {ui}%, {count} realms");
+            let size = Vec2::new(win.0 as f32, win.1 as f32);
+            let mut app = windowless(win, Screen::Founding);
+            let chosen = Chosen {
+                dir: std::env::temp_dir(),
+                atlas: atlas.clone(),
+            };
+            let mut founding = Founding::new(&chosen, at, (0, 0), 4);
+            founding.drawing.count = MAX_FOUNDERS;
+            founding.redraw(&chosen.atlas);
+            app.insert_resource(chosen);
+            app.insert_resource(founding);
+            app.insert_resource(UiScale(screen::fit_scale(size, ui as f32 / 100.0)));
+            app.finish();
+            app.cleanup();
+            frames(&mut app, 8);
+
+            let window = Rect::from_corners(Vec2::ZERO, size);
+            let (realm_list, drawn, supplies) = (
+                one::<RealmList>(&mut app),
+                one::<DrawnList>(&mut app),
+                one::<SupplyList>(&mut app),
+            );
+            let all = buttons(&mut app);
+            let fixed: Vec<(Pick, Rect)> = all
+                .iter()
+                .copied()
+                .filter(|(p, _)| !matches!(p, Pick::Realm(_) | Pick::Fewer(_) | Pick::More(_)))
+                .collect();
+            assert_eq!(fixed.len(), 8);
+            let lists = [realm_list, drawn, supplies].map(|list| rect(&app, list));
+            for (i, (pick, r)) in fixed.iter().enumerate() {
+                assert!(within(*r, window), "{on}: {pick:?} {r:?} is in the window");
+                for list in lists {
+                    assert!(
+                        r.intersect(list).is_empty(),
+                        "{on}: {pick:?} {r:?}, {list:?}"
+                    );
+                }
+                for (other, o) in &fixed[i + 1..] {
+                    assert!(r.intersect(*o).is_empty(), "{on}: {pick:?} over {other:?}");
+                }
+            }
+            let heights = lists.map(|r| r.height());
+            for (list, least) in [realm_list, drawn, supplies]
+                .into_iter()
+                .zip([60.0, 90.0, 150.0])
+            {
+                let node = app.world().get::<ComputedNode>(list).unwrap();
+                let least = node.content_size().y.min(least);
+                let tall = node.size().y;
+                assert!(
+                    tall >= least,
+                    "{on}: {tall} of {heights:?} shows a few rows"
+                );
+            }
+
+            for list in [realm_list, drawn, supplies] {
+                let middle = rect(&app, list).center();
+                point(&mut app, middle);
+                to_the_end(&mut app, list);
+                let last = *app.world().get::<Children>(list).unwrap().last().unwrap();
+                let (last, room) = (rect(&app, last), rect(&app, list));
+                assert!(within(last, room), "{on}: {last:?} in {room:?}");
+            }
+            if win == (1512, 836) {
+                let tops = buttons(&mut app);
+                let beside = tops.iter().find(|(p, _)| *p == Pick::More(1)).unwrap().1;
+                let first = tops.iter().find(|(p, _)| *p == Pick::More(0)).unwrap().1;
+                assert_eq!(first.min.y, beside.min.y, "{on}: two columns of supplies");
+            }
+        }
     }
 }
