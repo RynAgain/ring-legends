@@ -164,6 +164,9 @@ pub(crate) fn quality_name(q: Quality) -> &'static str {
 /// What one order makes, for example "2 block" or "1 wood chair".
 pub(crate) fn product_text(recipe: Recipe) -> String {
     match recipe.product {
+        Product::Bulk { material, .. } if sim::material::is_coins(material) => {
+            render::material_name(material).to_owned()
+        }
         Product::Bulk { material, makes } => {
             format!("{makes} {}", render::material_name(material))
         }

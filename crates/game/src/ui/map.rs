@@ -201,7 +201,11 @@ fn item_lines(world: &World, p: Pos) -> Option<Vec<Line>> {
     let pile = world.piles().get(&p).filter(|pile| pile.amount > 0)?;
     Some(vec![
         line(
-            format!("{} {}", pile.amount, render::material_name(pile.material)),
+            format!(
+                "{} {}",
+                pile.amount,
+                render::goods_name(world, pile.material)
+            ),
             false,
         ),
         line("on the ground", false),

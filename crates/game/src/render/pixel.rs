@@ -1,6 +1,8 @@
 //! The hand-made code art: palette, tile shapes and creature sprites, all
 //! 32 pixels a tile. [`super::baked`] bakes these into the tiles drawn.
 
+mod coins;
+
 use super::wood;
 use super::{Goods, MechLook, PlotLook, Rgb, TreeLook};
 use sim::TreePart;
@@ -22,6 +24,11 @@ pub(super) const UNREACHABLE_BACK: Rgb = [150, 24, 24];
 pub(super) const STOCKPILE_HATCH: Rgb = [70, 120, 190];
 pub(crate) const FURROW: Rgb = [70, 50, 34];
 pub(crate) const SPROUT: Rgb = [150, 214, 96];
+/// Coins are brighter than their bars: struck metal shines.
+const COPPER_COIN: Rgb = [214, 116, 66];
+const SILVER_COIN: Rgb = [206, 212, 224];
+const GOLD_COIN: Rgb = [246, 200, 48];
+const SYLUVEL_COIN: Rgb = [104, 222, 236];
 const GOODS_EDGE: Rgb = [20, 18, 16];
 const BED_BLANKET: Rgb = [170, 52, 58];
 /// Stamp preview colour of a cell with a bed.
@@ -125,6 +132,13 @@ pub fn fleck(m: MaterialId) -> Option<(Rgb, u32)> {
 }
 
 pub fn goods_color(m: MaterialId) -> Rgb {
+    match material::class(m) {
+        material::COPPER_COINS => return COPPER_COIN,
+        material::SILVER_COINS => return SILVER_COIN,
+        material::GOLD_COINS => return GOLD_COIN,
+        material::SYLUVEL_COINS => return SYLUVEL_COIN,
+        _ => {}
+    }
     if let Some(face) = wood::face(m) {
         let sawn = material::class(m) == material::PLANKS;
         return if sawn { scale(face, 1.12) } else { face };
@@ -493,6 +507,9 @@ pub fn zone_color(kind: ZoneKind) -> Rgb {
 /// Colour of a goods block if this pixel belongs to one, lit from the top
 /// left.
 pub(super) fn goods_pixel(goods: Goods, px: i32, py: i32) -> Option<Rgb> {
+    if material::is_coins(goods.material) {
+        return coins::coin_pixel(goods, px, py);
+    }
     let last = GOODS_SIDE - 1;
     GOODS_SLOTS[..usize::from(goods.fill)]
         .iter()

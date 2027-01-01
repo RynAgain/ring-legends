@@ -14,7 +14,8 @@ pub(crate) const MAGIC: &[u8; 4] = b"RLSV";
 /// 89: forced weather and the debug mark, last in the world.
 /// 90: the dead without a grave; the debug mark once more after the world.
 /// 91: the realm whose capital the colony is.
-pub const SAVE_VERSION: u32 = 91;
+/// 92: the fort's name and who struck which coins, last in the world.
+pub const SAVE_VERSION: u32 = 92;
 /// The oldest save still read; its labor experience counts on the old
 /// curve.
 pub(crate) const OLD_CURVE_VERSION: u32 = 74;
@@ -46,6 +47,8 @@ const DEBUG_VERSION: u32 = 89;
 const REMAINS_VERSION: u32 = 90;
 /// The first version that saves the realm whose ruler lives in the colony.
 const RULER_VERSION: u32 = 91;
+/// The first version that saves the fort's name and its coins' stamps.
+const COINS_VERSION: u32 = 92;
 pub(crate) const HEADER: usize = MAGIC.len() + 4;
 const ATLAS_MAGIC: &[u8; 4] = b"RLWD";
 pub const ATLAS_VERSION: u32 = 25;
@@ -99,6 +102,12 @@ impl World {
     pub(crate) fn save_bytes_as(&self, version: u32) -> Vec<u8> {
         let mut bytes = self.save_bytes();
         bytes[MAGIC.len()..HEADER].copy_from_slice(&version.to_le_bytes());
+        if version < COINS_VERSION {
+            let mark = bytes.pop().expect("the debug mark");
+            assert_eq!(bytes.pop(), Some(0), "no coins were struck");
+            assert_eq!(bytes.pop(), Some(0), "the fort has no name");
+            bytes.push(mark);
+        }
         if version < RULER_VERSION {
             let mark = bytes.pop().expect("the mark's copy");
             assert_eq!(bytes.pop(), Some(0), "no ruler lives here");
@@ -215,6 +224,10 @@ impl World {
         if version < RULER_VERSION {
             // No ruler lives here.
             body.to_mut().push(0);
+        }
+        if version < COINS_VERSION {
+            // A fort without a name, no stamps.
+            body.to_mut().extend_from_slice(&[0, 0]);
         }
         let (mut world, rest): (World, _) =
             postcard::take_from_bytes(&body).map_err(|e| LoadError::Corrupt(e.to_string()))?;

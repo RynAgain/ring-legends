@@ -5,7 +5,7 @@ use super::atlas::{Tex, image};
 use super::view::Session;
 use crate::Sim;
 use crate::hud::item_text;
-use crate::render::{Goods, ItemLook, material_name};
+use crate::render::{Goods, ItemLook, goods_name};
 use crate::shell_spawn::button_color;
 use crate::systems::scroll_notches;
 use crate::ui::theme;
@@ -51,7 +51,7 @@ pub(super) fn load_text(world: &World, load: Load) -> String {
             .items()
             .get(id)
             .map_or_else(String::new, |item| item_text(world, item)),
-        Load::Goods { material, amount } => format!("{amount} {}", material_name(material)),
+        Load::Goods { material, amount } => format!("{amount} {}", goods_name(world, material)),
     }
 }
 

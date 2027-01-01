@@ -448,11 +448,13 @@ const INGOT: Shape = ["......", ".kkkk.", "kllllk", "kmmmmk", "kddddk", "......"
 const PLANK: Shape = ["kkkkkk", "kllllk", "kkkkkk", "kmmmmk", "kddddk", "kkkkkk"];
 const SACK: Shape = [".kmmk.", "..kk..", ".kllk.", "kllmmk", "kmmmdk", ".kkkk."];
 const DROP: Shape = ["..kk..", "..kk..", ".kllk.", "kllmmk", "kmmmdk", ".kkkk."];
+const COIN: Shape = [".kkkk.", "kllllk", "klkkmk", "klkkmk", "kmmmdk", ".kkkk."];
 const SHEET: Shape = ["kkkkk.", "kllllk", "kmmmmk", "kmmmmk", "kddddk", ".kkkkk"];
 
 /// The shape a good is drawn as: what it looks like in a pile.
 fn goods_shape(material: MaterialId) -> &'static Shape {
     match material {
+        m if material::is_coins(m) => &COIN,
         m if material::is_bar(m) => &INGOT,
         m if material::class(m) == material::WOOD => &LOG,
         m if material::class(m) == material::PLANKS => &PLANK,

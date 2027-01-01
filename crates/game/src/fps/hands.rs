@@ -10,7 +10,7 @@ use crate::Sim;
 use crate::hud::item_text;
 use crate::names::{piece_name, product_text};
 use crate::pages::title_of;
-use crate::render::material_name;
+use crate::render::{goods_name, material_name};
 use crate::shell_spawn::{PANEL, button_color};
 use crate::tools::Tool;
 use crate::ui::theme;
@@ -132,7 +132,7 @@ pub(super) fn words(world: &World, at: Pos, deed: Deed) -> String {
         }
         Deed::TakeLoad => match world.piles().get(&at) {
             Some(pile) => {
-                let name = material_name(pile.material);
+                let name = goods_name(world, pile.material);
                 format!("Take {} {name}", world.takes_up(at))
             }
             None => "Take".into(),
@@ -159,7 +159,7 @@ pub(super) fn words(world: &World, at: Pos, deed: Deed) -> String {
         Deed::Fell => "Fell tree".into(),
         Deed::Bring => {
             let what = match world.in_hand() {
-                Some(Load::Goods { material, .. }) => material_name(material).to_string(),
+                Some(Load::Goods { material, .. }) => goods_name(world, material),
                 Some(Load::Item(i)) => world
                     .items()
                     .get(i)

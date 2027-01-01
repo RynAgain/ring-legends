@@ -86,6 +86,8 @@ The player sends an envoy from the world panel: pick a town, pick a citizen (an 
 
 A caravan is a party with goods. It walks in from the edge facing its town, waits at the colony's trade depot (or the map edge until there is one) for a few days, and walks home. Trading itself needs a depot and values for goods (M5); until then a caravan brings goods the colony may take for nothing in return, which raises the relation less than a real trade.
 
+A caravan from a town of Men brings some of its own coins (#220), stamped with the town's name, in place of the cheapest part of its load, so the load is worth no more than before. The seat of a realm brings silver coins for up to 60% of the load's worth, any other town copper coins for up to 40% (`sim::SEAT_COIN_PERCENT`, `sim::TOWN_COIN_PERCENT`). Goblin warrens and camps have none.
+
 ## Later
 
 These are agreed ideas, not yet in the order of work.

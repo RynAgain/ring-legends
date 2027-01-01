@@ -8,7 +8,7 @@ pub(crate) mod portrait;
 mod tests;
 mod worn;
 
-use super::pixel::SPRITE;
+use super::pixel::{SPRITE, goods_color, scale};
 use super::{CitizenLook, Facing, Folk, LifeStage, Outfit, Rgb};
 use hair::Skull;
 use sim::{BodyPart, Dye, Face, FaceMark, Hair, HairStyle, Sex};
@@ -1296,6 +1296,22 @@ impl Person {
         head.stamp(f, OUTLINE);
     }
 
+    /// Coins heaped over the rim of a crate, down its side far enough to
+    /// show under a chin.
+    fn coin_heap(&self, f: &mut Frame, x0: i32, x1: i32, top: i32) {
+        let Some(metal) = self.look.coins.map(goods_color) else {
+            return;
+        };
+        let mut k = Part::default();
+        for (down, inset) in [(-2, 3), (-1, 1), (0, 0), (1, 1)] {
+            for x in x0 + inset..=x1 - inset {
+                let shade = [1.25, 0.95, 0.6][(x + down * 2).rem_euclid(3) as usize];
+                k.put(x, top + down, scale(metal, shade));
+            }
+        }
+        k.stamp(f, OUTLINE);
+    }
+
     fn crate_box(&self, f: &mut Frame, x0: i32, x1: i32, top: i32) {
         let bottom = (top + 5).min(SOLE - 1);
         let mut k = Part::default();
@@ -1306,6 +1322,7 @@ impl Person {
             k.rect(x, x, top + 1, bottom, CRATE_DARK);
         }
         k.stamp(f, OUTLINE);
+        self.coin_heap(f, x0, x1, top);
     }
 
     /// Both arms out to a crate, from the shoulder columns given.
@@ -1435,6 +1452,7 @@ impl Person {
             k.rect(x1 + 1, x1 + 7, bottom - 1, bottom, CRATE_DARK);
             k.rect(x1 + 4, x1 + 4, ctop + 1, bottom, CRATE_DARK);
             k.stamp(f, OUTLINE);
+            self.coin_heap(f, x1 + 1, x1 + 7, ctop);
             let mut hand = Part::default();
             hand.rect(x1, x1 + 2, ctop + 3, ctop + 4, c.skin);
             hand.stamp(f, OUTLINE);

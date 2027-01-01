@@ -23,6 +23,7 @@ mod carts;
 mod charms;
 mod climb;
 mod clothes;
+mod coins;
 mod colony;
 mod compost;
 mod court;
@@ -126,6 +127,7 @@ mod writing;
 pub use artifacts::{LEGEND_START, Relics, Strange, lore_magic};
 pub use beastform::{Form, Source, Stuff, StuffDef, form_of, stuff_of};
 pub use blows::{BOW_RANGE, DOWN_AT, LOG_CAP, QUIVER, points_on_beast};
+pub use coins::{Mint, SEAT_COIN_PERCENT, TOWN_COIN_PERCENT};
 pub use fight::{HEALTH, HURT_AT, SIGHT, STRIKE_TICKS};
 pub use missions::{CONQUER_DAYS, Kit, Mission};
 pub use monster::{Monster, MonsterAttack, MonsterBreed};
@@ -144,7 +146,7 @@ pub use traps::{PRISON_DAYS, Prisoner, STONE_DAMAGE, WEAPON_HITS, WEAPON_USES};
 pub use travel::{MIGRANT_GOODWILL, MIGRANT_MAX, MIGRANT_STANDING};
 pub use treaties::{CARAVAN_GOODWILL, CARAVAN_LOAD, ENVOY_GOODWILL, EnvoyOrder};
 pub use visitors::{BookOffer, JOIN_ONE_IN, Stay, VISIT_DAYS};
-pub use wealth::{WAVE_WEALTH, WealthSource, unit_value};
+pub use wealth::{COIN_PERCENT, WAVE_WEALTH, WealthSource, unit_value};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -949,6 +951,8 @@ pub struct World {
     remains: BTreeMap<PersonId, tombs::Remains>,
     /// The realm whose ruler has made the colony their capital.
     capital_of: Option<crate::FactionId>,
+    /// The fort's name and who struck which coins; see [`coins`].
+    coinage: coins::Coinage,
 }
 
 impl World {
@@ -1014,6 +1018,7 @@ impl World {
             debug: Default::default(),
             remains: BTreeMap::new(),
             capital_of: None,
+            coinage: Default::default(),
             housing: Housing::default(),
             roles: roles::starter_roles(),
             next_role: roles::starter_roles().len() as RoleId,
@@ -1523,6 +1528,7 @@ impl World {
             } => {
                 if self.map.walkable(at) && amount > 0 {
                     self.goods_version += 1;
+                    let material = self.strike(material);
                     self.drop_goods(at, material, amount);
                 }
             }
@@ -3069,6 +3075,7 @@ impl World {
             h.write(u64::from(who));
             h.write(fingerprint(r));
         }
+        self.coinage.hash_into(&mut h);
         h.write(self.rank as u64);
         if let Some(realm) = self.capital_of {
             h.write(u64::from(realm));

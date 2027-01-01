@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::belts::{WAREHOUSE_TOP, warehouse_in};
 use super::{Citizen, CitizenId, World};
-use crate::{Area, Event, Labors, MaterialId, Pos, ZoneKind};
+use crate::{Area, Event, Labors, MaterialId, Pos, ZoneKind, material as m};
 
 /// Units a citizen carries in one trip.
 pub const CARRY: u16 = 10;
@@ -311,6 +311,15 @@ impl World {
         // a whole region to learn its stockpiles are full.
         let mut takes_any = vec![false; self.reach.labels()];
         let mut takes: BTreeSet<(u32, MaterialId)> = BTreeSet::new();
+        // Coins stored before there was a vault are carried into it.
+        let vault = if self.piles.values().any(|p| m::is_coins(p.material)) {
+            self.vault_tiles()
+        } else {
+            BTreeSet::new()
+        };
+        let to_vault = |p: &Pos, pile: &Pile| {
+            m::is_coins(pile.material) && !vault.is_empty() && !vault.contains(p)
+        };
         for &p in &self.stockpile {
             let Some(region) = self.reach.region(&self.map, p) else {
                 continue;
@@ -332,7 +341,7 @@ impl World {
             .iter()
             .filter(|&(p, pile)| {
                 pile.amount > pile.reserved
-                    && !self.stockpile.contains(p)
+                    && (!self.stockpile.contains(p) || to_vault(p, pile))
                     && self.may_haul(*p, pile.material)
             })
             .map(|(&p, _)| p)
@@ -354,7 +363,9 @@ impl World {
             .enumerate()
             .filter_map(|(i, from)| {
                 let region = self.reach.region(&self.map, from)?;
-                let hauled = self.gives_to(from).is_none() && self.may_take(from, region, &waiting);
+                let hauled = self.gives_to(from).is_none()
+                    && !self.stockpile.contains(&from)
+                    && self.may_take(from, region, &waiting);
                 hauled.then(|| ((region, self.piles[&from].material), i))
             })
             .collect();
@@ -363,7 +374,11 @@ impl World {
             let region = self.reach.region(&self.map, from).expect("walkable");
             // Products bound for linked tiles do not tell whether the
             // rest of the region has room.
-            let only = self.gives_to(from).cloned();
+            let only = if self.stockpile.contains(&from) {
+                Some(vault.clone())
+            } else {
+                self.gives_to(from).cloned()
+            };
             let room = match &only {
                 Some(to) => self.room_in(to, material, region),
                 None => has_room(region, material) && !no_room.contains(&(region, material)),
@@ -440,8 +455,10 @@ impl World {
             } else {
                 1
             };
+            // Coins in a vault are not merged onto a stack outside it.
+            let safe = m::is_coins(pile.material) && self.in_vault(p);
             groups
-                .entry((region, level, pile.material, p.z))
+                .entry((region, level, pile.material, p.z, safe))
                 .or_default()
                 .push((pile.amount, p));
         }
@@ -544,7 +561,13 @@ impl World {
         let mut full = true;
         // Goods lying in a district go to its own stores first, then to
         // any store.
-        let home = if only.is_none() {
+        // Coins go to a vault first, if there is one.
+        let vault = (only.is_none() && m::is_coins(material))
+            .then(|| self.vault_tiles())
+            .filter(|v| !v.is_empty());
+        let home = if vault.is_some() {
+            vault.as_ref()
+        } else if only.is_none() {
             self.burrows
                 .values()
                 .find(|b| b.tiles.contains(&from))

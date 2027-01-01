@@ -500,6 +500,7 @@ impl Sim {
 
     fn in_dir(mut self, dir: std::path::PathBuf, colony: &str) -> Sim {
         self.watch = alerts::Watch::with_settings(alerts::Settings::load(&dir));
+        name_fort(&mut self.world, colony);
         Sim {
             dir: Some(dir),
             colony: colony.to_owned(),
@@ -525,7 +526,8 @@ impl Sim {
     /// running colony carries on untouched.
     fn load(&mut self, dir: &std::path::Path, name: &str, view: &mut View) -> String {
         match saves::read(dir, name) {
-            Ok(world) => {
+            Ok(mut world) => {
+                name_fort(&mut world, saves::split(name).0);
                 self.surface = surface(world.map());
                 self.world = world;
                 self.accumulator = 0.0;
@@ -542,6 +544,13 @@ impl Sim {
             }
             Err(e) => format!("Could not load: {e}"),
         }
+    }
+}
+
+/// Saves from before coins do not hold the fort's name; its save does.
+fn name_fort(world: &mut World, colony: &str) {
+    if world.fort_name().is_empty() {
+        world.name_fort(colony);
     }
 }
 

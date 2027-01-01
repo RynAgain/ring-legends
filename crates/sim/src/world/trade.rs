@@ -1,7 +1,8 @@
 //! Trading at the depot (see 14 and 15). A caravan walks to the depot and
 //! waits there a few days. While the broker holds the post, the colony
 //! may swap goods with it by value: your side must be worth at least
-//! what you ask, less the broker's edge. There is no coin.
+//! what you ask, less the broker's edge. Coins are goods like any other
+//! here, worth much for the room they take; nothing has a price in them.
 //!
 //! There is no hauling to furniture yet, so the colony's side is taken
 //! straight from its piles wherever they lie.
@@ -179,6 +180,7 @@ impl World {
             .biome(x, y)
             .map_or_else(|| super::CARAVAN_LOAD.to_vec(), biome_goods);
         goods.push((m::SILKCAP_SEED, SPORES));
+        self.pack_coins(party.from, &mut goods);
         self.visit = Some(Visit {
             party: party.clone(),
             depot,

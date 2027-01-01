@@ -309,15 +309,15 @@ const fn with_metals(list: &[Recipe]) -> usize {
 }
 
 /// [`FORGE_BASE`], then each of its metal recipes again for each of
-/// [`METALS`], then [`FORGE_LATER`] and [`FORGE_LAST`] the same way. Saves keep a recipe's
+/// [`METALS`], then [`FORGE_LATER`], [`FORGE_LAST`] and [`FORGE_COINS`] the same way. Saves keep a recipe's
 /// place in this list: a new forge recipe or metal goes after all that are
 /// here.
 const fn forge_recipes<const N: usize>() -> [Recipe; N] {
     let mut out = [FORGE_BASE[0]; N];
     let mut at = 0;
     let mut part = 0;
-    while part < 3 {
-        let list = [FORGE_BASE, FORGE_LATER, FORGE_LAST][part];
+    while part < 4 {
+        let list = [FORGE_BASE, FORGE_LATER, FORGE_LAST, FORGE_COINS][part];
         let mut i = 0;
         while i < list.len() {
             out[at] = list[i];
@@ -345,12 +345,31 @@ const fn forge_recipes<const N: usize>() -> [Recipe; N] {
 }
 
 const FORGE: &[Recipe] = &forge_recipes::<
-    { with_metals(FORGE_BASE) + with_metals(FORGE_LATER) + with_metals(FORGE_LAST) },
+    {
+        with_metals(FORGE_BASE)
+            + with_metals(FORGE_LATER)
+            + with_metals(FORGE_LAST)
+            + with_metals(FORGE_COINS)
+    },
 >();
 
 const FORGE_LATER: &[Recipe] = &[Recipe::item(material::METAL, 2, 100, ItemKind::Hammer)];
 
 const FORGE_LAST: &[Recipe] = &[Recipe::item(material::METAL, 3, 120, ItemKind::Coffin)];
+
+/// Ticks to strike one bar into coins.
+const COIN_TICKS: u32 = 40;
+
+const fn coins(metal: MaterialId, coins: MaterialId) -> Recipe {
+    Recipe::bulk(metal, 1, COIN_TICKS, coins, 1)
+}
+
+const FORGE_COINS: &[Recipe] = &[
+    coins(material::COPPER_BAR, material::COPPER_COINS),
+    coins(material::SILVER, material::SILVER_COINS),
+    coins(material::GOLD, material::GOLD_COINS),
+    coins(material::SYLUVEL, material::SYLUVEL_COINS),
+];
 
 const FORGE_BASE: &[Recipe] = &[
     Recipe::item(material::METAL, 1, 90, ItemKind::Pick),
@@ -462,13 +481,11 @@ impl WorkshopKind {
         matches!(self, WorkshopKind::Forge | WorkshopKind::TripHammer)
     }
 
-    /// Where the recipes that name no metal are in [`Self::recipes`].
+    /// Where the recipes that are not another one in a named metal are in
+    /// [`Self::recipes`].
     pub fn base_recipes(self) -> Vec<usize> {
-        let named = self.order_metals();
-        let recipes = self.recipes().iter().enumerate();
-        recipes
-            .filter(|(_, r)| !named.contains(&r.input))
-            .map(|(i, _)| i)
+        (0..self.recipes().len())
+            .filter(|&i| self.base_of(i) == i)
             .collect()
     }
 
@@ -2756,6 +2773,7 @@ impl World {
                     (material::STONE, material::BLOCK) => material::block_of(stuff),
                     (material::ORE, material::METAL) => material::bar_of(stuff),
                     (material::WOOD, material::PLANKS) => material::planks_of(stuff),
+                    _ if material::is_coins(material) => self.strike(material),
                     _ => material,
                 };
                 self.goods_version += 1;

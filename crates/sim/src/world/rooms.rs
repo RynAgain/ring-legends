@@ -335,6 +335,15 @@ impl World {
             .is_some_and(|(_, z)| z.kind == ZoneKind::Vault)
     }
 
+    /// The stockpile tiles in vaults.
+    pub(super) fn vault_tiles(&self) -> std::collections::BTreeSet<Pos> {
+        if !self.zones.iter().any(|(_, z)| z.kind == ZoneKind::Vault) {
+            return Default::default();
+        }
+        let stores = self.stockpile.iter().copied();
+        stores.filter(|&p| self.in_vault(p)).collect()
+    }
+
     /// The office a citizen owns, if any.
     pub fn office_of(&self, cid: CitizenId) -> Option<ZoneId> {
         self.zones

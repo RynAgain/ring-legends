@@ -534,5 +534,6 @@ fn a_coffin_is_made_where_beds_are_and_planned_from_the_item() {
     }
     let forge = Forge.recipes();
     let first = forge.iter().position(makes).unwrap();
-    assert!(forge[first..].iter().all(makes), "after all saved ones");
+    let last = forge.iter().rposition(makes).unwrap();
+    assert!(forge[first..=last].iter().all(makes), "one block");
 }

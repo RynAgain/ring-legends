@@ -103,6 +103,7 @@ One screen lists every good the settlement has, where it is, how much is reserve
 - Ore smelts into its own bar: copper, tin or iron (2 ore make 1 bar). Every metal item names its metal.
 - Alloys are made when ordered: 1 copper bar and 1 tin bar make 2 bronze bars; 1 iron bar and 1 charcoal make 1 steel bar. The smelter burns 1 wood into 1 charcoal.
 - A forge order takes any metal or one named metal. Swords, spears and war hammers are forged. Steel arms are better than iron or bronze, and syluvel better than steel.
+- **Coins (#220).** The forge strikes one bar of copper, silver, gold or syluvel into one unit of coins, worth twice the bar (`sim::COIN_PERCENT`). Coins are goods like any other, 40 to a tile, so a tile of silver coins is worth 1,600 and a tile of silver bars 800. They are concentrated value, not money: nothing has a price in coins, nobody is paid, and a caravan takes them by value like all goods. Each pile says who struck it: the fort's name and the year, or the town's name. Coins of another year or town lie on their own tile. Haulers take coins to a vault first, also coins that lie in other stores, and to any store when there is no vault or it is full. Thieves take them from open stores, never from a vault. The auto fort strikes none.
 
 ### Wood
 

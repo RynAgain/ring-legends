@@ -11,7 +11,6 @@ DF features triaged out of the main parity table (see [10-df-parity.md](10-df-pa
 | Wood furnace (charcoal and ash) as a separate building | M1-M2 | Could be a recipe on the kiln |
 | Dirt vs paved roads | M1-M2 | One road construction with material |
 | Booze cooking (cooking with drinks as ingredients) | M1-M2 | A recipe flag |
-| Coins and minting | M1-M2 | Only if the economy uses currency (M5) |
 | Toggle engravings, engraving fortifications | M1-M2 | |
 | Sand and clay collection as separate zones | M1-M2 | May merge into one "gather material" zone |
 | Body fat from little exercise (slower, warmer) | M2 | A body-condition tag |

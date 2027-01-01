@@ -16,6 +16,9 @@ const BED_VALUE: u64 = 10;
 const WORKSHOP_VALUE: u64 = 30;
 const WELL_VALUE: u64 = 20;
 
+/// What coins are worth, in percent of the bar they are struck from.
+pub const COIN_PERCENT: u64 = 200;
+
 /// What an item of a material and quality is worth.
 pub fn item_value(material: MaterialId, quality: Quality) -> u64 {
     ITEM_UNITS * unit_value(material) * (quality as u64 + 1)
@@ -33,6 +36,9 @@ pub fn unit_value(material: MaterialId) -> u64 {
         Some(_) => m::class(material),
         None => material,
     };
+    if let Some(metal) = m::coin_metal(material) {
+        return unit_value(metal) * COIN_PERCENT / 100;
+    }
     match material {
         m::FOOD | m::DRINK | m::MEAT | m::CARCASS | m::SUNROOT | m::DIMCAP | m::BERRIES => 1,
         m::APPLES | m::PEARS | m::HAY | m::MILK | m::EGGS => 1,
@@ -94,7 +100,12 @@ impl World {
             let source = if self.in_vault(at) {
                 WealthSource::Vault
             } else {
-                WealthSource::Goods(p.material)
+                // Coins of every stamp on one line.
+                WealthSource::Goods(if m::is_coins(p.material) {
+                    m::class(p.material)
+                } else {
+                    p.material
+                })
             };
             *sums.entry(source).or_default() += worth;
         }

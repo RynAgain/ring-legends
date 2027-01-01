@@ -626,7 +626,7 @@ fn cart_page(world: &World, at: Pos) -> Vec<PanelLine> {
         lines.push((
             None,
             match info.load {
-                Some((m, n)) => format!("Cart: {n} {}", render::material_name(m)),
+                Some((m, n)) => format!("Cart: {n} {}", render::goods_name(world, m)),
                 None => "Cart: empty".to_string(),
             },
         ));
@@ -650,7 +650,10 @@ fn belt_page(world: &World, at: Pos) -> Vec<PanelLine> {
     };
     let mut lines = vec![(None, name)];
     match belt.load {
-        Some((m, n)) => lines.push((None, format!("Carries: {n} {}", render::material_name(m)))),
+        Some((m, n)) => lines.push((
+            None,
+            format!("Carries: {n} {}", render::goods_name(world, m)),
+        )),
         None => lines.push((None, "Carries nothing".to_string())),
     }
     if !belt.stalled.is_empty() {

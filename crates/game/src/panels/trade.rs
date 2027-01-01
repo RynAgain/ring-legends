@@ -57,26 +57,33 @@ pub(crate) fn trade_page(world: &World) -> Page {
     let theirs: Vec<PanelLine> = visit
         .goods
         .iter()
-        .map(|&(m, n)| {
+        .flat_map(|&(m, n)| {
             let left = n - sim_amount(&visit.ask, m);
-            (
-                Some(Action::TradeLot(sim::TradeSide::Ask, m, true)),
-                goods_line(m, u32::from(left)),
+            lot_lines(
+                world,
+                Action::TradeLot(sim::TradeSide::Ask, m, true),
+                m,
+                u32::from(left),
+                "",
             )
         })
         .collect();
     let mine: Vec<PanelLine> = world
         .trade_stock()
         .into_iter()
-        .map(|(m, n)| {
+        .flat_map(|(m, n)| {
             let left = n.saturating_sub(u32::from(sim_amount(&visit.give, m)));
-            (
-                Some(Action::TradeLot(sim::TradeSide::Give, m, true)),
-                if world.export_banned(m) {
-                    format!("{} (banned: fails the demand)", goods_line(m, left))
-                } else {
-                    goods_line(m, left)
-                },
+            let banned = if world.export_banned(m) {
+                " (banned: fails the demand)"
+            } else {
+                ""
+            };
+            lot_lines(
+                world,
+                Action::TradeLot(sim::TradeSide::Give, m, true),
+                m,
+                left,
+                banned,
             )
         })
         .collect();
@@ -95,7 +102,7 @@ pub(crate) fn trade_page(world: &World) -> Page {
     ] {
         for &(m, n) in list {
             blocks.push(Block::Line(vec![widgets::button(
-                &format!("{word} {}", goods_line(m, u32::from(n))),
+                &format!("{word} {}", goods_line(world, m, u32::from(n))),
                 Action::TradeLot(side, m, false),
             )]));
         }
@@ -120,11 +127,27 @@ pub(crate) fn trade_rows(world: &World) -> Vec<PanelRow> {
     trade_page(world).flatten()
 }
 
+/// A side's goods to click, and under coins who struck them: the two
+/// columns are too narrow for both on one line.
+fn lot_lines(
+    world: &World,
+    action: Action,
+    material: sim::MaterialId,
+    units: u32,
+    after: &str,
+) -> Vec<PanelLine> {
+    let worth = u64::from(units) * sim::unit_value(material);
+    let name = render::material_name(material);
+    let lot = (Some(action), format!("{name} {units} ({worth}){after}"));
+    let stamp = world.coin_stamp(material).map(|s| (None, s));
+    std::iter::once(lot).chain(stamp).collect()
+}
+
 /// A material, its units and what they are worth.
-pub(crate) fn goods_line(material: sim::MaterialId, units: u32) -> String {
+pub(crate) fn goods_line(world: &World, material: sim::MaterialId, units: u32) -> String {
     format!(
         "{} {units} ({})",
-        render::material_name(material),
+        render::goods_name(world, material),
         u64::from(units) * sim::unit_value(material)
     )
 }

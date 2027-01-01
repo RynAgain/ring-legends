@@ -11,7 +11,7 @@ use sim::{
 };
 
 /// The goods that can be placed.
-const GOODS: [MaterialId; 30] = [
+const GOODS: [MaterialId; 34] = [
     material::FOOD,
     material::DRINK,
     material::MEAL,
@@ -42,6 +42,10 @@ const GOODS: [MaterialId; 30] = [
     material::DIAMOND,
     material::SUNROOT_SEED,
     material::DIMCAP_SEED,
+    material::COPPER_COINS,
+    material::SILVER_COINS,
+    material::GOLD_COINS,
+    material::SYLUVEL_COINS,
 ];
 const AMOUNTS: [u16; 5] = [1, 5, 10, 50, 100];
 const TIMES: [(&str, u64); 4] = [

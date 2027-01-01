@@ -110,6 +110,8 @@ pub struct CitizenLook {
     pub facing: Facing,
     pub looks: sim::Looks,
     pub kit: Kit,
+    /// Coins on the crate they carry.
+    pub coins: Option<MaterialId>,
     /// By [`sim::BodyPart`].
     pub hurts: [Hurt; 4],
 }
@@ -149,6 +151,7 @@ impl CitizenLook {
             facing: Facing::Front,
             looks: sim::Looks::default(),
             kit: Kit::default(),
+            coins: None,
             hurts: [Hurt::None; 4],
         }
     }
@@ -264,7 +267,12 @@ impl Goods {
     /// `None` for an empty pile.
     pub fn new(material: MaterialId, amount: u16) -> Option<Goods> {
         (amount > 0).then(|| Goods {
-            material,
+            // Every stamp looks the same.
+            material: if material::is_coins(material) {
+                material::class(material)
+            } else {
+                material
+            },
             fill: amount.div_ceil(10).min(4) as u8,
         })
     }
@@ -454,7 +462,23 @@ pub fn made_of(m: MaterialId) -> &'static str {
     }
 }
 
+/// Goods by name, with the stamp on coins: "silver coins (Kelmor, 252)".
+pub fn goods_name(world: &sim::World, m: MaterialId) -> String {
+    let name = material_name(m);
+    match world.coin_stamp(m) {
+        Some(stamp) => format!("{name} ({stamp})"),
+        None => name.to_owned(),
+    }
+}
+
 pub fn material_name(m: MaterialId) -> &'static str {
+    match material::class(m) {
+        material::COPPER_COINS => return "copper coins",
+        material::SILVER_COINS => return "silver coins",
+        material::GOLD_COINS => return "gold coins",
+        material::SYLUVEL_COINS => return "syluvel coins",
+        _ => {}
+    }
     match m {
         material::AIR => "air",
         material::SOIL => "soil",

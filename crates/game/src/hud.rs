@@ -1081,7 +1081,7 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
         s += &format!(
             "   {} {} on the ground",
             pile.amount,
-            render::material_name(pile.material)
+            render::goods_name(world, pile.material)
         );
     }
     if let Some((id, job)) = world.jobs().iter().find(|(_, j)| j.target == p) {
@@ -1198,7 +1198,11 @@ pub(crate) fn doing(world: &World, id: CitizenId, c: &Citizen) -> String {
         None => match c.haul {
             Some(h) => {
                 let verb = if h.carrying { "Carrying" } else { "Fetching" };
-                s += &format!("{verb} {} {}", h.amount, render::material_name(h.material));
+                s += &format!(
+                    "{verb} {} {}",
+                    h.amount,
+                    render::goods_name(world, h.material)
+                );
             }
             None => match c.build {
                 Some(b) => {

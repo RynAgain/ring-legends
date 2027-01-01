@@ -18,6 +18,8 @@ mod view;
 mod walk;
 
 #[cfg(test)]
+pub(crate) mod coin_shots;
+#[cfg(test)]
 mod farm_shots;
 #[cfg(test)]
 pub(crate) mod shots;

@@ -206,6 +206,10 @@ pub(crate) fn citizen_look(
         folk,
         looks,
         kit: kit(citizen.arms.worn.iter().map(|w| (w.kind, w.material))),
+        coins: citizen
+            .haul
+            .filter(|h| h.carrying && material::is_coins(h.material))
+            .map(|h| material::class(h.material)),
         hurts: hurts(&citizen.body),
         ..CitizenLook::colony(world.stage_of(id), sex, outfit(looks.dress))
     }
@@ -2801,6 +2805,39 @@ mod monster_tests {
             lore_kind(&lore, sim::MonsterBreed::Megabeast(1)),
             sim::BeastKind::Titan
         );
+    }
+}
+
+#[cfg(test)]
+mod coin_tests {
+    use super::*;
+    use crate::render::{Art, Baked, Pose};
+
+    #[test]
+    fn who_carries_coins_shows_their_metal() {
+        let sim = crate::fps::coin_shots::hall();
+        let mut metals = Vec::new();
+        for (id, c) in sim.world.citizens().iter() {
+            let load = c.haul.filter(|h| h.carrying).map(|h| h.material);
+            let coins = load.filter(|&m| material::is_coins(m));
+            let look = citizen_look_now(&sim.world, id, c);
+            assert_eq!(look.coins, coins.map(material::class));
+            let Some(metal) = look.coins else {
+                continue;
+            };
+            metals.push(metal);
+            let plain = CitizenLook {
+                coins: None,
+                ..look
+            };
+            let art = Baked::new();
+            let with = art.citizen_frames(look, Pose::Carry);
+            let without = art.citizen_frames(plain, Pose::Carry);
+            assert_ne!(with, without);
+        }
+        metals.sort();
+        metals.dedup();
+        assert!(metals.len() >= 2, "{metals:?}");
     }
 }
 

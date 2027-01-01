@@ -117,6 +117,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Item quality levels and decorations | Match | M2 | Started: finished goods are items with five quality levels, rolled on one table until skills exist |
 | Masterworks and makers' fame | Match | M4 | Needs the history log, so it lands with worldgen |
 | Trade caravans, trade depot, prices, broker | Improve | M5 | Prices shown up front, no hidden appraisal skill gate |
+| Coins and minting | Improve | M5 | Goods worth twice their bar, not money: trade stays barter by value. Each pile says who struck it and when |
 | Wealth and its effect on attackers and migrants | Match | M5 | Visible "attention" meter |
 
 ## People

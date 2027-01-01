@@ -209,6 +209,36 @@ pub mod material {
         WOOD_KINDS.contains(&log).then_some(log)
     }
 
+    // Coins struck at the forge, one unit from one bar. The plain ids are
+    // the classes that recipes, stock and filters use; struck coins carry
+    // who struck them in the id, [`COIN_METALS`] ids for each stamp.
+    pub const COPPER_COINS: MaterialId = 200;
+    pub const SILVER_COINS: MaterialId = 201;
+    pub const GOLD_COINS: MaterialId = 202;
+    pub const SYLUVEL_COINS: MaterialId = 203;
+    /// What each coin is struck from, in the order of the coin ids.
+    pub const COIN_METALS: [MaterialId; 4] = [COPPER_BAR, SILVER, GOLD, SYLUVEL];
+
+    pub fn is_coins(m: MaterialId) -> bool {
+        m >= COPPER_COINS
+    }
+
+    /// The metal coins `m` are struck from.
+    pub fn coin_metal(m: MaterialId) -> Option<MaterialId> {
+        let i = m.checked_sub(COPPER_COINS)?;
+        Some(COIN_METALS[usize::from(i) % COIN_METALS.len()])
+    }
+
+    /// Coins of the metal of `m` with the stamp numbered `stamp`; 0 is none.
+    pub fn stamped(m: MaterialId, stamp: u16) -> MaterialId {
+        class(m) + stamp * COIN_METALS.len() as u16
+    }
+
+    /// The number of the stamp on coins `m`; 0 for none.
+    pub fn coin_stamp(m: MaterialId) -> u16 {
+        m.saturating_sub(COPPER_COINS) / COIN_METALS.len() as u16
+    }
+
     /// Blocks cut from a stone are `BLOCK_BASE` plus the stone's id; plain
     /// stone cuts plain `BLOCK`.
     pub const BLOCK_BASE: MaterialId = 100;
@@ -307,6 +337,8 @@ pub mod material {
             METAL
         } else if block_stone(m).is_some() {
             BLOCK
+        } else if is_coins(m) {
+            COPPER_COINS + (m - COPPER_COINS) % COIN_METALS.len() as u16
         } else {
             match kind(m) {
                 Kind::Stone | Kind::FineStone => STONE,
@@ -320,6 +352,7 @@ pub mod material {
     /// the same material, or `want` is a class `have` belongs to.
     pub fn matches(want: MaterialId, have: MaterialId) -> bool {
         want == have
+            || (is_coins(want) && want == class(have))
             || (want == class(have) && matches!(want, STONE | ORE | BLOCK | METAL | WOOD | PLANKS))
             || (want == BASE_FOOD && is_base_food(have))
     }
@@ -608,6 +641,26 @@ mod tests {
                 assert!(material::block_of(m) != wood, "a block of {name}");
                 assert!(material::bar_of(m) != wood, "a bar of {name}");
             }
+        }
+    }
+
+    #[test]
+    fn coins_keep_their_metal_under_every_stamp() {
+        let plain = material::COPPER_COINS..=material::SYLUVEL_COINS;
+        for (coins, metal) in plain.zip(material::COIN_METALS) {
+            for stamp in [0, 1, 7, 900] {
+                let struck = material::stamped(coins, stamp);
+                assert!(material::is_coins(struck));
+                assert_eq!(material::class(struck), coins);
+                assert_eq!(material::coin_metal(struck), Some(metal));
+                assert_eq!(material::coin_stamp(struck), stamp);
+                assert_eq!(material::kind(struck), material::Kind::Goods);
+                assert!(material::matches(coins, struck));
+                assert!(stamp == 0 || !material::matches(struck, coins));
+            }
+        }
+        for other in 0..material::COPPER_COINS {
+            assert!(!material::is_coins(other) && material::coin_metal(other).is_none());
         }
     }
 
