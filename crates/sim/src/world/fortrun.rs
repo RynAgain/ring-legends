@@ -855,4 +855,788 @@ mod tests {
             "an equal spot without the tree"
         );
     }
+
+    const HERE: Pos = Pos { x: 4, y: 4, z: 10 };
+
+    /// Flat bare ground with the plan already fitted at `HERE`.
+    fn planned() -> World {
+        let mut w = World::new(Map::layered(3, 3, 1, HERE.z, &mut Rng::new(3)));
+        w.fort.fit = Some(fit_at(HERE));
+        w
+    }
+
+    fn fit_at(origin: Pos) -> FortFit {
+        FortFit {
+            origin,
+            wet: false,
+            shore: None,
+            orders: Vec::new(),
+        }
+    }
+
+    fn tile(material: crate::MaterialId, shape: Shape) -> crate::Tile {
+        crate::Tile::new(material, shape)
+    }
+
+    fn mark(p: Pos) -> Command {
+        Command::MarkTrees {
+            area: Area::single(p),
+            on: true,
+        }
+    }
+
+    /// Frame cells of the waves of a phase that `pick` takes.
+    fn cells_of(phase: usize, pick: impl Fn(u8) -> bool) -> Vec<(i32, i32, i32)> {
+        fortplan::plan()[phase]
+            .parts
+            .iter()
+            .filter(|p| pick(p.wave))
+            .flat_map(|p| p.cells().map(|(c, _)| c))
+            .collect()
+    }
+
+    /// A surface cell of the first wave of a phase.
+    fn first_wave_cell(phase: usize) -> Pos {
+        let c = cells_of(phase, |w| w == 0)
+            .into_iter()
+            .find(|c| c.2 == 0)
+            .expect("a surface cell");
+        HERE.offset(c.0, c.1, c.2)
+    }
+
+    fn active(phase: u8, wave: u8, waves: u8) -> Active {
+        Active { phase, wave, waves }
+    }
+
+    #[test]
+    fn a_month_is_a_twelfth_of_a_year_and_a_phase_gets_three() {
+        let month = YEAR_TICKS / 12;
+        assert_eq!((MONTH_TICKS, TIMEOUT), (month, month + month + month));
+    }
+
+    #[test]
+    fn only_open_water_and_ice_lying_as_a_floor_count_as_water() {
+        use material::{BREW, ICE, WATER};
+        for (m, shape, wet) in [
+            (WATER, Shape::Liquid, true),
+            (ICE, Shape::Floor, true),
+            (BREW, Shape::Liquid, false),
+            (WATER, Shape::Floor, false),
+            (ICE, Shape::Wall, false),
+            (material::STONE, Shape::Floor, false),
+        ] {
+            assert_eq!(is_water(tile(m, shape)), wet, "{m} {shape:?}");
+        }
+    }
+
+    #[test]
+    fn a_plan_reports_nothing_until_asked_and_then_what_it_holds() {
+        let mut w = World::new(Map::layered(3, 3, 1, HERE.z, &mut Rng::new(3)));
+        let run = w.fort_run();
+        assert_eq!((run.fit(), run.hold(), run.current()), (None, None, None));
+        assert_eq!((run.ramps(), run.tree_holds()), ((0, None), 0));
+        assert_eq!((run.finished().len(), run.notes().len()), (0, 0));
+        assert_eq!(run.first_blocker(), None);
+        assert_eq!(w.fort_status(), None);
+        assert!(!w.fort_has_plan());
+
+        w.fort.fit = Some(fit_at(HERE));
+        w.fort.hold = Some(Hold { phase: 2 });
+        assert!(w.fort_has_plan());
+        assert_eq!(w.fort_run().fit(), Some(&fit_at(HERE)));
+        assert_eq!(w.fort_run().hold(), Some(&Hold { phase: 2 }));
+        assert_eq!(w.fort_run().current(), Some((2, 0)));
+        w.fort.active.push(active(3, 1, 2));
+        assert_eq!(w.fort_run().current(), Some((3, 1)));
+        let done = Finished {
+            phase: 1,
+            tick: 9,
+            stuck: true,
+        };
+        w.fort.done.push(done.clone());
+        (w.fort.ramps, w.fort.ramps_gone, w.fort.holds) = (7, Some(30), 5);
+        w.fort.notes.push("ramps: 7 left".to_string());
+        w.fort.first_blocker = Some("tick 0".to_string());
+        let run = w.fort_run();
+        assert_eq!(run.finished(), [done]);
+        assert_eq!((run.ramps(), run.tree_holds()), ((7, Some(30)), 5));
+        assert_eq!(run.notes(), ["ramps: 7 left"]);
+        assert_eq!(run.first_blocker(), Some("tick 0"));
+    }
+
+    #[test]
+    fn where_the_plan_stands_is_part_of_the_world_state() {
+        let (mut a, b) = (planned(), planned());
+        assert_eq!(a.state_hash(), b.state_hash());
+        a.fort.fit = Some(fit_at(HERE.offset(1, 0, 0)));
+        assert_ne!(a.state_hash(), b.state_hash());
+    }
+
+    /// Ground with a bump on each column a wrongly placed core would read.
+    fn wide() -> (World, Pos) {
+        let mut w = World::new(Map::layered(5, 5, 1, HERE.z, &mut Rng::new(3)));
+        let centred = Pos::new(40 - fortplan::CENTRE.0, 40 - fortplan::CENTRE.1, HERE.z);
+        let core = fortplan::CORE_A;
+        for (x, y) in [(-core.0, core.1), (core.0, -core.1)] {
+            let bump = centred.offset(x, y, 1);
+            w.map.set(bump, tile(material::STONE, Shape::Wall));
+        }
+        (w, centred)
+    }
+
+    #[test]
+    fn open_ground_takes_the_plan_centred_and_of_equal_spots_the_first_scanned() {
+        let (w, centred) = wide();
+        assert_eq!(w.fort_origin(), Some(centred));
+        // A tree in the west wall of the yard: a step east or west clears it.
+        let (lo, hi) = fortplan::YARD;
+        let (mut w, centred) = wide();
+        w.plant_tree(centred.offset(lo, 20, 0), true);
+        assert_eq!(w.fort_origin(), Some(centred.offset(-1, 0, 0)));
+        // One in the south wall: a step north or south.
+        let (mut w, centred) = wide();
+        w.plant_tree(centred.offset(12, hi, 0), true);
+        assert_eq!(w.fort_origin(), Some(centred.offset(0, -1, 0)));
+    }
+
+    #[test]
+    fn the_well_is_the_plans_one_well() {
+        let well = World::fort_well_tile(HERE).expect("a well");
+        let found: Vec<Pos> = fortplan::plan()
+            .iter()
+            .flat_map(|ph| ph.parts.iter())
+            .flat_map(|part| part.cells())
+            .filter(|(_, c)| c.furniture == Some(Furniture::Well))
+            .map(|((x, y, z), _)| HERE.offset(x, y, z))
+            .collect();
+        assert_eq!(found, [well]);
+    }
+
+    #[test]
+    fn a_well_takes_water_within_its_reach_and_below_it() {
+        let (r, d) = (crate::WELL_REACH, crate::WELL_DEPTH);
+        let mid = Pos::new(24, 24, 20);
+        let rel = World::fort_well_tile(Pos::new(0, 0, 0)).expect("a well");
+        let at = mid.offset(-rel.x, -rel.y, -rel.z);
+        let fits = |dx: i32, dy: i32, dz: i32| {
+            let air = tile(material::AIR, Shape::Open);
+            let mut w = World::new(Map::new(3, 3, 2, air));
+            let water = tile(material::WATER, Shape::Liquid);
+            w.map.set(mid.offset(dx, dy, dz), water);
+            w.fort_well_fits(at)
+        };
+        for (dx, dy, dz) in [(0, 0, 0), (-r, -r, 0), (r, r, -d)] {
+            assert!(fits(dx, dy, dz), "{dx} {dy} {dz}");
+        }
+        for (dx, dy, dz) in [(r + 1, 0, 0), (0, -r - 1, 0), (0, 0, 1), (0, 0, -d - 1)] {
+            assert!(!fits(dx, dy, dz), "{dx} {dy} {dz}");
+        }
+    }
+
+    #[test]
+    fn a_fit_has_a_well_court_with_water_and_else_a_pump_house_on_a_shore() {
+        let (mut w, centred) = wide();
+        w.map
+            .set(Pos::new(1, 1, HERE.z), tile(material::WATER, Shape::Liquid));
+        let dry = w.fort_fit().expect("fits");
+        assert!(!dry.wet && dry.shore.is_some() && !dry.orders.is_empty());
+        let wet_parts = |f: &FortFit| {
+            let phases = f.phases();
+            phases
+                .iter()
+                .flat_map(|p| &p.parts)
+                .filter(|p| p.wet)
+                .count()
+        };
+        assert_eq!(wet_parts(&dry), 0);
+
+        let well = World::fort_well_tile(centred).expect("a well");
+        let beside = well.offset(1, 0, 0);
+        w.map.set(beside, tile(material::WATER, Shape::Liquid));
+        let wet = w.fort_fit().expect("fits");
+        assert!(wet.wet && wet.shore.is_none() && wet.orders.is_empty());
+        assert!(wet_parts(&wet) > 0);
+    }
+
+    /// A tile to stand a pump house on, and the water beside it.
+    type Shore = ((i32, i32), (i32, i32));
+
+    /// Air, but for the pump, wall and ramp tiles of each spot in a row
+    /// running south from the pump, and water on the side given.
+    fn shores(spots: &[Shore]) -> World {
+        let mut w = World::new(Map::new(3, 3, 1, tile(material::AIR, Shape::Open)));
+        for &((x, y), (wx, wy)) in spots {
+            for k in 0..3 {
+                let floor = tile(material::SOIL, Shape::Floor);
+                w.map.set(Pos::new(x, y + k, 5), floor);
+            }
+            let water = tile(material::WATER, Shape::Liquid);
+            w.map.set(Pos::new(x + wx, y + wy, 5), water);
+        }
+        w
+    }
+
+    #[test]
+    fn the_pump_house_goes_on_the_spot_nearest_the_stair_core() {
+        let east = (1, 0);
+        let spots = [(19, 0), (0, 13), (44, 0), (19, 40)];
+        let mut w = shores(&[
+            (spots[2], east),
+            (spots[0], east),
+            (spots[3], east),
+            (spots[1], (0, -1)),
+        ]);
+        let at = Pos::new(0, 0, 3);
+        for (x, y) in spots {
+            let (p, _, _) = w.shore_spot(at).expect("a spot");
+            assert_eq!(p, Pos::new(x, y, 5));
+            w.map.set(p, tile(material::AIR, Shape::Open));
+        }
+        assert_eq!(w.shore_spot(at), None);
+    }
+
+    #[test]
+    fn a_pump_house_is_ordered_from_the_origin_of_the_fort() {
+        let w = shores(&[((2, 20), (-1, 0))]);
+        let at = Pos::new(3, 5, 3);
+        let (p, cistern, orders) = w.shore_spot(at).expect("a spot");
+        assert_eq!(p, Pos::new(2, 20, 5));
+        assert_eq!(cistern, Pos::new(2, 21, 6));
+        assert_eq!(orders, fortplan::pump_house((-1, 15, 2), (0, 1), (0, 1)));
+    }
+
+    #[test]
+    fn the_pump_house_stays_out_of_the_yard_and_two_tiles_round_it() {
+        // The yard and its margin run from 5 to 40 across and 7 to 42 down.
+        let at = Pos::new(3, 5, 3);
+        for (spot, taken) in [
+            ((4, 20), true),
+            ((5, 20), false),
+            ((40, 20), false),
+            ((41, 20), true),
+            ((20, 6), true),
+            ((20, 7), false),
+            ((20, 42), false),
+            ((20, 43), true),
+        ] {
+            let w = shores(&[(spot, (-1, 0))]);
+            assert_eq!(w.shore_spot(at).is_some(), taken, "{spot:?}");
+        }
+    }
+
+    #[test]
+    fn a_pump_house_needs_bare_ground_under_open_air_beside_open_water() {
+        use material::{AIR, BREW, ICE, SOIL, STONE, WATER};
+        let at = Pos::new(0, 0, 3);
+        let pump = Pos::new(10, 0, 5);
+        let water = pump.offset(-1, 0, 0);
+        let spot = |changes: &[(Pos, crate::Tile)]| {
+            let mut w = shores(&[((10, 0), (-1, 0))]);
+            for &(p, t) in changes {
+                w.map.set(p, t);
+            }
+            w.shore_spot(at).map(|(p, _, _)| p)
+        };
+        let (air, wall) = (tile(AIR, Shape::Open), tile(STONE, Shape::Wall));
+        let liquid = tile(WATER, Shape::Liquid);
+        assert_eq!(spot(&[]), Some(pump));
+        let below = water.offset(0, 0, -1);
+        assert_eq!(spot(&[(water, air), (below, liquid)]), Some(pump));
+        let deeper = water.offset(0, 0, -2);
+        assert_eq!(spot(&[(water, air), (deeper, liquid)]), None);
+        assert_eq!(spot(&[(water, tile(BREW, Shape::Liquid))]), None);
+        assert_eq!(spot(&[(water, tile(WATER, Shape::Floor))]), None);
+        for k in 0..3 {
+            let p = pump.offset(0, k, 0);
+            assert_eq!(spot(&[(p, air)]), None, "no floor at {k}");
+            assert_eq!(spot(&[(p, tile(ICE, Shape::Floor))]), None, "ice at {k}");
+            assert_eq!(spot(&[(p.up(), wall)]), None, "a wall over {k}");
+            assert_eq!(spot(&[(p.up().up(), wall)]), None, "a roof over {k}");
+        }
+        assert_eq!(spot(&[(pump, tile(SOIL, Shape::Wall))]), None);
+    }
+
+    #[test]
+    fn a_pump_house_asks_for_what_is_not_yet_built_or_in_store() {
+        let mut w = planned();
+        let mut fit = fit_at(HERE);
+        fit.shore = Some((HERE, HERE));
+        fit.orders = fortplan::pump_house((0, 0, 0), (1, 0), (0, 1));
+        let needs = |w: &World| {
+            let needs = w.fort_needs(&fit);
+            let has = |what: &str| needs.iter().any(|n| n.contains(what));
+            (has("metal bar"), has("stool"))
+        };
+        let step = |step: Step| {
+            let o = fit.orders.iter().find(|o| o.step == step).expect("a step");
+            fit.abs(o)
+        };
+        assert_eq!(needs(&w), (true, true));
+        w.furniture
+            .insert(step(Step::ScrewPump), Furniture::ScrewPump);
+        assert_eq!(needs(&w), (false, true));
+        w.map
+            .set(step(Step::Floor), tile(material::STONE, Shape::Floor));
+        assert_eq!(needs(&w), (false, false));
+
+        let mut w = planned();
+        w.make_item(HERE, ItemKind::Stool, material::WOOD, 0, None);
+        assert_eq!(needs(&w), (true, false));
+    }
+
+    #[test]
+    fn what_stands_in_a_phases_way_is_counted_by_reason() {
+        let mut w = planned();
+        assert_eq!(w.fort_in_the_way(&fit_at(HERE), 0), Vec::<String>::new());
+        let tree = first_wave_cell(0);
+        w.plant_tree(tree, true);
+        let dug = cells_of(0, |w| w == 0)
+            .into_iter()
+            .find(|c| c.2 < -1)
+            .expect("a cell underground");
+        let dug = HERE.offset(dug.0, dug.1, dug.2);
+        w.map.set(dug, tile(material::WATER, Shape::Liquid));
+
+        let phase = &fortplan::plan()[0];
+        let mut by: BTreeMap<&str, (usize, Pos)> = BTreeMap::new();
+        for part in &phase.parts {
+            for &(p, why) in w.plan_stamp(&part.stamp, part.anchor(HERE)).refused() {
+                by.entry(why).or_insert((0, p)).0 += 1;
+            }
+        }
+        assert!(by.values().any(|&(n, _)| n > 1), "{by:?}");
+        let trees = w.fort_trees(phase, HERE, false).len();
+        assert!(trees > 0);
+        let mut want = vec![format!("{trees} trees on its cells, marked to fell")];
+        want.extend(by.iter().map(|(why, &(n, p))| {
+            let (x, y, z) = (p.x - HERE.x, p.y - HERE.y, p.z - HERE.z);
+            format!("{why} ({n} cells, first at {x},{y},{z})")
+        }));
+        assert_eq!(w.fort_in_the_way(&fit_at(HERE), 0), want);
+    }
+
+    #[test]
+    fn the_first_cell_a_stamp_refuses_is_remembered_with_when_and_where() {
+        let mut w = planned();
+        let dug = cells_of(0, |w| w == 0)
+            .into_iter()
+            .find(|c| c.2 < -1)
+            .expect("a cell underground");
+        let dug = HERE.offset(dug.0, dug.1, dug.2);
+        w.map.set(dug, tile(material::WATER, Shape::Liquid));
+        let phase = &fortplan::plan()[0];
+        let (part, p, why) = phase
+            .parts
+            .iter()
+            .find_map(|part| {
+                let plan = w.plan_stamp(&part.stamp, part.anchor(HERE));
+                let &(p, why) = plan.refused().first()?;
+                Some((part.name.clone(), p, why))
+            })
+            .expect("water is refused");
+        w.tick = 2 * MONTH_TICKS + 5;
+        w.place_fort_wave(phase, 0, HERE, true);
+        let want = format!(
+            "tick {} (month 2): 0 Entry {part}: {why} at {},{},{}",
+            w.tick,
+            p.x - HERE.x,
+            p.y - HERE.y,
+            p.z - HERE.z
+        );
+        assert_eq!(w.fort_run().first_blocker(), Some(want.as_str()));
+        w.tick += 1;
+        w.place_fort_wave(phase, 0, HERE, true);
+        assert_eq!(w.fort_run().first_blocker(), Some(want.as_str()));
+    }
+
+    #[test]
+    fn mechanisms_go_in_with_the_first_wave_and_fields_when_the_digging_is_done() {
+        let phases = fortplan::plan();
+        let extras = |w: &World| -> Vec<Command> {
+            let wanted =
+                |c: &&Command| matches!(c, Command::SetFarm { .. } | Command::PlanMechanism { .. });
+            w.pending.iter().filter(wanted).cloned().collect()
+        };
+        let all = |i: usize| -> Vec<Command> {
+            phases[i].extras.iter().map(|e| e.command(HERE)).collect()
+        };
+        let mut w = planned();
+        w.place_fort_wave(&phases[1], 0, HERE, true);
+        assert_eq!(extras(&w), all(1));
+        w.pending.clear();
+        w.place_fort_wave(&phases[1], 1, HERE, false);
+        assert!(!w.pending.is_empty() && extras(&w).is_empty());
+        w.pending.clear();
+        w.place_fort_wave(&phases[0], 0, HERE, true);
+        assert!(extras(&w).is_empty());
+        w.pending.clear();
+        w.fort.active.push(active(0, 0, 1));
+        w.advance_fort_waves(&fit_at(HERE), [0; 5], false, true);
+        assert_eq!(extras(&w), all(0));
+    }
+
+    #[test]
+    fn a_phase_goes_wave_by_wave_and_says_what_it_left_when_time_ran_out() {
+        let mut w = planned();
+        let fit = fit_at(HERE);
+        w.fort.active.push(active(1, 0, 2));
+        w.tick = 77;
+        w.advance_fort_waves(&fit, [1, 2, 3, 4, 5], true, false);
+        assert_eq!(w.fort_run().current(), Some((1, 1)));
+        assert!(!w.pending.is_empty());
+        assert_eq!((w.fort.done.len(), w.fort.notes.len()), (0, 0));
+        assert_eq!(w.fort.moved, 77);
+        w.advance_fort_waves(&fit, [1, 2, 3, 4, 5], true, false);
+        assert_eq!(w.fort_run().current(), None);
+        assert_eq!(
+            w.fort_run().notes(),
+            ["1 Site: 1 jobs, 2 sites, 3 planned sites, 4 roofs, 5 stockpiles"]
+        );
+        let done = |phase, tick, stuck| Finished { phase, tick, stuck };
+        assert_eq!(w.fort_run().finished(), [done(1, 77, true)]);
+        w.fort.active.push(active(0, 0, 1));
+        w.advance_fort_waves(&fit, [0; 5], false, true);
+        assert_eq!(w.fort_run().finished()[1], done(0, 77, false));
+        assert_eq!(w.fort_run().notes().len(), 1);
+    }
+
+    /// A plan working on the second phase's first wave, at `tick`.
+    fn working(tick: u64) -> World {
+        let mut w = planned();
+        w.fort.active.push(active(1, 0, 2));
+        w.tick = tick;
+        w
+    }
+
+    fn dig(w: &mut World, x: i32) {
+        w.apply(Command::Designate {
+            area: Area::single(Pos::new(x, 0, HERE.z - 1)),
+            order: DigOrder::new(DigKind::Floor),
+        });
+    }
+
+    #[test]
+    fn a_wave_with_nothing_open_moves_on_at_once() {
+        let mut w = working(9 * TIMEOUT + 1);
+        // No wait is owed: something moved this very tick.
+        w.fort.moved = w.tick;
+        w.run_fort_plan();
+        assert_eq!(w.fort_run().current(), Some((1, 1)));
+    }
+
+    #[test]
+    fn a_wave_with_work_open_waits_until_nothing_has_moved_for_a_quarter_year() {
+        let start = 9 * TIMEOUT + 1;
+        let mut w = working(start);
+        dig(&mut w, 0);
+        w.run_fort_plan();
+        assert_eq!(w.fort_run().current(), Some((1, 0)));
+        w.tick = start + TIMEOUT - 1;
+        w.run_fort_plan();
+        assert_eq!(w.fort_run().current(), Some((1, 0)));
+        // More work counts as movement and starts the wait again.
+        dig(&mut w, 1);
+        w.run_fort_plan();
+        let moved = w.tick;
+        w.tick = moved + TIMEOUT - 1;
+        w.run_fort_plan();
+        assert_eq!(w.fort_run().current(), Some((1, 0)));
+        w.tick = moved + TIMEOUT;
+        w.run_fort_plan();
+        assert_eq!(w.fort_run().current(), Some((1, 1)));
+    }
+
+    #[test]
+    fn the_status_line_says_what_the_plan_waits_for() {
+        let mut w = planned();
+        assert_eq!(w.fort_status(), None);
+        w.fort.hold = Some(Hold { phase: 1 });
+        let ramp = tile(material::STONE, Shape::Ramp);
+        for k in 0..3 {
+            w.map.set(HERE.offset(k, k, 0), ramp);
+        }
+        assert_eq!(
+            w.fort_status().as_deref(),
+            Some("1 Site: waiting for 3 slope tiles to be cleared")
+        );
+        w.fort.ramps_gone = Some(0);
+        w.plant_tree(first_wave_cell(1), true);
+        let trees = w.fort_trees(&fortplan::plan()[1], HERE, false).len();
+        assert!(trees > 0);
+        assert_eq!(
+            w.fort_status(),
+            Some(format!("1 Site: waiting for {trees} trees to fall"))
+        );
+        w.fort.hold = None;
+        assert_eq!(w.fort_status(), None);
+        w.fort.active.push(active(1, 0, 2));
+        dig(&mut w, 0);
+        assert_eq!(
+            w.fort_status().as_deref(),
+            Some("1 Site: wave 1 of 2, 1 jobs and 0 sites open")
+        );
+    }
+
+    #[test]
+    fn the_first_phase_clears_the_slopes_of_its_footprint_and_no_others() {
+        let mut w = planned();
+        let edge = fortplan::SIZE - 1;
+        let inside = [(0, 0), (edge, edge)];
+        let outside = [(edge + 1, 0), (0, edge + 1), (edge + 1, edge + 1)];
+        for (x, y) in inside.into_iter().chain(outside) {
+            w.map
+                .set(HERE.offset(x, y, 0), tile(material::STONE, Shape::Ramp));
+        }
+        w.tick = 50;
+        w.place_fort_phase(0);
+        assert_eq!(w.fort_run().ramps(), (2, None));
+        let mut jobs: Vec<Pos> = w.jobs().iter().map(|(_, j)| j.target).collect();
+        jobs.sort();
+        assert_eq!(jobs, inside.map(|(x, y)| HERE.offset(x, y, 0)));
+    }
+
+    #[test]
+    fn a_phase_waits_for_its_slopes_and_gives_up_after_a_quarter_year() {
+        for left in [false, true] {
+            let mut w = planned();
+            let slope = HERE.offset(2, 2, 0);
+            w.map.set(slope, tile(material::STONE, Shape::Ramp));
+            w.tick = 50;
+            w.place_fort_phase(0);
+            let waited = if left { TIMEOUT } else { 100 };
+            w.tick = 50 + waited - 1;
+            w.settle_fort_hold();
+            assert_eq!(w.fort_run().hold(), Some(&Hold { phase: 0 }));
+            assert_eq!(w.fort_run().placed(), 0);
+            w.tick = 50 + waited;
+            if !left {
+                w.map.set(slope, tile(material::SOIL, Shape::Floor));
+            }
+            w.settle_fort_hold();
+            assert_eq!(w.fort_run().ramps(), (1, Some(waited)));
+            let notes: &[&str] = if left { &["ramps: 1 left"] } else { &[] };
+            assert_eq!(w.fort_run().notes(), notes);
+            assert_eq!((w.fort_run().hold(), w.fort_run().placed()), (None, 1));
+            assert_eq!(w.fort_run().current(), Some((0, 0)));
+            assert_eq!(w.fort.active, [active(0, 0, fortplan::plan()[0].waves())]);
+        }
+    }
+
+    /// A plan about to put down `phase`, its slopes long gone.
+    fn holding(phase: u8) -> World {
+        let mut w = planned();
+        w.fort.placed = phase;
+        w.fort.hold = Some(Hold { phase });
+        (w.fort.ramps_since, w.fort.ramps_gone) = (Some(0), Some(0));
+        w
+    }
+
+    #[test]
+    fn a_later_phase_has_its_trees_marked_each_half_month_sixteen_times_then_goes_on() {
+        let tree = first_wave_cell(1);
+        let mut w = holding(1);
+        w.plant_tree(tree, true);
+        w.tick = 1000;
+        for k in 1..=u64::from(TREE_HOLDS) {
+            w.settle_fort_hold();
+            assert!(w.pending.contains(&mark(tree)), "try {k}");
+            assert_eq!(u64::from(w.fort_run().tree_holds()), k);
+            w.pending.clear();
+            // The last try has no half-month of its own: see below.
+            if k == u64::from(TREE_HOLDS) {
+                break;
+            }
+            w.tick += MONTH_TICKS / 2 - 1;
+            w.settle_fort_hold();
+            assert!(w.pending.is_empty(), "too soon after try {k}");
+            assert_eq!(u64::from(w.fort_run().tree_holds()), k);
+            w.tick += 1;
+        }
+        assert_eq!(w.fort_run().placed(), 1);
+        w.tick += 1;
+        w.settle_fort_hold();
+        assert_eq!((w.fort_run().hold(), w.fort_run().placed()), (None, 2));
+        assert_eq!(w.fort_run().tree_holds(), TREE_HOLDS);
+    }
+
+    #[test]
+    fn the_first_phase_and_a_clear_one_go_down_without_waiting() {
+        let mut w = holding(0);
+        w.plant_tree(first_wave_cell(0), true);
+        w.settle_fort_hold();
+        assert_eq!((w.fort_run().placed(), w.fort_run().tree_holds()), (1, 0));
+        let mut w = holding(1);
+        w.settle_fort_hold();
+        assert_eq!((w.fort_run().placed(), w.fort_run().tree_holds()), (2, 0));
+    }
+
+    #[test]
+    fn trees_on_later_waves_are_marked_with_the_first_and_do_not_hold_the_phase() {
+        // The plan's own later waves add no cells, so move a phase's to one.
+        let mut phase = fortplan::plan()[1].clone();
+        for part in &mut phase.parts {
+            part.wave = 1;
+        }
+        let tree = first_wave_cell(1);
+        let mut w = planned();
+        w.plant_tree(tree, true);
+        assert!(w.fort_trees(&phase, HERE, false).is_empty());
+        w.place_fort_wave(&phase, 0, HERE, true);
+        assert!(w.pending.contains(&mark(tree)));
+    }
+
+    #[test]
+    fn a_client_is_told_which_try_is_due_only_when_one_is() {
+        let mut w = planned();
+        w.plant_tree(first_wave_cell(1), true);
+        w.fort.ramps_gone = Some(0);
+        (w.fort.holds, w.fort.retry_at, w.tick) = (3, 100, 100);
+        assert_eq!(w.fort_fell_due(1), Some(4));
+        w.fort.hold = Some(Hold { phase: 1 });
+        assert_eq!(w.fort_fell_due(1), Some(4));
+        w.fort.hold = Some(Hold { phase: 2 });
+        assert_eq!(w.fort_fell_due(1), None, "another phase is held");
+        w.fort.hold = None;
+        w.tick = 99;
+        assert_eq!(w.fort_fell_due(1), None, "not yet");
+        w.tick = 100;
+        w.fort.holds = TREE_HOLDS - 1;
+        assert_eq!(w.fort_fell_due(1), Some(TREE_HOLDS));
+        w.fort.holds = TREE_HOLDS;
+        assert_eq!(w.fort_fell_due(1), None, "given up");
+        w.fort.holds = 0;
+        w.fort.ramps_gone = None;
+        assert_eq!(w.fort_fell_due(1), None, "slopes first");
+    }
+
+    #[test]
+    fn upkeep_is_ordered_every_quarter_month_while_a_phase_is_worked() {
+        let at = HERE;
+        let size = fortplan::SIZE;
+        let marks = Command::MarkTrees {
+            area: Area::new(at.offset(-1, -1, -1), at.offset(size, size, 12)),
+            on: true,
+        };
+        let items = |lo: Pos, hi: Pos| Command::MakeSiteItems {
+            area: Area::new(lo, hi),
+        };
+        let fort = items(
+            at.offset(0, 0, fortplan::BAND_BOTTOM),
+            at.offset(size - 1, size - 1, 3),
+        );
+        // A dig left open keeps the wave from moving on.
+        let run = |tick: u64, fit: FortFit, worked: bool| {
+            let mut w = planned();
+            w.fort.fit = Some(fit);
+            if worked {
+                w.fort.active.push(active(1, 0, 2));
+            } else {
+                w.fort.hold = Some(Hold { phase: 1 });
+            }
+            dig(&mut w, 0);
+            w.fort.seen = w.fort_open_work();
+            (w.tick, w.fort.moved) = (tick, tick);
+            // Slopes left: a held phase orders nothing.
+            w.map.set(HERE, tile(material::STONE, Shape::Ramp));
+            w.run_fort_plan();
+            (w.pending.clone(), w.fort.pump.started)
+        };
+        let due = MONTH_TICKS / 4 * 3;
+        let dry = fit_at(at);
+        assert_eq!(
+            run(due, dry.clone(), true),
+            (vec![marks.clone(), fort.clone()], false)
+        );
+        assert_eq!(run(due + 1, dry.clone(), true), (vec![], false));
+        assert_eq!(run(due, dry, false), (vec![], false));
+
+        let mut shore = fit_at(at);
+        shore.orders = fortplan::pump_house((-3, 2, 0), (1, 0), (0, 1));
+        let house = items(at.offset(-3, 2, 0), at.offset(-2, 3, 1));
+        let first: Vec<Command> = shore
+            .orders
+            .iter()
+            .filter(|o| o.wave == 0)
+            .map(|o| World::pump_command(o, shore.abs(o)))
+            .collect();
+        let (got, started) = run(due, shore.clone(), true);
+        assert_eq!(got, [vec![marks, fort, house], first.clone()].concat());
+        assert!(started);
+        assert_eq!(run(due + 1, shore.clone(), true), (first, true));
+        assert_eq!(run(due, shore, false), (vec![], false));
+    }
+
+    #[test]
+    fn the_pump_house_is_ordered_wave_by_wave_as_the_one_before_is_built() {
+        let mut w = planned();
+        let mut fit = fit_at(HERE);
+        fit.orders = fortplan::pump_house((0, 0, 0), (1, 0), (0, 1));
+        let [pump, wall, ramp] = [(0, 0), (1, 0), (1, 1)].map(|(x, y)| HERE.offset(x, y, 0));
+        let top = wall.up();
+        let one = |p: Pos| Area::single(p);
+        let run = |w: &mut World| {
+            w.run_pump_house(&fit);
+            std::mem::take(&mut w.pending)
+        };
+        assert_eq!(
+            run(&mut w),
+            [
+                Command::PlanWall {
+                    area: one(wall),
+                    material: None
+                },
+                Command::PlanRamp { area: one(ramp) },
+            ]
+        );
+        assert_eq!(run(&mut w), []);
+        w.map.set(wall, tile(material::STONE, Shape::Wall));
+        assert_eq!(run(&mut w), [], "the ramp is not built");
+        w.map.set(ramp, tile(material::STONE, Shape::Ramp));
+        assert_eq!(
+            run(&mut w),
+            [Command::PlanFloor {
+                area: one(top),
+                material: None
+            }]
+        );
+        assert_eq!(run(&mut w), []);
+        w.map.set(top, tile(material::STONE, Shape::Floor));
+        let furnish = |p: Pos, furniture| Command::PlanFurniture {
+            area: one(p),
+            furniture,
+        };
+        assert_eq!(run(&mut w), [furnish(top, Furniture::Cistern)]);
+        assert_eq!(run(&mut w), []);
+        w.furniture.insert(top, Furniture::Cistern);
+        assert_eq!(run(&mut w), [furnish(pump, Furniture::ScrewPump)]);
+        assert_eq!(run(&mut w), []);
+        w.furniture.insert(pump, Furniture::ScrewPump);
+        assert_eq!(run(&mut w), []);
+        assert_eq!(w.fort.pump.wave, 3);
+        w.tick = 100 * TIMEOUT;
+        run(&mut w);
+        assert!(w.fort_run().notes().is_empty(), "it is built");
+    }
+
+    #[test]
+    fn a_pump_house_not_built_in_eighteen_months_is_noted_once() {
+        let mut w = planned();
+        let mut fit = fit_at(HERE);
+        fit.orders = fortplan::pump_house((0, 0, 0), (1, 0), (0, 1));
+        w.fort.notes.push("ramps: 1 left".to_string());
+        let start = 9 * TIMEOUT + 1;
+        w.tick = start;
+        w.run_pump_house(&fit);
+        w.tick = start + 6 * TIMEOUT - 1;
+        w.run_pump_house(&fit);
+        assert_eq!(w.fort_run().notes().len(), 1);
+        for _ in 0..2 {
+            w.tick += 1;
+            w.run_pump_house(&fit);
+            assert_eq!(
+                w.fort_run().notes(),
+                ["ramps: 1 left", "pump house: wave 0 not built"]
+            );
+        }
+    }
 }

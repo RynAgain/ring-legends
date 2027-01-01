@@ -1674,6 +1674,27 @@ mod pinned {
     }
 
     #[test]
+    fn mushroom_trees_stand_only_where_the_grove_noise_of_their_layer_is_over_the_line() {
+        let floors: Vec<Vec<Pos>> = (0..3)
+            .map(|k| (0..48 * 48).map(|i| Pos::new(i % 48, i / 48, k)).collect())
+            .collect();
+        let trees = cave_trees(&floors, 2);
+        for k in 0..3 {
+            assert!(trees.iter().any(|p| p.z == k), "none in layer {k}");
+        }
+        for p in trees {
+            let noise = layered(2, 70 + p.z as u64, p.x as f32, p.y as f32, GROVE_CELL, 2);
+            assert!(noise > GROVE, "{p:?}");
+        }
+        // The noise of this one tile is the line itself.
+        let edge = Pos::new(54_600, 5_621, 0);
+        let noise = layered(2, 70, edge.x as f32, edge.y as f32, GROVE_CELL, 2);
+        assert_eq!(noise, GROVE);
+        assert!(Rng::mixed(hash(2, 62, 0, 0)).chance(CAVERN_TREES[0]));
+        assert!(cave_trees(&[vec![edge]], 2).is_empty());
+    }
+
+    #[test]
     fn cave_animals_scale_with_the_area() {
         let atlas = Atlas::generate(3, 65);
         let (x, y) = (0..65 * 65)
