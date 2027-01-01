@@ -387,6 +387,7 @@ pub(crate) fn setup(
         write_medium: sim::Medium::Scroll,
         choose_workers: false,
         order_metals: Default::default(),
+        order_kinds: Default::default(),
         lever_link: false,
         category: None,
         menu: false,

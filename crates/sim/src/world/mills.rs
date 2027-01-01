@@ -76,8 +76,12 @@ impl World {
                 recipe.input
             };
             shop.held -= recipe.cost;
-            shop.finish_one();
+            let lines = shop.queue.len();
+            let ended = shop.finish_one();
             let cap = shop.kind.machine_cap();
+            if let Some(i) = ended {
+                self.drop_queue_kind(p, lines, i);
+            }
             self.rooms_version += 1;
             if cast {
                 self.draw_cast(p);

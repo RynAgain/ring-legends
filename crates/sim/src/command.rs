@@ -1037,6 +1037,21 @@ pub enum Command {
     },
     /// The citizen the player is stops the work they are at.
     LetGo,
+    /// [`Command::QueueAdd`] naming the exact material to use while there
+    /// is some.
+    QueueAddOf {
+        at: Pos,
+        recipe: u8,
+        count: u16,
+        stuff: MaterialId,
+    },
+    /// [`Command::KeepSet`] that also names the material, 0 for any.
+    KeepSetOf {
+        at: Pos,
+        recipe: u8,
+        keep: u16,
+        stuff: MaterialId,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]

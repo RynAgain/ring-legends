@@ -3110,6 +3110,7 @@ mod tests {
 
     pub(crate) fn test_view() -> View {
         View {
+            order_kinds: Default::default(),
             help: false,
             look_at: None,
             z: 0,
@@ -5089,6 +5090,80 @@ mod tests {
             Action::Shop(at, ShopEdit::QueueAdd(bronze as u8)),
         );
         assert_eq!(sim.world.workshops()[&at].queue[0].recipe, bronze as u8);
+    }
+
+    #[test]
+    fn a_kind_picked_from_the_list_goes_on_the_order_and_its_line() {
+        use sim::material::{OAK, PINE};
+        let mut sim = world_sim();
+        let mut view = test_view();
+        let at = place_shop(&mut sim, WorkshopKind::Carpenter);
+        let beside = sim.world.citizens().iter().next().unwrap().1.pos;
+        sim.world.submit(Command::AddGoods {
+            at: beside,
+            material: OAK,
+            amount: 12,
+        });
+        sim.world.apply_pending();
+        open_shop_page(&mut sim, &mut view, at);
+        let chair = |rows: &[panels::PanelRow]| -> Vec<String> {
+            let row = rows
+                .iter()
+                .find(|r| r.len() > 1 && r[0].1.starts_with("1 wood chair <- "))
+                .expect("a chair row");
+            row.iter().map(|c| c.1.clone()).collect()
+        };
+        let texts = |rows: &[panels::PanelRow]| -> Vec<String> {
+            rows.iter().flatten().map(|c| c.1.clone()).collect()
+        };
+        assert_eq!(&chair(&drawn_rows(&sim, &view))[1..], ["Keep", "any wood"]);
+        let open = Action::Shop(at, ShopEdit::KindList(0));
+        click_action(&mut sim, &mut view, open);
+        let listed = texts(&drawn_rows(&sim, &view));
+        assert!(listed.contains(&"Any (chosen)".to_string()), "{listed:?}");
+        assert!(listed.contains(&"oak 12".to_string()), "{listed:?}");
+        click_action(
+            &mut sim,
+            &mut view,
+            Action::Shop(at, ShopEdit::Kind(0, Some(OAK))),
+        );
+        let rows = drawn_rows(&sim, &view);
+        assert_eq!(&chair(&rows)[1..], ["Keep", "oak"]);
+        assert!(!texts(&rows).contains(&"oak 12".to_string()), "closed");
+        let add = rows
+            .iter()
+            .find(|r| r.len() > 1 && r[0].1.starts_with("1 wood chair <- "))
+            .unwrap();
+        let (queue, keep) = (add[0].0.unwrap(), add[1].0.unwrap());
+        click_action(&mut sim, &mut view, queue);
+        click_action(&mut sim, &mut view, keep);
+        assert_eq!(sim.world.queue_kind(at, 0), Some(OAK));
+        assert_eq!(sim.world.keep_kind(at, 0), Some(OAK));
+        let lines = texts(&drawn_rows(&sim, &view));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("1. 1 wood chair, oak 0/1")),
+            "{lines:?}"
+        );
+        assert!(
+            lines.iter().any(|l| l.contains("chair, oak: have ")),
+            "{lines:?}"
+        );
+        // Another recipe of the bench still says any, and one not in stock
+        // stays listed while chosen.
+        click_action(
+            &mut sim,
+            &mut view,
+            Action::Shop(at, ShopEdit::Kind(1, Some(PINE))),
+        );
+        click_action(&mut sim, &mut view, Action::Shop(at, ShopEdit::KindList(1)));
+        let listed = texts(&drawn_rows(&sim, &view));
+        assert!(
+            listed.contains(&"pine 0 (chosen)".to_string()),
+            "{listed:?}"
+        );
+        assert_eq!(chair(&drawn_rows(&sim, &view))[2], "oak");
     }
 
     #[test]

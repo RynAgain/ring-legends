@@ -648,6 +648,16 @@ pub(crate) enum ShopEdit {
     ChooseWorkers,
     /// The metal the next forge order names, none for any.
     Metal(u8, Option<sim::MaterialId>),
+    /// Shows or hides the kinds the recipe at this index can be made of;
+    /// the page keeps it.
+    KindList(u8),
+    /// The kind its next order names, none for any.
+    Kind(u8, Option<sim::MaterialId>),
+    /// [`ShopEdit::QueueAdd`] naming a kind.
+    QueueAddOf(u8, sim::MaterialId),
+    /// The recipe row's Keep: raises the keep line and names its kind, 0
+    /// for any.
+    KeepOf(u8, sim::MaterialId),
     /// Lets the citizen work there, or takes them off.
     Allow(CitizenId),
     /// Lets the workshop take an ingredient, or stops it.
@@ -725,6 +735,28 @@ pub(crate) fn shop_command(world: &World, at: Pos, edit: ShopEdit) -> Option<Com
                 count: 1,
             }
         }
+        ShopEdit::QueueAddOf(recipe, stuff) => {
+            if usize::from(recipe) >= shop.kind.recipes().len() {
+                return None;
+            }
+            Command::QueueAddOf {
+                at,
+                recipe,
+                count: 1,
+                stuff,
+            }
+        }
+        ShopEdit::KeepOf(recipe, stuff) => {
+            if usize::from(recipe) >= shop.kind.recipes().len() {
+                return None;
+            }
+            Command::KeepSetOf {
+                at,
+                recipe,
+                keep: shop.keep_of(recipe).saturating_add(KEEP_STEP),
+                stuff,
+            }
+        }
         ShopEdit::QueueMore(index) => Command::QueueSetCount {
             at,
             index,
@@ -794,7 +826,11 @@ pub(crate) fn shop_command(world: &World, at: Pos, edit: ShopEdit) -> Option<Com
         },
         ShopEdit::Write(kind, medium) => Command::WriteBook { at, kind, medium },
         ShopEdit::ClearWrites => Command::ClearWrites { at },
-        ShopEdit::NextMedium | ShopEdit::ChooseWorkers | ShopEdit::Metal(..) => return None,
+        ShopEdit::NextMedium
+        | ShopEdit::ChooseWorkers
+        | ShopEdit::Metal(..)
+        | ShopEdit::KindList(_)
+        | ShopEdit::Kind(..) => return None,
     })
 }
 

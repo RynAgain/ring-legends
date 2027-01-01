@@ -819,7 +819,7 @@ fn marked_rows(world: &World, view: &View, at: Pos) -> (Vec<PanelRow>, Vec<usize
         }
         rows.push(heading(&format!("Empty barrels: {}", stock.barrels)));
     }
-    for (row, lacks) in recipe_rows(shop, at, &stock, &view.order_metals) {
+    for (row, lacks) in recipe_rows(shop, at, &stock, view) {
         if lacks {
             short.push(rows.len());
         }
@@ -861,6 +861,7 @@ fn queue_rows(world: &World, shop: &sim::Workshop, at: Pos) -> Vec<PanelRow> {
         .enumerate()
         .map(|(i, line)| {
             let recipe = recipes[usize::from(line.recipe)];
+            let kind = kind_words(world.queue_kind(at, i));
             let wait = world
                 .line_wait(at, line.recipe)
                 .map_or(String::new(), |w| format!(" ({})", wait_text(w)));
@@ -868,7 +869,7 @@ fn queue_rows(world: &World, shop: &sim::Workshop, at: Pos) -> Vec<PanelRow> {
                 (
                     None,
                     format!(
-                        "{}. {} {}/{}{wait}",
+                        "{}. {}{kind} {}/{}{wait}",
                         i + 1,
                         product_text(recipe),
                         line.made,
@@ -883,6 +884,70 @@ fn queue_rows(world: &World, shop: &sim::Workshop, at: Pos) -> Vec<PanelRow> {
             ]
         })
         .collect()
+}
+
+/// The material a line names, as it reads after the product.
+fn kind_words(kind: Option<sim::MaterialId>) -> String {
+    kind.map_or_else(String::new, |m| format!(", {}", render::material_name(m)))
+}
+
+/// The kinds the next orders name, by bench and recipe, and the recipe
+/// whose list of kinds is open.
+#[derive(Default)]
+pub(crate) struct OrderKinds {
+    chosen: std::collections::BTreeMap<(Pos, u8), sim::MaterialId>,
+    open: Option<(Pos, u8)>,
+}
+
+impl OrderKinds {
+    pub(crate) fn take(&mut self, at: Pos, edit: ShopEdit) {
+        match edit {
+            ShopEdit::KindList(base) => {
+                self.open = (self.open != Some((at, base))).then_some((at, base));
+            }
+            ShopEdit::Kind(base, kind) => {
+                match kind {
+                    Some(m) => self.chosen.insert((at, base), m),
+                    None => self.chosen.remove(&(at, base)),
+                };
+                self.open = None;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Any and each kind there is for `recipe`, with its stock, two to a row.
+/// The one chosen stays listed when none is left.
+fn kind_rows(
+    shop: &sim::Workshop,
+    at: Pos,
+    base: u8,
+    input: sim::MaterialId,
+    stock: &BenchStock,
+    chosen: Option<sim::MaterialId>,
+) -> Vec<PanelRow> {
+    let mut kinds: std::collections::BTreeMap<sim::MaterialId, u32> = stock
+        .kinds(input)
+        .filter(|&(m, _)| !shop.refused.contains(&m))
+        .collect();
+    if let Some(m) = chosen {
+        kinds.entry(m).or_default();
+    }
+    let cell = |kind: Option<sim::MaterialId>, words: String| {
+        let mark = if kind == chosen { " (chosen)" } else { "" };
+        (
+            Some(Action::Shop(at, ShopEdit::Kind(base, kind))),
+            format!("{words}{mark}"),
+        )
+    };
+    let mut cells = vec![cell(None, "Any".to_string())];
+    cells.extend(
+        kinds
+            .into_iter()
+            .map(|(m, n)| cell(Some(m), format!("{} {n}", render::material_name(m)))),
+    );
+    cells.chunks(2).map(<[PanelLine]>::to_vec).collect()
 }
 
 /// The keep lines, each with how many are in stock against its target.
@@ -902,8 +967,9 @@ fn keep_rows(world: &World, shop: &sim::Workshop, at: Pos) -> Vec<PanelRow> {
                 .map_or((String::new(), String::new()), |(a, b)| {
                     (a.to_string(), b.to_string())
                 });
+            let kind = kind_words(world.keep_kind(at, k.recipe));
             vec![
-                (None, format!("{name}: have {now}, keep {}", k.keep)),
+                (None, format!("{name}{kind}: have {now}, keep {}", k.keep)),
                 edit(ShopEdit::KeepFewer(k.recipe), "-"),
                 edit(ShopEdit::KeepMore(k.recipe), "+"),
             ]
@@ -912,19 +978,19 @@ fn keep_rows(world: &World, shop: &sim::Workshop, at: Pos) -> Vec<PanelRow> {
 }
 
 /// Every item the bench knows, once each, with cells to queue one or to keep
-/// stock, for a metal one the metal to make it of, and whether its input is
-/// short of one order.
+/// stock, the metal or the kind to make it of, and whether its input is
+/// short of one order. The open list of kinds follows its row.
 fn recipe_rows(
     shop: &sim::Workshop,
     at: Pos,
     stock: &BenchStock,
-    chosen: &std::collections::BTreeMap<usize, sim::MaterialId>,
+    view: &View,
 ) -> Vec<(PanelRow, bool)> {
     let recipes = shop.kind.recipes();
     let metals = shop.kind.order_metals();
     (0..shop.kind.base_recipes())
-        .map(|base| {
-            let metal = chosen.get(&base).copied();
+        .flat_map(|base| {
+            let metal = view.order_metals.get(&base).copied();
             let i = shop.kind.in_metal(base, metal);
             let recipe = recipes[i];
             let from = if recipe.input == sim::material::WATER {
@@ -940,13 +1006,38 @@ fn recipe_rows(
                     label += &format!(" + {}", stock.of(second));
                 }
             }
+            let kinds = sim::takes_kinds(recipe.input);
+            let key = (at, base as u8);
+            let named = view
+                .order_kinds
+                .chosen
+                .get(&key)
+                .copied()
+                .filter(|&m| kinds && sim::material::matches(recipe.input, m));
+            let add = named.map_or(ShopEdit::QueueAdd(i as u8), |m| {
+                ShopEdit::QueueAddOf(i as u8, m)
+            });
+            let keep = if kinds {
+                ShopEdit::KeepOf(i as u8, named.unwrap_or(0))
+            } else {
+                ShopEdit::KeepMore(i as u8)
+            };
             let mut row = vec![
-                (Some(Action::Shop(at, ShopEdit::QueueAdd(i as u8))), label),
-                (
-                    Some(Action::Shop(at, ShopEdit::KeepMore(i as u8))),
-                    "Keep".to_string(),
-                ),
+                (Some(Action::Shop(at, add)), label),
+                (Some(Action::Shop(at, keep)), "Keep".to_string()),
             ];
+            let mut list = Vec::new();
+            if kinds {
+                let word = named.map_or_else(
+                    || format!("any {}", render::material_name(recipe.input)),
+                    |m| render::material_name(m).to_string(),
+                );
+                let open = ShopEdit::KindList(base as u8);
+                row.push((Some(Action::Shop(at, open)), word));
+                if view.order_kinds.open == Some(key) {
+                    list = kind_rows(shop, at, base as u8, recipe.input, stock, named);
+                }
+            }
             if !metals.is_empty() && recipes[base].input == sim::material::METAL {
                 // A click takes the next metal, then any again.
                 let next = match metal {
@@ -959,7 +1050,8 @@ fn recipe_rows(
                     metal.map_or("any metal", render::made_of).to_string(),
                 ));
             }
-            (row, found.is_some_and(|(_, short)| short))
+            let short = found.is_some_and(|(_, short)| short);
+            std::iter::once((row, short)).chain(list.into_iter().map(|r| (r, false)))
         })
         .collect()
 }

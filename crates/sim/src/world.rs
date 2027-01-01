@@ -179,7 +179,7 @@ pub use compost::{
 };
 pub use craft::{
     BenchStock, CRAFT_TRIPS_PER_PASS, Craft, KeepLine, Link, Product, QueueLine, Recipe, Stock,
-    Wait, Workshop, WorkshopKind,
+    Wait, Workshop, WorkshopKind, takes_kinds,
 };
 pub use curses::{
     CORRUPTED_AT, CURSE_PERIOD, CURSED_ONE_IN, Curse, CurseKind, LIFT_CASTS, MANY_CASTERS,
@@ -920,6 +920,8 @@ pub struct World {
     orchard: BTreeMap<Pos, Option<CitizenId>>,
     /// What the citizen the player is carries.
     bag: Option<bag::Bag>,
+    /// The exact materials workshop lines name, by bench.
+    line_kinds: BTreeMap<Pos, craft::LineKinds>,
 }
 
 impl World {
@@ -976,6 +978,7 @@ impl World {
             part_made: BTreeMap::new(),
             orchard: BTreeMap::new(),
             bag: None,
+            line_kinds: BTreeMap::new(),
             housing: Housing::default(),
             roles: roles::starter_roles(),
             next_role: roles::starter_roles().len() as RoleId,
@@ -1519,6 +1522,18 @@ impl World {
             Command::QueueAdd { at, recipe, count } => {
                 self.queue_add(self.bench_of(at), recipe, count)
             }
+            Command::QueueAddOf {
+                at,
+                recipe,
+                count,
+                stuff,
+            } => self.queue_add_of(self.bench_of(at), recipe, count, stuff),
+            Command::KeepSetOf {
+                at,
+                recipe,
+                keep,
+                stuff,
+            } => self.keep_set_of(self.bench_of(at), recipe, keep, stuff),
             Command::QueueRemove { at, index } => self.queue_remove(self.bench_of(at), index),
             Command::QueueMove { at, index, to } => self.queue_move(self.bench_of(at), index, to),
             Command::QueueSetCount { at, index, count } => {
@@ -3483,6 +3498,12 @@ impl World {
         for (&p, feller) in &self.orchard {
             h.pos(p);
             h.write(feller.map_or(u64::MAX, |c| u64::from(c.index())));
+        }
+        for (&p, kinds) in &self.line_kinds {
+            h.pos(p);
+            for word in kinds.hash_words() {
+                h.write(word);
+            }
         }
         for (&p, t) in &self.trees {
             h.pos(p);

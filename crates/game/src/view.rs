@@ -110,6 +110,7 @@ pub(crate) struct View {
     pub(crate) choose_workers: bool,
     /// The metal a forge order will name, none for any.
     pub(crate) order_metals: std::collections::BTreeMap<usize, sim::MaterialId>,
+    pub(crate) order_kinds: pages::OrderKinds,
     /// The next bridge or trap clicked is linked to the lever on the page.
     pub(crate) lever_link: bool,
     /// Category whose tools the toolbar shows.
@@ -632,6 +633,7 @@ impl View {
                         None => self.order_metals.remove(&base),
                     };
                 }
+                self.order_kinds.take(at, edit);
                 if edit == ShopEdit::NextMedium {
                     self.write_medium = match self.write_medium {
                         sim::Medium::Scroll => sim::Medium::Codex,

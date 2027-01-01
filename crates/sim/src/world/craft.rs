@@ -649,6 +649,36 @@ pub struct KeepLine {
     pub keep: u16,
 }
 
+/// The exact materials a bench's lines name. Held apart from the lines, so
+/// older saves read as they are.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(super) struct LineKinds {
+    /// By queue line, 0 for any. Lines past the end name none.
+    queue: Vec<MaterialId>,
+    /// By the recipe of a keep line that names one.
+    keeps: BTreeMap<u8, MaterialId>,
+}
+
+impl LineKinds {
+    pub(super) fn hash_words(&self) -> impl Iterator<Item = u64> + '_ {
+        let queue = self.queue.iter().map(|&m| u64::from(m));
+        let keeps = self.keeps.iter();
+        [self.queue.len() as u64]
+            .into_iter()
+            .chain(queue)
+            .chain(keeps.map(|(&r, &m)| u64::from(r) << 32 | u64::from(m)))
+    }
+}
+
+/// Whether a line of a recipe taking `input` can name which kind of it.
+/// Metal has its own recipes, and a mixed meal takes what there is.
+pub fn takes_kinds(input: MaterialId) -> bool {
+    matches!(
+        input,
+        material::STONE | material::ORE | material::BLOCK | material::WOOD | material::PLANKS
+    )
+}
+
 /// Whether goods of `m` serve a recipe taking `input`: of its class, and
 /// the same material as what the bench already holds (`held_as`, 0 for
 /// nothing).
@@ -909,20 +939,27 @@ impl Workshop {
             .map_or(0, |k| k.keep)
     }
 
-    /// Counts one made unit against the queue line being worked.
-    pub(super) fn finish_one(&mut self) {
+    /// The queue line the bench is working.
+    fn worked_line(&self) -> Option<usize> {
+        self.queue
+            .iter()
+            .position(|l| l.recipe == self.recipe && l.left() > 0)
+    }
+
+    /// Counts one made unit against the queue line being worked, and says
+    /// which line that ended.
+    pub(super) fn finish_one(&mut self) -> Option<usize> {
         self.orders = self.orders.saturating_sub(1);
         if self.from_queue
-            && let Some(i) = self
-                .queue
-                .iter()
-                .position(|l| l.recipe == self.recipe && l.left() > 0)
+            && let Some(i) = self.worked_line()
         {
             self.queue[i].made += 1;
             if self.queue[i].left() == 0 {
                 self.queue.remove(i);
+                return Some(i);
             }
         }
+        None
     }
 
     pub fn links(&self, link: Link) -> &BTreeSet<Pos> {
@@ -1022,6 +1059,14 @@ impl BenchStock {
             .filter(|&(&m, _)| material::matches(input, m))
             .map(|(_, &n)| n)
             .sum()
+    }
+
+    /// Each material that will do for `input`, with its units.
+    pub fn kinds(&self, input: MaterialId) -> impl Iterator<Item = (MaterialId, u32)> + '_ {
+        self.goods
+            .iter()
+            .filter(move |&(&m, _)| material::matches(input, m))
+            .map(|(&m, &n)| (m, n))
     }
 
     /// The units `shop`, whose stock this is, could put into its recipe
@@ -1329,6 +1374,7 @@ impl World {
             self.drop_craft(cid);
         }
         let shop = self.workshops.remove(&at).expect("checked");
+        self.line_kinds.remove(&at);
         for q in shop.kind.footprint(at) {
             if self.furniture.get(&q) == Some(&Furniture::Annex) {
                 self.furniture.remove(&q);
@@ -1370,6 +1416,101 @@ impl World {
         self.pick_jobs();
     }
 
+    /// The exact material queue line `index` of the bench at `at` names.
+    pub fn queue_kind(&self, at: Pos, index: usize) -> Option<MaterialId> {
+        let m = *self.line_kinds.get(&at)?.queue.get(index)?;
+        (m != 0).then_some(m)
+    }
+
+    /// The exact material the keep line of `recipe` names.
+    pub fn keep_kind(&self, at: Pos, recipe: u8) -> Option<MaterialId> {
+        self.line_kinds.get(&at)?.keeps.get(&recipe).copied()
+    }
+
+    /// The exact material the line the bench works names, 0 for any.
+    fn line_kind(&self, at: Pos) -> MaterialId {
+        let shop = &self.workshops[&at];
+        let named = if shop.from_queue {
+            shop.worked_line().and_then(|i| self.queue_kind(at, i))
+        } else {
+            self.keep_kind(at, shop.recipe)
+        };
+        named.unwrap_or(0)
+    }
+
+    /// `stuff` as a line of `recipe` can name it, 0 when it cannot.
+    fn named_kind(&self, at: Pos, recipe: u8, stuff: MaterialId) -> MaterialId {
+        let input = self
+            .workshops
+            .get(&at)
+            .and_then(|w| w.kind.recipes().get(usize::from(recipe)))
+            .map(|r| r.input);
+        match input {
+            Some(input) if takes_kinds(input) && material::matches(input, stuff) => stuff,
+            _ => 0,
+        }
+    }
+
+    /// Changes the names kept for the queue of the bench at `at`, one for
+    /// each of its `lines` before the change.
+    fn edit_queue_kinds(&mut self, at: Pos, lines: usize, edit: impl FnOnce(&mut Vec<MaterialId>)) {
+        let mut kinds = self.line_kinds.remove(&at).unwrap_or_default();
+        kinds.queue.resize(lines, 0);
+        edit(&mut kinds.queue);
+        while kinds.queue.last() == Some(&0) {
+            kinds.queue.pop();
+        }
+        if kinds != LineKinds::default() {
+            self.line_kinds.insert(at, kinds);
+        }
+    }
+
+    /// Forgets the name of a queue line that has gone; `lines` counts it.
+    pub(super) fn drop_queue_kind(&mut self, at: Pos, lines: usize, index: usize) {
+        self.edit_queue_kinds(at, lines, |q| {
+            q.remove(index);
+        });
+    }
+
+    /// Queues as [`World::queue_add`] does, naming the material to use.
+    pub(super) fn queue_add_of(&mut self, at: Pos, recipe: u8, count: u16, stuff: MaterialId) {
+        let named = self.named_kind(at, recipe, stuff);
+        let lines = self.workshops.get(&at).map_or(0, |w| w.queue.len());
+        self.queue_add(at, recipe, count);
+        if named != 0
+            && self
+                .workshops
+                .get(&at)
+                .is_some_and(|w| w.queue.len() > lines)
+        {
+            self.edit_queue_kinds(at, lines + 1, |q| q[lines] = named);
+        }
+    }
+
+    /// Sets a keep line as [`World::keep_set`] does, and what it names;
+    /// 0 is any.
+    pub(super) fn keep_set_of(&mut self, at: Pos, recipe: u8, keep: u16, stuff: MaterialId) {
+        let named = self.named_kind(at, recipe, stuff);
+        self.keep_set(at, recipe, keep);
+        if !self
+            .workshops
+            .get(&at)
+            .is_some_and(|w| w.keep_of(recipe) > 0)
+        {
+            return;
+        }
+        let mut kinds = self.line_kinds.remove(&at).unwrap_or_default();
+        if named == 0 {
+            kinds.keeps.remove(&recipe);
+        } else {
+            kinds.keeps.insert(recipe, named);
+        }
+        if kinds != LineKinds::default() {
+            self.line_kinds.insert(at, kinds);
+        }
+        self.rooms_version += 1;
+    }
+
     /// Puts `count` of recipe `recipe` at the back of the build queue.
     pub(super) fn queue_add(&mut self, at: Pos, recipe: u8, count: u16) {
         let cap = self.orders_cap();
@@ -1392,8 +1533,10 @@ impl World {
         let Some(shop) = self.workshops.get_mut(&at) else {
             return;
         };
-        if index < shop.queue.len() {
+        let lines = shop.queue.len();
+        if index < lines {
             shop.queue.remove(index);
+            self.drop_queue_kind(at, lines, index);
             self.revalidate(at);
         }
     }
@@ -1403,9 +1546,14 @@ impl World {
         let Some(shop) = self.workshops.get_mut(&at) else {
             return;
         };
-        if index < shop.queue.len() && to < shop.queue.len() {
+        let lines = shop.queue.len();
+        if index < lines && to < lines {
             let line = shop.queue.remove(index);
             shop.queue.insert(to, line);
+            self.edit_queue_kinds(at, lines, |q| {
+                let kind = q.remove(index);
+                q.insert(to, kind);
+            });
             self.rooms_version += 1;
         }
     }
@@ -1417,12 +1565,14 @@ impl World {
         let Some(shop) = self.workshops.get_mut(&at) else {
             return;
         };
+        let lines = shop.queue.len();
         let Some(line) = shop.queue.get_mut(index) else {
             return;
         };
         line.count = count.min(cap.max(line.count));
         if line.left() == 0 {
             shop.queue.remove(index);
+            self.drop_queue_kind(at, lines, index);
         }
         self.revalidate(at);
     }
@@ -1430,6 +1580,7 @@ impl World {
     pub(super) fn queue_clear(&mut self, at: Pos) {
         if let Some(shop) = self.workshops.get_mut(&at) {
             shop.queue.clear();
+            self.edit_queue_kinds(at, 0, |_| {});
             self.revalidate(at);
         }
     }
@@ -1446,6 +1597,12 @@ impl World {
         match shop.keeps.iter().position(|k| k.recipe == recipe) {
             Some(i) if keep == 0 => {
                 shop.keeps.remove(i);
+                if let Some(kinds) = self.line_kinds.get_mut(&at) {
+                    kinds.keeps.remove(&recipe);
+                    if *kinds == LineKinds::default() {
+                        self.line_kinds.remove(&at);
+                    }
+                }
             }
             Some(i) => shop.keeps[i].keep = keep,
             None if keep > 0 => shop.keeps.push(KeepLine { recipe, keep }),
@@ -2020,8 +2177,8 @@ impl World {
                 // a fresh one takes a kind that fills it, when one does.
                 let any_kind = woody(input) && !blend;
                 let switching = held > 0 && held_as == 0 && !blend && !any_kind;
-                let wants = self.workshops[&p].want(held_as, switching);
-                let finishing = if switching || (any_kind && held == 0) {
+                let mut wants = self.workshops[&p].want(held_as, switching);
+                let mut finishing = if switching || (any_kind && held == 0) {
                     let off = &self.workshops[&p].refused;
                     self.finishing(limit.as_ref(), region, recipe, off, &supplies)
                 } else {
@@ -2031,6 +2188,28 @@ impl World {
                 if switching && finishing.is_empty() {
                     self.scratch_path = path;
                     continue;
+                }
+                // The kind its line names, while this load can be of it: any
+                // of it for wood, else enough for a whole batch.
+                let named = self.line_kind(p);
+                if named != 0 && !blend && !self.workshops[&p].refuses(named) {
+                    let usable = if any_kind {
+                        self.input_in(limit.as_ref(), region, named, &supplies)
+                    } else if switching {
+                        finishing.contains(&named)
+                    } else if held == 0 {
+                        let off = &self.workshops[&p].refused;
+                        let full = self.finishing(limit.as_ref(), region, recipe, off, &supplies);
+                        full.contains(&named)
+                    } else {
+                        false
+                    };
+                    if usable {
+                        finishing = BTreeSet::from([named]);
+                        if any_kind {
+                            wants = self.workshops[&p].want(0, false);
+                        }
+                    }
                 }
                 let found = self.supply_for(
                     p,
@@ -2375,6 +2554,19 @@ impl World {
                         0
                     };
                     let (wants, fresh) = (shop.want(held_as, false), shop.want(0, true));
+                    // Wood mixes, so each load asks for the named kind again.
+                    let named = Some(self.line_kind(craft.shop)).filter(|&m| {
+                        let here = || self.reach.region(&self.map, craft.shop);
+                        woody(recipe.input)
+                            && !recipe.blend()
+                            && m != 0
+                            && !shop.refuses(m)
+                            && self
+                                .open_piles(here(), limit.as_ref(), move |k| k == m)
+                                .next()
+                                .is_some()
+                    });
+                    let any = shop.want(0, false);
                     // A part wood batch with none of its kind left takes another.
                     let rest = (woody(recipe.input) && !recipe.blend() && held_as != 0)
                         .then(|| shop.want(0, false));
@@ -2385,15 +2577,28 @@ impl World {
                         .and_then(|c| c.burrow)
                         .and_then(|b| self.burrows.get(&b))
                         .map(|b| b.tiles.clone());
+                    let of_named = |m: MaterialId| if named == Some(m) { any.of(m) } else { 0 };
                     // A district's citizens fetch from its own stores first.
-                    let mut found = home.as_ref().and_then(|tiles| {
-                        self.supply_for(
-                            at,
-                            |m| wants.of(m),
-                            |q| ok(q) && tiles.contains(&q),
-                            &mut path,
-                        )
-                    });
+                    let mut found = None;
+                    if named.is_some() {
+                        if let Some(tiles) = &home {
+                            let near = |q| ok(q) && tiles.contains(&q);
+                            found = self.supply_for(at, of_named, near, &mut path);
+                        }
+                        if found.is_none() {
+                            found = self.supply_for(at, of_named, ok, &mut path);
+                        }
+                    }
+                    if found.is_none() {
+                        found = home.as_ref().and_then(|tiles| {
+                            self.supply_for(
+                                at,
+                                |m| wants.of(m),
+                                |q| ok(q) && tiles.contains(&q),
+                                &mut path,
+                            )
+                        });
+                    }
                     if found.is_none() {
                         found = self.supply_for(at, |m| wants.of(m), ok, &mut path);
                     }
@@ -2463,8 +2668,12 @@ impl World {
                     shop.held_as = 0;
                     shop.mix.clear();
                 }
-                shop.finish_one();
+                let lines = shop.queue.len();
+                let ended = shop.finish_one();
                 shop.worker = None;
+                if let Some(i) = ended {
+                    self.drop_queue_kind(craft.shop, lines, i);
+                }
                 self.rooms_version += 1;
                 self.citizens.get_mut(cid).expect("live").craft = None;
                 if recipe.input == material::WATER {
@@ -2707,6 +2916,12 @@ impl World {
                 || !worker
                 || !admitted
             {
+                return Err(p);
+            }
+        }
+        for (&p, kinds) in &self.line_kinds {
+            let lines = self.workshops.get(&p).map(|w| w.queue.len());
+            if lines.is_none_or(|n| kinds.queue.len() > n) {
                 return Err(p);
             }
         }
@@ -4576,6 +4791,196 @@ mod tests {
         w.have = vec![material::DIMCAP];
         assert_eq!(w.of(material::MIRECAP), 3, "mushrooms are one group");
         assert_eq!(w.of(material::MEAT), 4);
+    }
+
+    fn recipe_making(kind: WorkshopKind, item: ItemKind) -> u8 {
+        let recipes = kind.recipes();
+        let found = recipes
+            .iter()
+            .position(|r| r.product == Product::Item(item));
+        found.expect("the bench makes it") as u8
+    }
+
+    /// Steps until `n` of `item` exist, and gives their materials in the
+    /// order they were made.
+    fn made(w: &mut World, item: ItemKind, n: usize) -> Vec<MaterialId> {
+        for _ in 0..4000 {
+            let found: Vec<_> = w
+                .items
+                .iter()
+                .filter(|(_, i)| i.kind == item)
+                .map(|(_, i)| i.material)
+                .collect();
+            if found.len() >= n {
+                return found;
+            }
+            w.step();
+            assert_eq!(w.workshops_consistent(), Ok(()));
+        }
+        panic!("never made {n}");
+    }
+
+    fn first_load(w: &World, c: CitizenId) -> Option<MaterialId> {
+        let craft = w.citizens.get(c).unwrap().craft;
+        craft.and_then(|k| k.fetch).map(|f| f.material)
+    }
+
+    #[test]
+    fn a_stone_order_takes_its_kind_while_a_batch_of_it_is_there() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        shop(&mut w, p, WorkshopKind::Stonecutter);
+        let table = recipe_making(WorkshopKind::Stonecutter, ItemKind::Table);
+        w.drop_goods(at(11, 8), material::STONE, 20);
+        w.drop_goods(at(20, 5), material::GRANITE, 2);
+        crafter(&mut w, 12, 5, 0);
+        w.queue_add_of(p, table, 4, material::GRANITE);
+        let granite = material::GRANITE;
+        assert_eq!(made(&mut w, ItemKind::Table, 1), [granite]);
+        let two = [granite, material::STONE];
+        assert_eq!(made(&mut w, ItemKind::Table, 2), two);
+        w.drop_goods(at(20, 5), granite, 2);
+        let three = [granite, material::STONE, granite];
+        assert_eq!(made(&mut w, ItemKind::Table, 3), three);
+        // One unit fills no table: the bench does not start on it.
+        w.drop_goods(at(20, 5), granite, 1);
+        assert_eq!(made(&mut w, ItemKind::Table, 4)[3], material::STONE);
+        assert_eq!(w.queue_kind(p, 0), None);
+    }
+
+    #[test]
+    fn a_wood_order_takes_its_kind_and_finishes_with_another() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        shop(&mut w, p, WorkshopKind::Carpenter);
+        let bed = recipe_making(WorkshopKind::Carpenter, ItemKind::Bed);
+        w.drop_goods(at(11, 8), material::PINE, 20);
+        w.drop_goods(at(20, 5), material::OAK, 1);
+        let c = crafter(&mut w, 12, 5, 0);
+        w.queue_add_of(p, bed, 2, material::OAK);
+        w.assign_crafts();
+        assert_eq!(first_load(&w, c), Some(material::OAK));
+        // The bed is of the kind its batch started with.
+        assert_eq!(made(&mut w, ItemKind::Bed, 1), [material::OAK]);
+        let both = [material::OAK, material::PINE];
+        assert_eq!(made(&mut w, ItemKind::Bed, 2), both);
+    }
+
+    #[test]
+    fn the_follow_up_load_of_a_wood_batch_asks_for_the_named_kind() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        shop(&mut w, p, WorkshopKind::Carpenter);
+        let bed = recipe_making(WorkshopKind::Carpenter, ItemKind::Bed);
+        // One unit beside the crafter, so the batch takes a second load.
+        w.drop_goods(at(12, 6), material::PINE, 1);
+        w.drop_goods(at(11, 8), material::PINE, 20);
+        let c = crafter(&mut w, 12, 5, 0);
+        w.queue_add_of(p, bed, 1, material::OAK);
+        w.assign_crafts();
+        assert_eq!(first_load(&w, c), Some(material::PINE));
+        // Oak comes in while the first pine is on its way.
+        w.drop_goods(at(20, 5), material::OAK, 5);
+        for _ in 0..200 {
+            if first_load(&w, c) == Some(material::OAK) {
+                break;
+            }
+            w.step();
+        }
+        assert_eq!(first_load(&w, c), Some(material::OAK));
+        assert_eq!(made(&mut w, ItemKind::Bed, 1), [material::PINE]);
+    }
+
+    #[test]
+    fn a_keep_line_takes_its_kind_and_a_refused_one_is_left() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        shop(&mut w, p, WorkshopKind::Carpenter);
+        let chair = recipe_making(WorkshopKind::Carpenter, ItemKind::Chair);
+        w.drop_goods(at(11, 8), material::PINE, 20);
+        w.drop_goods(at(20, 5), material::OAK, 5);
+        let c = crafter(&mut w, 12, 5, 0);
+        w.keep_set_of(p, chair, 1, material::OAK);
+        w.assign_crafts();
+        assert_eq!(first_load(&w, c), Some(material::OAK));
+        w.drop_craft(c);
+        let s = w.workshops.get_mut(&p).unwrap();
+        s.refused.insert(material::OAK);
+        w.assign_crafts();
+        assert_eq!(first_load(&w, c), Some(material::PINE));
+    }
+
+    #[test]
+    fn a_line_keeps_its_kind_through_every_edit() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        shop(&mut w, p, WorkshopKind::Carpenter);
+        let chair = recipe_making(WorkshopKind::Carpenter, ItemKind::Chair);
+        let (oak, pine) = (material::OAK, material::PINE);
+        let kinds = |w: &World| {
+            let lines = w.workshops[&p].queue.len();
+            (0..lines).map(|i| w.queue_kind(p, i)).collect::<Vec<_>>()
+        };
+        w.queue_add(p, chair, 1);
+        w.queue_add_of(p, chair, 2, oak);
+        w.queue_add_of(p, chair, 3, pine);
+        // A stone is no kind of wood.
+        w.queue_add_of(p, chair, 4, material::GRANITE);
+        assert_eq!(kinds(&w), [None, Some(oak), Some(pine), None]);
+        w.queue_move(p, 2, 0);
+        assert_eq!(kinds(&w), [Some(pine), None, Some(oak), None]);
+        w.queue_remove(p, 1);
+        assert_eq!(kinds(&w), [Some(pine), Some(oak), None]);
+        w.queue_set_count(p, 0, 0);
+        assert_eq!(kinds(&w), [Some(oak), None]);
+        // Making the last unit of a line takes its name with it.
+        let s = w.workshops.get_mut(&p).unwrap();
+        (s.from_queue, s.recipe, s.orders) = (true, chair, 1);
+        let lines = s.queue.len();
+        s.queue[0].made = 1;
+        let ended = s.finish_one().expect("the line is done");
+        w.drop_queue_kind(p, lines, ended);
+        assert_eq!(kinds(&w), [None]);
+        w.queue_add_of(p, chair, 1, oak);
+        w.queue_clear(p);
+        w.queue_add(p, chair, 1);
+        assert_eq!(kinds(&w), [None]);
+
+        w.keep_set_of(p, chair, 5, oak);
+        w.keep_set(p, chair, 10);
+        assert_eq!(w.keep_kind(p, chair), Some(oak));
+        w.keep_set(p, chair, 0);
+        w.keep_set(p, chair, 5);
+        assert_eq!(w.keep_kind(p, chair), None);
+        w.keep_set_of(p, chair, 5, oak);
+        w.keep_set_of(p, chair, 10, 0);
+        assert_eq!(w.keep_kind(p, chair), None);
+        w.keep_set_of(p, chair, 5, oak);
+        w.queue_add_of(p, chair, 1, pine);
+        w.drop_workshop(p);
+        assert!(w.line_kinds.is_empty());
+    }
+
+    #[test]
+    fn a_metal_recipe_takes_no_kind_and_old_saves_name_none() {
+        let mut w = testkit::hall();
+        let p = at(10, 5);
+        shop(&mut w, p, WorkshopKind::Forge);
+        let pick = recipe_making(WorkshopKind::Forge, ItemKind::Pick);
+        w.queue_add_of(p, pick, 1, material::IRON_BAR);
+        assert_eq!(w.queue_kind(p, 0), None);
+        let old = World::load_bytes(&w.save_bytes_as(83)).expect("loads");
+        assert_eq!(old.workshops()[&p].queue, w.workshops[&p].queue);
+        assert_eq!(old.queue_kind(p, 0), None);
+        let bench = at(15, 5);
+        shop(&mut w, bench, WorkshopKind::Carpenter);
+        let chair = recipe_making(WorkshopKind::Carpenter, ItemKind::Chair);
+        w.queue_add_of(bench, chair, 1, material::OAK);
+        w.keep_set_of(bench, chair, 5, material::PINE);
+        let back = World::load_bytes(&w.save_bytes()).expect("loads");
+        assert_eq!(back.queue_kind(bench, 0), Some(material::OAK));
+        assert_eq!(back.keep_kind(bench, chair), Some(material::PINE));
+        assert_eq!(back.state_hash(), w.state_hash());
     }
 }
 
