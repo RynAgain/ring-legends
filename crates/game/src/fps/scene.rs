@@ -6,8 +6,11 @@ use sim::{CHUNK, Map, MaterialId, Pos, Shape};
 
 /// Height of one level in tiles, so a corridor is not a crawl space.
 pub const LEVEL: f32 = 1.25;
-/// How high over its bed the top of a full tile of water is.
+/// How high over its bed the top of a full tile of flowing water is.
 pub const BRIM: f32 = LEVEL * 0.8;
+/// How high over its tile's floor a lake lies: level with the shore, but
+/// far enough off the bed that the two do not flicker.
+pub const LAKE: f32 = 0.05;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {

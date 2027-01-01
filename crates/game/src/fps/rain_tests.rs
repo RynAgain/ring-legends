@@ -68,7 +68,7 @@ fn drops_land_on_the_water_and_on_the_ground_round_the_eye() {
             .fold(f32::MAX, f32::min)
     };
     let ground = Z as f32 * LEVEL;
-    assert!((lowest(33.0, 36.0) - ground - 0.8 * LEVEL).abs() < 0.05);
+    assert!((lowest(33.0, 36.0) - ground - LAKE).abs() < 0.05);
     assert!((lowest(28.0, 31.0) - ground).abs() < 0.05);
 }
 

@@ -1,7 +1,7 @@
 //! Rain, storms and snow round the eye: the same drops as over the fort,
 //! falling on the same tiles at the same moments.
 
-use super::scene::{BRIM, LEVEL};
+use super::scene::{BRIM, LAKE, LEVEL};
 use super::view::{Scenery, Session, eye_transform, outdoor_colour, sky_step};
 use crate::Sim;
 use crate::rain::{Life, Quads, Rain, Top, Tops, drops, ring, specks, style, wet};
@@ -34,7 +34,7 @@ pub(super) struct Shower {
 fn surface(world: &World, p: Pos, top: Top) -> f32 {
     let inside = match top.shape {
         Shape::Wall => LEVEL,
-        Shape::Liquid => BRIM,
+        Shape::Liquid => LAKE,
         Shape::Ramp | Shape::Stair => LEVEL / 2.0,
         Shape::Floor | Shape::Open => world
             .flowing_water()

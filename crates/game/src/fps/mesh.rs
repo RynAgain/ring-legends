@@ -2,7 +2,7 @@
 //! out, and light is painted into the corners.
 
 use super::atlas::{Atlas, Over, Tex, uv};
-use super::scene::{BRIM, Cell, Grid, Kind, LEVEL};
+use super::scene::{BRIM, Cell, Grid, Kind, LAKE, LEVEL};
 use crate::render::shapes::{Cube, Part, Stuff, UNIT};
 use crate::render::{Decor, TreeLook, trunk_half};
 use bevy::math::Vec3;
@@ -625,6 +625,11 @@ pub fn jamb(grid: &Grid, p: Pos) -> Vec3 {
     }
 }
 
+/// The water over `p`, a patch of four by four tiles so its ripples run on.
+fn water(p: Pos) -> Tex {
+    Tex::Water((p.x & 3) as u8, (p.y & 3) as u8)
+}
+
 /// A door's slab, standing on the floor with its middle at the origin, and
 /// spanning east to west or north to south.
 pub fn door(atlas: &mut Atlas, grid: &Grid, p: Pos) -> Quads {
@@ -670,14 +675,14 @@ pub fn build(grid: &Grid, atlas: &mut Atlas, (cx, cy, cz): (i32, i32, i32)) -> C
                     Kind::Stair => b.stair(p, m),
                     Kind::Liquid => {
                         b.slab(p, m, true);
-                        b.liquid(p, Tex::Water, BRIM, 0.75);
+                        b.liquid(p, water(p), LAKE, 0.75);
                     }
                     Kind::Open => {}
                 }
                 if !cell.solid() {
                     let deep = |d: u8| f32::from(d) / 7.0 * BRIM;
                     if cell.things.water > 0 {
-                        b.liquid(p, Tex::Water, deep(cell.things.water), 0.7);
+                        b.liquid(p, water(p), deep(cell.things.water), 0.7);
                     }
                     if cell.things.magma > 0 {
                         b.liquid(p, Tex::Magma, deep(cell.things.magma), 1.0);
@@ -727,6 +732,26 @@ mod tests {
         };
         let seen: BTreeSet<_> = (0..TREE_FORMS).map(bark).collect();
         assert_eq!(seen.len(), usize::from(TREE_FORMS));
+    }
+
+    #[test]
+    fn a_lake_lies_level_with_its_shore() {
+        let mut map = sim::Map::new(3, 1, 1, Default::default());
+        for x in 0..3 {
+            let tile = if x == 1 {
+                sim::Tile::new(material::WATER, sim::Shape::Liquid)
+            } else {
+                sim::Tile::new(material::SOIL, sim::Shape::Floor)
+            };
+            map.set(Pos::new(x, 0, 0), tile.with_revealed(true));
+        }
+        let grid = Grid::build(&map, |_| vec![Decor::default(); 3]);
+        let mesh = build(&grid, &mut Atlas::default(), (0, 0, 0));
+        let water = &mesh.layers[Layer::Liquid as usize].positions;
+        assert!(!water.is_empty());
+        for &[_, h, _] in water {
+            assert!((0.01..0.1).contains(&h), "the water lies at {h}");
+        }
     }
 
     #[test]
