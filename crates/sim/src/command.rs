@@ -1069,6 +1069,10 @@ pub enum Command {
         rung: u8,
         days: u8,
     },
+    /// Refuses what the holder of `post` asks for.
+    RefusePostDemand {
+        post: crate::Post,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -1494,6 +1498,19 @@ pub enum Event {
     DemandFailed {
         ask: crate::Ask,
     },
+    /// The holder of a post asked something of the colony.
+    PostDemandMade {
+        post: crate::Post,
+        ask: crate::Ask,
+    },
+    PostDemandMet {
+        post: crate::Post,
+        ask: crate::Ask,
+    },
+    PostDemandFailed {
+        post: crate::Post,
+        ask: crate::Ask,
+    },
     /// A citizen broke the peace. The culprit is not told until solved.
     CrimeCommitted {
         crime: u32,
@@ -1664,6 +1681,12 @@ mod tests {
             (Command::AnswerRingDemand { give: true }, 8),
             (Command::ResetFortPlan, 142),
             (Command::AnswerAllPetitions { accept: true }, 143),
+            (
+                Command::RefusePostDemand {
+                    post: crate::Post::Leader,
+                },
+                156,
+            ),
         ] {
             let bytes = postcard::to_extend(&command, Vec::new()).unwrap();
             let (read, _): (u32, _) = postcard::take_from_bytes(&bytes).unwrap();

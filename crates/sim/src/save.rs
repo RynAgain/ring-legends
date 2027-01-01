@@ -10,7 +10,7 @@ pub(crate) const MAGIC: &[u8; 4] = b"RLSV";
 /// Bump whenever a saved type changes shape, so old saves are refused
 /// instead of misread.
 /// 88: five ranks, saved by position, so the four old ones load as
-/// Settlement, Village, Town and City.
+/// Settlement, Village, Town and City; open demands of posts.
 pub const SAVE_VERSION: u32 = 88;
 /// The oldest save still read; its labor experience counts on the old
 /// curve.
@@ -34,6 +34,8 @@ const PICKS_VERSION: u32 = 85;
 const JUDGE_VERSION: u32 = 86;
 /// The first version that saves elections.
 pub(crate) const ELECTION_VERSION: u32 = 87;
+/// The first version that saves what post holders ask for.
+const POST_DEMAND_VERSION: u32 = 88;
 pub(crate) const HEADER: usize = MAGIC.len() + 4;
 const ATLAS_MAGIC: &[u8; 4] = b"RLWD";
 pub const ATLAS_VERSION: u32 = 25;
@@ -76,6 +78,9 @@ impl World {
     pub(crate) fn save_bytes_as(&self, version: u32) -> Vec<u8> {
         let mut bytes = self.save_bytes();
         bytes[MAGIC.len()..HEADER].copy_from_slice(&version.to_le_bytes());
+        if version < POST_DEMAND_VERSION {
+            assert_eq!(bytes.pop(), Some(0), "no post asks for anything");
+        }
         if version < ELECTION_VERSION {
             assert_eq!(bytes.pop(), Some(0), "no votes were cast");
             assert_eq!(bytes.pop(), Some(0), "no election is set");
@@ -155,6 +160,10 @@ impl World {
         if version < ELECTION_VERSION {
             // No election set, no votes.
             body.to_mut().extend_from_slice(&[0, 0]);
+        }
+        if version < POST_DEMAND_VERSION {
+            // No post asks for anything.
+            body.to_mut().push(0);
         }
         let (mut world, rest): (World, _) =
             postcard::take_from_bytes(&body).map_err(|e| LoadError::Corrupt(e.to_string()))?;

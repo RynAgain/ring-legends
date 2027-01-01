@@ -442,6 +442,8 @@ pub(crate) enum Action {
     TradeAccept,
     /// Refuses the noble's demand, taking what failing costs.
     RefuseDemand,
+    /// Refuses what the holder of a post asks for.
+    RefusePostDemand(sim::Post),
     /// Lets nobles ban exports, or stops them.
     ToggleBans,
     /// Sets an auto fort part to a level.

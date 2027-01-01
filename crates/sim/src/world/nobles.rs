@@ -8,12 +8,15 @@
 use super::mood::ThoughtKind;
 use super::posts::Post;
 use super::{CitizenId, SEASON_TICKS, World, ZoneKind};
+use super::{Furniture, unit_value};
+use crate::LifeStage;
 use crate::{
     Event, FactionId, Happened, Home, ItemKind, MaterialId, PersonId, Purpose, Rng, SettlementId,
     VisitorKind, material as m,
 };
 
 const DEMAND_SALT: u64 = 0x4b1d_9a3c_07e2_5f68;
+const POST_DEMAND_SALT: u64 = 0x2f91_c6d4_7a08_b3e5;
 const NOBLE_SALT: u64 = 0x7c52_e0a1_d396_b84f;
 /// Days a demand waits before it is judged.
 pub const DEMAND_DAYS: u64 = 10;
@@ -212,6 +215,28 @@ pub enum Ask {
     Make { kind: ItemKind, total: u16 },
     /// No export of this good until the deadline.
     NoExport { material: MaterialId },
+    /// This many beds in the colony.
+    Beds { total: u16 },
+    /// This many workshops in the colony.
+    Workshops { total: u16 },
+    /// Free goods worth at least this much in the piles.
+    Goods { worth: u64 },
+}
+
+/// Demands open at once in the colony, guilds apart.
+pub const MOST_DEMANDS: usize = 2;
+/// Trade goods a broker asks for, more for each rank.
+const GOODS_STEP: u64 = 25;
+
+/// What the holder of a post asks for. It stays with the post, whoever
+/// holds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct PostDemand {
+    pub post: Post,
+    pub ask: Ask,
+    /// The ruling realm whose standing is at stake, if any rules here.
+    pub realm: Option<FactionId>,
+    pub deadline: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -265,13 +290,150 @@ impl World {
 
     /// Whether the demand is met now (a ban is met only by the deadline).
     pub fn demand_met(&self, d: &Demand) -> bool {
-        match d.ask {
+        self.met(d.ask)
+    }
+
+    fn met(&self, ask: Ask) -> bool {
+        match ask {
             Ask::Room { kind, tiles } => self
                 .zones
                 .iter()
                 .any(|(_, z)| z.kind == kind && z.area.positions().count() >= usize::from(tiles)),
             Ask::Make { kind, total } => self.items_of(kind) >= u32::from(total),
             Ask::NoExport { .. } => false,
+            Ask::Beds { total } => self.furniture_count(|f| f == Furniture::Bed) >= total,
+            Ask::Workshops { total } => {
+                self.furniture_count(|f| matches!(f, Furniture::Workshop(_))) >= total
+            }
+            Ask::Goods { worth } => self.goods_worth() >= worth,
+        }
+    }
+
+    fn furniture_count(&self, of: impl Fn(Furniture) -> bool) -> u16 {
+        self.furniture.values().filter(|&&f| of(f)).count() as u16
+    }
+
+    fn goods_worth(&self) -> u64 {
+        let stock = self.trade_stock().into_iter();
+        stock.map(|(m, n)| u64::from(n) * unit_value(m)).sum()
+    }
+
+    pub fn post_demands(&self) -> &[PostDemand] {
+        &self.post_demands
+    }
+
+    /// Opens a demand of a post, for tests of the panel that shows it.
+    pub fn post_demand_for_tests(&mut self, post: Post, ask: Ask) {
+        let realm = self.ruling_realm().map(|(_, f)| f);
+        let deadline = self.tick + DEMAND_DAYS * crate::DAY_TICKS;
+        self.post_demands.push(PostDemand {
+            post,
+            ask,
+            realm,
+            deadline,
+        });
+    }
+
+    /// What the post would ask for now: only what its work is about, and
+    /// only from the rank where the post starts to ask.
+    fn post_ask(&self, post: Post) -> Option<Ask> {
+        let from = match post {
+            Post::Leader => Rank::Village,
+            Post::Sheriff | Post::Broker => Rank::Town,
+            Post::Manager | Post::Bookkeeper => Rank::City,
+            Post::Liaison | Post::Noble => return None,
+        };
+        if self.rank < from {
+            return None;
+        }
+        let no_room = |kind| {
+            let tiles = 4;
+            let ask = Ask::Room { kind, tiles };
+            let zoned = (self.zones.iter())
+                .any(|(_, z)| z.kind == kind && z.area.positions().count() >= usize::from(tiles));
+            (!zoned).then_some(ask)
+        };
+        match post {
+            Post::Leader => {
+                let mouths = (self.citizens.iter())
+                    .filter(|&(id, _)| self.stage_of(id) != LifeStage::Baby)
+                    .count() as u16;
+                if self.furniture_count(|f| f == Furniture::Bed) < mouths {
+                    Some(Ask::Beds { total: mouths })
+                } else {
+                    no_room(ZoneKind::Tavern)
+                }
+            }
+            Post::Sheriff => no_room(ZoneKind::Jail),
+            Post::Broker => Some(Ask::Goods {
+                worth: self.goods_worth() + GOODS_STEP * self.rank as u64,
+            }),
+            Post::Manager => Some(Ask::Workshops {
+                total: self.furniture_count(|f| matches!(f, Furniture::Workshop(_))) + 1,
+            }),
+            Post::Bookkeeper => no_room(ZoneKind::Office),
+            Post::Liaison | Post::Noble => None,
+        }
+    }
+
+    /// Each season, after the noble, post holders with a want ask for it
+    /// while there is room for one more demand.
+    pub(super) fn make_post_demands(&mut self) {
+        let mut wants: Vec<(Post, Ask)> = Post::ALL
+            .into_iter()
+            .filter(|&p| self.has_post(p) && self.post_demands.iter().all(|d| d.post != p))
+            .filter_map(|p| Some((p, self.post_ask(p)?)))
+            .collect();
+        let mut rng = Rng::mixed(self.tick ^ POST_DEMAND_SALT);
+        let realm = self.ruling_realm().map(|(_, f)| f);
+        let deadline = self.tick + DEMAND_DAYS * crate::DAY_TICKS;
+        while !wants.is_empty()
+            && usize::from(self.demand.is_some()) + self.post_demands.len() < MOST_DEMANDS
+        {
+            let (post, ask) = wants.swap_remove(rng.range_i32(0, wants.len() as i32) as usize);
+            self.post_demands.push(PostDemand {
+                post,
+                ask,
+                realm,
+                deadline,
+            });
+            self.events.push(Event::PostDemandMade { post, ask });
+        }
+    }
+
+    /// Once a day: each met demand is thanked, each past its deadline
+    /// paid for.
+    pub(super) fn judge_post_demands(&mut self) {
+        for d in self.post_demands.clone() {
+            let ask = d.ask;
+            if self.met(ask) {
+                self.close_post_demand(d, ThoughtKind::DemandMet, DEMAND_MET_STANDING);
+                self.events.push(Event::PostDemandMet { post: d.post, ask });
+            } else if self.tick >= d.deadline {
+                self.fail_post_demand(d);
+            }
+        }
+    }
+
+    pub(super) fn refuse_post_demand(&mut self, post: Post) {
+        if let Some(&d) = self.post_demands.iter().find(|d| d.post == post) {
+            self.fail_post_demand(d);
+        }
+    }
+
+    fn fail_post_demand(&mut self, d: PostDemand) {
+        self.close_post_demand(d, ThoughtKind::DemandFailed, -DEMAND_FAILED_STANDING);
+        self.events.push(Event::PostDemandFailed {
+            post: d.post,
+            ask: d.ask,
+        });
+    }
+
+    fn close_post_demand(&mut self, d: PostDemand, thought: ThoughtKind, standing: i8) {
+        self.post_demands.retain(|o| o.post != d.post);
+        self.post_thinks(d.post, thought);
+        if let Some(realm) = d.realm {
+            self.add_standing(realm, standing);
         }
     }
 
@@ -452,7 +614,10 @@ impl World {
 
     /// Each season a noble with no demand makes one.
     pub(super) fn make_demand(&mut self) {
-        if self.demand.is_some() || !self.has_post(Post::Noble) {
+        if self.demand.is_some()
+            || !self.has_post(Post::Noble)
+            || self.post_demands.len() >= MOST_DEMANDS
+        {
             return;
         }
         let Some((_, realm)) = self.ruling_realm() else {
@@ -529,11 +694,12 @@ impl World {
     }
 
     fn noble_thinks(&mut self, kind: ThoughtKind) {
+        self.post_thinks(Post::Noble, kind);
+    }
+
+    fn post_thinks(&mut self, post: Post, kind: ThoughtKind) {
         let now = self.tick;
-        if let Some(c) = self
-            .holder(Post::Noble)
-            .and_then(|id| self.citizens.get_mut(id))
-        {
+        if let Some(c) = self.holder(post).and_then(|id| self.citizens.get_mut(id)) {
             c.feelings.think(kind, now);
         }
     }
@@ -551,7 +717,7 @@ mod tests {
     use super::*;
     use crate::world::guilds::Guild;
     use crate::world::testkit::{Z, citizen, hall};
-    use crate::{ATLAS_SIZES, Area, Atlas, Command, Furniture, Pos, WorldMap};
+    use crate::{ATLAS_SIZES, Area, Atlas, Command, Pos, WorldMap};
 
     fn zoned(w: &mut World, kind: ZoneKind, x: i32) {
         let at = Pos::new(x, 4, Z);
@@ -660,6 +826,119 @@ mod tests {
             }
         }
         assert!(rooms > 0);
+    }
+
+    /// A village with a leader and a sheriff and no beds, jail or tavern.
+    fn officered(rank: Rank) -> (World, Vec<crate::CitizenId>) {
+        let mut w = realm();
+        let mut ids = vec![w.citizens.iter().next().expect("one").0];
+        ids.extend((1..7).map(|x| citizen(&mut w, x, 0)));
+        w.rank = rank;
+        (w, ids)
+    }
+
+    #[test]
+    fn each_post_asks_only_what_its_work_is_about_from_its_rank() {
+        let (mut w, _) = officered(Rank::Village);
+        assert_eq!(w.post_ask(Post::Leader), Some(Ask::Beds { total: 7 }));
+        assert_eq!(w.post_ask(Post::Sheriff), None);
+        w.rank = Rank::Town;
+        let room = |kind| Some(Ask::Room { kind, tiles: 4 });
+        assert_eq!(w.post_ask(Post::Sheriff), room(ZoneKind::Jail));
+        let goods = Some(Ask::Goods { worth: 50 });
+        assert_eq!(w.post_ask(Post::Broker), goods);
+        assert_eq!(w.post_ask(Post::Manager), None);
+        w.rank = Rank::City;
+        let shop = Some(Ask::Workshops { total: 1 });
+        assert_eq!(w.post_ask(Post::Manager), shop);
+        assert_eq!(w.post_ask(Post::Bookkeeper), room(ZoneKind::Office));
+        assert_eq!(w.post_ask(Post::Liaison), None);
+        for x in 0..7 {
+            w.furniture.insert(Pos::new(x, 6, Z), Furniture::Bed);
+        }
+        assert_eq!(w.post_ask(Post::Leader), room(ZoneKind::Tavern));
+    }
+
+    #[test]
+    fn no_more_than_two_demands_are_open() {
+        let (mut w, ids) = officered(Rank::City);
+        for (post, &id) in Post::ALL.into_iter().zip(&ids) {
+            w.posts[post.code()] = Some(id);
+        }
+        w.make_demand();
+        w.make_post_demands();
+        assert!(w.demand().is_some());
+        assert_eq!(w.post_demands().len(), 1);
+        w.demand = None;
+        w.post_demands.clear();
+        w.make_post_demands();
+        w.make_post_demands();
+        assert_eq!(w.post_demands().len(), MOST_DEMANDS);
+        assert_ne!(w.post_demands()[0].post, w.post_demands()[1].post);
+        w.make_demand();
+        assert!(w.demand().is_none());
+    }
+
+    #[test]
+    fn a_demand_stays_with_the_post_and_failing_it_costs_its_holder() {
+        let (mut w, ids) = officered(Rank::Village);
+        let (_, realm) = w.ruling_realm().expect("a realm rules here");
+        w.posts[Post::Leader.code()] = Some(ids[0]);
+        w.make_post_demands();
+        assert_eq!(w.post_demands()[0].post, Post::Leader);
+        // An election hands it on.
+        w.posts[Post::Leader.code()] = Some(ids[1]);
+        let standing = w.world_map.standing[usize::from(realm)];
+        w.judge_post_demands();
+        assert_eq!(w.post_demands().len(), 1, "not due yet");
+        w.tick = w.post_demands()[0].deadline;
+        w.judge_post_demands();
+        assert!(w.post_demands().is_empty());
+        let after = w.world_map.standing[usize::from(realm)];
+        assert_eq!(after, standing - DEMAND_FAILED_STANDING);
+        let leader = w.citizens.get(ids[1]).expect("leads");
+        assert!(leader.jail.is_none());
+        let thought = |id| {
+            let c = w.citizens.get(id).expect("here");
+            c.feelings
+                .thoughts
+                .iter()
+                .any(|t| t.kind == ThoughtKind::DemandFailed)
+        };
+        assert!(thought(ids[1]) && !thought(ids[0]));
+    }
+
+    #[test]
+    fn a_met_demand_is_thanked_and_open_ones_survive_a_save() {
+        let (mut w, ids) = officered(Rank::Village);
+        w.posts[Post::Leader.code()] = Some(ids[0]);
+        w.make_post_demands();
+        let open = w.post_demands().to_vec();
+        let loaded = World::load_bytes(&w.save_bytes()).expect("loads");
+        assert_eq!(loaded.post_demands(), open);
+        for x in 0..7 {
+            w.furniture.insert(Pos::new(x, 6, Z), Furniture::Bed);
+        }
+        w.judge_post_demands();
+        assert!(w.post_demands().is_empty());
+        let leader = w.citizens.get(ids[0]).expect("leads");
+        assert!(
+            leader
+                .feelings
+                .thoughts
+                .iter()
+                .any(|t| t.kind == ThoughtKind::DemandMet)
+        );
+    }
+
+    #[test]
+    fn a_refused_post_demand_fails_at_once() {
+        let (mut w, ids) = officered(Rank::Village);
+        w.posts[Post::Leader.code()] = Some(ids[0]);
+        w.make_post_demands();
+        w.submit(Command::RefusePostDemand { post: Post::Leader });
+        w.apply_pending();
+        assert!(w.post_demands().is_empty());
     }
 
     #[test]

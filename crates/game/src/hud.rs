@@ -1579,6 +1579,9 @@ pub(crate) fn ask_words(ask: sim::Ask) -> String {
         sim::Ask::NoExport { material } => {
             format!("no export of {}", crate::render::material_name(material))
         }
+        sim::Ask::Beds { total } => format!("{total} beds in the colony"),
+        sim::Ask::Workshops { total } => format!("{total} workshops in the colony"),
+        sim::Ask::Goods { worth } => format!("trade goods worth {worth}"),
     }
 }
 
@@ -1591,6 +1594,31 @@ pub(crate) fn demand_line(world: &World, d: &sim::Demand) -> String {
         ask_words(d.ask),
         if days == 1 { "" } else { "s" }
     )
+}
+
+/// A post holder's demand and the days left to meet it.
+pub(crate) fn post_demand_line(world: &World, d: &sim::PostDemand) -> String {
+    let days = d.deadline.saturating_sub(world.tick()) / sim::DAY_TICKS;
+    format!(
+        "The {} demands {}: {days} day{} left",
+        d.post.name(),
+        ask_words(d.ask),
+        if days == 1 { "" } else { "s" }
+    )
+}
+
+/// What failing a post holder's demand costs.
+pub(crate) fn post_demand_cost(world: &World, d: &sim::PostDemand) -> String {
+    let mut line = format!(
+        "Unmet by the deadline it fails: the {} is insulted",
+        d.post.name()
+    );
+    if let Some(realm) = d.realm {
+        let realm = &world.world_map().factions[usize::from(realm)].name;
+        let loss = sim::DEMAND_FAILED_STANDING;
+        line += &format!(" and standing with {realm} falls by {loss}");
+    }
+    line
 }
 
 /// A guild, its members and what it waits for.

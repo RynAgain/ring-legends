@@ -1004,6 +1004,33 @@ fn news(world: &World, e: &Event) -> Option<(Kind, String, Option<Pos>)> {
             format!("Demand failed: {}", crate::hud::ask_words(ask)),
             None,
         ),
+        Event::PostDemandMade { post, ask } => (
+            Kind::Noble,
+            format!(
+                "The {} demands {}",
+                post.name().to_lowercase(),
+                crate::hud::ask_words(ask)
+            ),
+            None,
+        ),
+        Event::PostDemandMet { post, ask } => (
+            Kind::Noble,
+            format!(
+                "The {}'s demand met: {}",
+                post.name().to_lowercase(),
+                crate::hud::ask_words(ask)
+            ),
+            None,
+        ),
+        Event::PostDemandFailed { post, ask } => (
+            Kind::Noble,
+            format!(
+                "The {}'s demand failed: {}",
+                post.name().to_lowercase(),
+                crate::hud::ask_words(ask)
+            ),
+            None,
+        ),
         Event::CrimeCommitted { kind, at, .. } => (
             Kind::Crime,
             format!("{} done by someone unknown", kind.name()),

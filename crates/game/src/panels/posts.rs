@@ -49,6 +49,7 @@ pub(crate) fn post_page(world: &World, picked: Option<Post>) -> Page {
     let mut blocks = widgets::frame("Posts (4)", vec![widgets::table(&[("", 330.0)], posts)]);
     blocks.extend(election_blocks(world));
     blocks.extend(noble_blocks(world));
+    blocks.extend(post_demand_blocks(world));
     blocks.extend(guild_blocks(world));
     blocks.push(Block::Section(format!("Appoint {}", current.name())));
     blocks.push(Block::Note(current.unlocks().to_string(), Tone::Dim));
@@ -122,6 +123,20 @@ fn noble_blocks(world: &World) -> Vec<Block> {
         world.allows_bans(),
         Action::ToggleBans,
     )]));
+    blocks
+}
+
+/// Each post holder's demand, what failing costs, and a way to refuse.
+fn post_demand_blocks(world: &World) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    for d in world.post_demands() {
+        blocks.push(Block::Note(hud::post_demand_line(world, d), Tone::Warn));
+        blocks.push(Block::Note(hud::post_demand_cost(world, d), Tone::Dim));
+        blocks.push(Block::Line(vec![widgets::button(
+            "Refuse",
+            Action::RefusePostDemand(d.post),
+        )]));
+    }
     blocks
 }
 

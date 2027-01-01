@@ -258,6 +258,7 @@ impl World {
             self.send_noble();
             self.send_visitors();
             self.make_demand();
+            self.make_post_demands();
             self.realms_declare();
             self.send_raid();
             self.send_threats();
@@ -286,6 +287,7 @@ impl World {
         self.live_together(&mut Rng::mixed(self.tick ^ LIFE_SALT));
         self.succeed_rulers();
         self.judge_demand();
+        self.judge_post_demands();
         self.judge_guilds();
     }
 

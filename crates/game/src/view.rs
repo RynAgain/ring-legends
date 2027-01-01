@@ -683,6 +683,7 @@ impl View {
             | Action::TradeClear
             | Action::TradeAccept
             | Action::RefuseDemand
+            | Action::RefusePostDemand(_)
             | Action::ToggleBans
             | Action::AutoLevel(..)
             | Action::AutoPreset(_)
@@ -856,6 +857,7 @@ impl View {
             Action::TradeClear => Some(Command::TradeClear),
             Action::TradeAccept => Some(Command::TradeAccept),
             Action::RefuseDemand => Some(Command::RefuseDemand),
+            Action::RefusePostDemand(post) => Some(Command::RefusePostDemand { post }),
             Action::ToggleBans => Some(Command::AllowBans {
                 on: !world.allows_bans(),
             }),
@@ -1576,6 +1578,7 @@ impl View {
             | Action::Warehouse(..)
             | Action::Farm(..)
             | Action::RefuseDemand
+            | Action::RefusePostDemand(_)
             | Action::ToggleBans
             | Action::AutoLevel(..)
             | Action::AutoPreset(_)

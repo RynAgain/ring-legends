@@ -236,8 +236,8 @@ pub use needs_report::{
     StoreRow, StoreTier, Trend, WaterRow, WorkshopRow,
 };
 pub use nobles::{
-    Ask, DEMAND_DAYS, DEMAND_FAILED_STANDING, DEMAND_MET_STANDING, Demand, Place, Rank, RankStage,
-    STAGES,
+    Ask, DEMAND_DAYS, DEMAND_FAILED_STANDING, DEMAND_MET_STANDING, Demand, MOST_DEMANDS, Place,
+    PostDemand, Rank, RankStage, STAGES,
 };
 pub use perch::{CLIMB_TICKS, FLEE_TREE_STEPS, Perch, TREE_LEVELS, TREE_TOP};
 pub use plants::{
@@ -933,6 +933,8 @@ pub struct World {
     judge: justice::Judge,
     /// When the colony next votes for its leader, and the last result.
     election: election::Election,
+    /// What post holders ask for now.
+    post_demands: Vec<nobles::PostDemand>,
 }
 
 impl World {
@@ -994,6 +996,7 @@ impl World {
             bag: None,
             line_kinds: BTreeMap::new(),
             election: Default::default(),
+            post_demands: Vec::new(),
             housing: Housing::default(),
             roles: roles::starter_roles(),
             next_role: roles::starter_roles().len() as RoleId,
@@ -1392,6 +1395,7 @@ impl World {
             Command::TradeClear => self.trade_clear(),
             Command::TradeAccept => self.trade_accept(),
             Command::RefuseDemand => self.refuse_demand(),
+            Command::RefusePostDemand { post } => self.refuse_post_demand(post),
             Command::AllowBans { on } => self.set_allow_bans(on),
             Command::SetDifficulty { difficulty } => self.set_difficulty(difficulty),
             Command::SetSiegeDig { mode } => self.set_siege_dig(mode),
@@ -3031,6 +3035,9 @@ impl World {
         h.write(self.rank as u64);
         h.write(u64::from(self.allow_bans));
         if let Some(d) = &self.demand {
+            h.write(fingerprint(d));
+        }
+        for d in &self.post_demands {
             h.write(fingerprint(d));
         }
         for g in &self.guilds {

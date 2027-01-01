@@ -6633,6 +6633,27 @@ mod tests {
         );
     }
     #[test]
+    fn a_post_demand_is_shown_with_a_refuse_button_that_sends_its_command() {
+        let mut sim = new_sim(1, AREA);
+        let post = sim::Post::Sheriff;
+        let ask = sim::Ask::Room {
+            kind: sim::ZoneKind::Jail,
+            tiles: 4,
+        };
+        sim.world.post_demand_for_tests(post, ask);
+        let rows: Vec<_> = post_rows(&sim.world, None).into_iter().flatten().collect();
+        assert!(
+            rows.iter()
+                .any(|(_, l)| l.contains("The Sheriff demands a jail of 4 tiles"))
+        );
+        let refuse = Action::RefusePostDemand(post);
+        assert!(rows.iter().any(|(a, _)| *a == Some(refuse)));
+        assert_eq!(
+            test_view().world_command(refuse, &sim.world),
+            Some(Command::RefusePostDemand { post })
+        );
+    }
+    #[test]
     fn the_storyteller_is_reached_by_the_menu_and_its_rows_change_the_world() {
         assert!(
             bar_buttons()
