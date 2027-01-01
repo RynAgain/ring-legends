@@ -36,7 +36,8 @@ Status: built. Every action has a mouse way, including the ones that used to be 
 | A category's tools open | Closes the tools |
 | Any tool but Select | Picks Select |
 | A citizen selected | Clears the selection |
-| Menu screens (new world, site, founding, load) | Same as the screen's Back button |
+| Menu screens (new world, founding, load) | Same as the screen's Back button |
+| Site picker | Zooms out one step, as "Zoom out" and a right-click on the map do; on the whole world, same as Back |
 
 Right-click on the play area does the same as `Esc`.
 

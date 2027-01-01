@@ -404,8 +404,6 @@ pub fn click_map(overlay: &Overlay, size: u32, zoom: &mut Zoom, at: &mut (u32, u
     }
 }
 
-/// Steps back one level; false when already on the whole map, where Back
-/// leaves the screen.
 /// What a layer or filter button does to the lens.
 fn apply_lens(lens: &mut Lens, pick: Pick) {
     match pick {
@@ -415,6 +413,8 @@ fn apply_lens(lens: &mut Lens, pick: Pick) {
     }
 }
 
+/// Steps back one level; false when already on the whole map, where Esc
+/// leaves the screen.
 pub fn go_back(zoom: &mut Zoom, close: &mut bool) -> bool {
     std::mem::take(close) || zoom.0.take().is_some()
 }
@@ -434,6 +434,7 @@ enum Pick {
     Closer,
     Settle,
     Back,
+    ZoomOut,
     Layer(Layer),
     Filter(Filter),
     NextMatch,
@@ -534,6 +535,18 @@ fn open(
         ))
         .add_child(marker)
         .id();
+    let zoom_out = button(&mut commands, "Zoom out", PickButton(Pick::ZoomOut));
+    commands.entity(zoom_out).insert((
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(8.0),
+            right: Val::Px(8.0),
+            padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)),
+            ..default()
+        },
+        ZIndex(10),
+    ));
+    commands.entity(map).add_child(zoom_out);
     let mut presets: Vec<Entity> = AREAS
         .iter()
         .map(|&(name, c)| {
@@ -702,7 +715,12 @@ fn click(
         .and_then(|c| c.normalized)
         .map(|at| at + Vec2::splat(0.5));
     *dragging &= mouse.pressed(MouseButton::Left) && picking.close;
+    // The button lies on the map, so a press on it is not a press on the map.
+    let on_button = buttons
+        .iter()
+        .any(|(hovered, button, _)| button.0 == Pick::ZoomOut && hovered.get());
     if let Some(point) = point {
+        let pressed = pressed && !on_button;
         if pressed && over && picking.close {
             *dragging = true;
         } else if pressed && over {
@@ -735,8 +753,12 @@ fn click(
             chosen_pick = Some(button.0);
         }
     }
+    if over && mouse.just_pressed(MouseButton::Right) {
+        chosen_pick = Some(Pick::ZoomOut);
+    }
     if keyboard.just_pressed(KeyCode::Escape) {
-        chosen_pick = Some(Pick::Back);
+        let zoomed = zoom.0.is_some() || picking.close;
+        chosen_pick = Some(if zoomed { Pick::ZoomOut } else { Pick::Back });
     }
     match chosen_pick {
         Some(Pick::Area(c)) => picking.resize(c),
@@ -777,14 +799,9 @@ fn click(
                 said = Some("");
             }
         }
-        Some(Pick::Back) => {
-            let stepped = go_back(&mut zoom, &mut picking.close);
-            if !stepped {
-                next.set(Screen::Title);
-            }
-            said = Some("");
-        }
-        None => {}
+        Some(Pick::Back) => next.set(Screen::Title),
+        Some(Pick::ZoomOut) if go_back(&mut zoom, &mut picking.close) => said = Some(""),
+        Some(Pick::ZoomOut) | None => {}
     }
     if let Some(said) = said {
         for mut text in &mut status {
@@ -1096,6 +1113,7 @@ fn show(
         let shown = match button.0 {
             Pick::Closer => !picking.close,
             Pick::Settle => picking.close,
+            Pick::ZoomOut => zoom.0.is_some() || picking.close,
             _ => continue,
         };
         node.display = if shown { Display::Flex } else { Display::None };
@@ -1650,29 +1668,124 @@ mod tests {
         }
     }
 
-    #[test]
-    fn back_goes_up_one_step_at_a_time_and_the_buttons_go_down() {
-        let atlas = Atlas::generate(3, 65);
-        let mut app = screen(atlas);
+    fn zoom(app: &App) -> Option<Window> {
+        app.world().resource::<Zoom>().0
+    }
+
+    fn left(app: &App) -> bool {
+        !matches!(
+            app.world().resource::<NextState<Screen>>(),
+            NextState::Unchanged
+        )
+    }
+
+    fn escape(app: &mut App) {
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Escape);
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .reset_all();
+    }
+
+    fn right_click(app: &mut App) {
+        point(app, true, Vec2::splat(0.5));
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Right);
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .reset_all();
+    }
+
+    /// A picker with the marked region open up close.
+    fn up_close() -> App {
+        let mut app = screen(Atlas::generate(3, 65));
         press(&mut app, Pick::Closer);
-        assert!(app.world().resource::<Zoom>().0.is_some());
-        assert!(!picking(&app).close);
         press(&mut app, Pick::Closer);
         assert!(picking(&app).close);
-        press(&mut app, Pick::Back);
-        assert!(!picking(&app).close);
-        assert!(app.world().resource::<Zoom>().0.is_some());
-        press(&mut app, Pick::Back);
-        assert_eq!(app.world().resource::<Zoom>().0, None);
-        assert!(matches!(
-            app.world().resource::<NextState<Screen>>(),
-            NextState::Unchanged
-        ));
-        press(&mut app, Pick::Back);
-        assert!(!matches!(
-            app.world().resource::<NextState<Screen>>(),
-            NextState::Unchanged
-        ));
+        app
+    }
+
+    #[test]
+    fn zoom_out_shows_on_the_land_around_and_up_close_only() {
+        let mut app = screen(Atlas::generate(3, 65));
+        assert!(!shown(&mut app, Pick::ZoomOut));
+        press(&mut app, Pick::Closer);
+        assert!(shown(&mut app, Pick::ZoomOut));
+        press(&mut app, Pick::Closer);
+        assert!(shown(&mut app, Pick::ZoomOut));
+        press(&mut app, Pick::ZoomOut);
+        press(&mut app, Pick::ZoomOut);
+        assert!(!shown(&mut app, Pick::ZoomOut));
+    }
+
+    #[test]
+    fn each_way_out_goes_one_step_and_keeps_the_marker() {
+        let ways: [fn(&mut App); 3] = [|app| press(app, Pick::ZoomOut), right_click, escape];
+        for way in ways {
+            let mut app = up_close();
+            let (at, window) = (picking(&app).at, zoom(&app));
+            way(&mut app);
+            assert!(!picking(&app).close);
+            assert_eq!((zoom(&app), picking(&app).at), (window, at));
+            way(&mut app);
+            assert_eq!((zoom(&app), picking(&app).at), (None, at));
+            assert!(!left(&app));
+        }
+    }
+
+    #[test]
+    fn on_the_whole_world_a_right_click_does_nothing_and_escape_leaves() {
+        let mut app = screen(Atlas::generate(3, 65));
+        let before = picking(&app);
+        right_click(&mut app);
+        assert_eq!((picking(&app), zoom(&app)), (before, None));
+        assert!(!left(&app));
+        escape(&mut app);
+        assert!(left(&app));
+    }
+
+    #[test]
+    fn back_leaves_the_picker_from_every_step() {
+        for steps in 0..3 {
+            let mut app = screen(Atlas::generate(3, 65));
+            for _ in 0..steps {
+                press(&mut app, Pick::Closer);
+            }
+            press(&mut app, Pick::Back);
+            assert!(left(&app), "{steps}");
+        }
+    }
+
+    #[test]
+    fn a_click_on_zoom_out_leaves_the_spot_and_the_square_alone() {
+        let mut app = up_close();
+        let before = picking(&app);
+        let button = app
+            .world_mut()
+            .query::<(Entity, &PickButton)>()
+            .iter(app.world())
+            .find(|(_, b)| b.0 == Pick::ZoomOut)
+            .unwrap()
+            .0;
+        for step in 0..2 {
+            // The cursor is over the map and the button at once.
+            point(&mut app, true, Vec2::new(0.9, 0.05));
+            app.world_mut().entity_mut(button).insert(Hovered(true));
+            mouse(&mut app, true);
+            app.world_mut().entity_mut(button).insert(Hovered(false));
+            mouse(&mut app, false);
+            assert_eq!(zoom(&app).is_some(), step == 0);
+            let now = picking(&app);
+            assert_eq!(
+                (now.at, now.corner, now.moved, now.close),
+                (before.at, before.corner, before.moved, false),
+                "{step}"
+            );
+        }
     }
 
     #[test]

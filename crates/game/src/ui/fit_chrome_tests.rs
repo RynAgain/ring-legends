@@ -378,6 +378,14 @@ fn form_width(window: Vec2, percent: f32, preview: bool) -> f32 {
     screen::regions(window / scale, preview).form.w
 }
 
+/// How wide a menu screen's picture is at `percent`.
+fn picture_width(window: Vec2, percent: f32) -> f32 {
+    let scale = screen::fit_scale(window, percent / 100.0);
+    screen::regions(window / scale, true)
+        .preview
+        .map_or(0.0, |p| p.w)
+}
+
 fn screen_windows() -> Vec<(String, Vec2, f32)> {
     let mut all = Vec::new();
     for (w, h) in [(1280.0, 720.0), (1600.0, 900.0), (1920.0, 1080.0)] {
@@ -439,6 +447,11 @@ fn the_menu_screens_fit_their_forms_and_footers_at_every_size() {
                     + 8.0
                     + menu_button("Random"),
                 beside,
+            ),
+            (
+                "site zoom out, in the corner of the map",
+                menu_button("Zoom out") + 2.0 * 8.0,
+                picture_width(window, percent),
             ),
             (
                 "site and new world buttons",
