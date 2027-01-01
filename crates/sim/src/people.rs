@@ -1457,11 +1457,12 @@ impl Register {
         seat: SettlementId,
         named: Option<PersonId>,
     ) -> Option<PersonId> {
-        self.heir_not(law, old, faction, seat, named, &[])
+        self.heir_not(law, old, faction, seat, named, &[], false)
     }
 
     /// As [`Register::heir`], but never one of `ruling`: nobody rules two
     /// realms, so a named heir who has since taken another seat is passed over.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn heir_not(
         &self,
         law: SuccessionLaw,
@@ -1470,6 +1471,7 @@ impl Register {
         seat: SettlementId,
         named: Option<PersonId>,
         ruling: &[PersonId],
+        colony_kin: bool,
     ) -> Option<PersonId> {
         let mut adults = self.seat_adults(seat);
         adults.retain(|c| !ruling.contains(c));
@@ -1479,7 +1481,7 @@ impl Register {
             p.alive()
                 && *c != old
                 && !ruling.contains(c)
-                && p.allegiance != Allegiance::Colony
+                && (colony_kin || p.allegiance != Allegiance::Colony)
                 && p.stage(year) >= LifeStage::Adult
         };
         let eldest = |mut kin: Vec<PersonId>| {
@@ -1489,8 +1491,10 @@ impl Register {
         let oldest = adults.first().copied();
         match law {
             SuccessionLaw::Bloodline => {
-                let in_faction =
-                    |c: &PersonId| self.get(*c).allegiance == Allegiance::Faction(faction);
+                let in_faction = |c: &PersonId| {
+                    let of = self.get(*c).allegiance;
+                    of == Allegiance::Faction(faction) || (colony_kin && of == Allegiance::Colony)
+                };
                 let kids: Vec<_> = self.children(old).filter(in_faction).collect();
                 let siblings: Vec<_> = self
                     .get(old)

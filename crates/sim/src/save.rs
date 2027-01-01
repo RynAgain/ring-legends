@@ -13,7 +13,8 @@ pub(crate) const MAGIC: &[u8; 4] = b"RLSV";
 /// Settlement, Village, Town and City; open demands of posts.
 /// 89: forced weather and the debug mark, last in the world.
 /// 90: the dead without a grave; the debug mark once more after the world.
-pub const SAVE_VERSION: u32 = 90;
+/// 91: the realm whose capital the colony is.
+pub const SAVE_VERSION: u32 = 91;
 /// The oldest save still read; its labor experience counts on the old
 /// curve.
 pub(crate) const OLD_CURVE_VERSION: u32 = 74;
@@ -43,6 +44,8 @@ const DEBUG_VERSION: u32 = 89;
 /// The first version that saves the dead without a grave, and writes the
 /// debug mark again behind the world, so that it stays the last byte.
 const REMAINS_VERSION: u32 = 90;
+/// The first version that saves the realm whose ruler lives in the colony.
+const RULER_VERSION: u32 = 91;
 pub(crate) const HEADER: usize = MAGIC.len() + 4;
 const ATLAS_MAGIC: &[u8; 4] = b"RLWD";
 pub const ATLAS_VERSION: u32 = 25;
@@ -96,8 +99,15 @@ impl World {
     pub(crate) fn save_bytes_as(&self, version: u32) -> Vec<u8> {
         let mut bytes = self.save_bytes();
         bytes[MAGIC.len()..HEADER].copy_from_slice(&version.to_le_bytes());
+        if version < RULER_VERSION {
+            let mark = bytes.pop().expect("the mark's copy");
+            assert_eq!(bytes.pop(), Some(0), "no ruler lives here");
+            // 89 wrote the mark only as the world's last field; 90 twice.
+            if version == REMAINS_VERSION {
+                bytes.push(mark);
+            }
+        }
         if version < REMAINS_VERSION {
-            bytes.pop();
             assert_eq!(bytes.pop(), Some(0), "nobody lies unburied");
         }
         if version < DEBUG_VERSION {
@@ -195,11 +205,16 @@ impl World {
             // No forced weather, no debug action used.
             body.to_mut().extend_from_slice(&[0, 0]);
         }
+        if version >= REMAINS_VERSION && body.len() > 1 {
+            body = body[..body.len() - 1].to_vec().into();
+        }
         if version < REMAINS_VERSION {
             // Nobody lies without a grave.
             body.to_mut().push(0);
-        } else if body.len() > 1 {
-            body = body[..body.len() - 1].to_vec().into();
+        }
+        if version < RULER_VERSION {
+            // No ruler lives here.
+            body.to_mut().push(0);
         }
         let (mut world, rest): (World, _) =
             postcard::take_from_bytes(&body).map_err(|e| LoadError::Corrupt(e.to_string()))?;

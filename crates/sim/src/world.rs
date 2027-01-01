@@ -25,6 +25,7 @@ mod climb;
 mod clothes;
 mod colony;
 mod compost;
+mod court;
 mod craft;
 mod curses;
 mod debug;
@@ -179,6 +180,7 @@ pub use compost::{
     Bin, COMPOST_TICKS, COMPOST_TRIPS_PER_PASS, Compost, CompostKind, FERTILIZED_TICKS,
     SPREAD_TICKS, Scraps,
 };
+pub use court::CourtNeed;
 pub use craft::{
     BenchStock, CRAFT_TRIPS_PER_PASS, Craft, KeepLine, Link, Product, QueueLine, Recipe, Stock,
     Wait, Workshop, WorkshopKind, takes_kinds,
@@ -945,6 +947,8 @@ pub struct World {
     debug: debug::DebugState,
     /// The dead without a grave; see [`tombs`].
     remains: BTreeMap<PersonId, tombs::Remains>,
+    /// The realm whose ruler has made the colony their capital.
+    capital_of: Option<crate::FactionId>,
 }
 
 impl World {
@@ -1009,6 +1013,7 @@ impl World {
             post_demands: Vec::new(),
             debug: Default::default(),
             remains: BTreeMap::new(),
+            capital_of: None,
             housing: Housing::default(),
             roles: roles::starter_roles(),
             next_role: roles::starter_roles().len() as RoleId,
@@ -2842,6 +2847,7 @@ impl World {
                 Purpose::Envoy => u64::MAX - 1,
                 Purpose::Caravan => u64::MAX - 2,
                 Purpose::Noble => u64::MAX - 3,
+                Purpose::Ruler => u64::MAX - 4,
                 Purpose::Visitor(kind) => (1 << 41) + kind as u64,
                 Purpose::Mission(kind) => (1 << 43) + kind as u64,
             });

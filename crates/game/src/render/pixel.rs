@@ -486,6 +486,7 @@ pub fn zone_color(kind: ZoneKind) -> Rgb {
         ZoneKind::Barracks => [150, 100, 60],
         ZoneKind::ArcheryRange => [90, 150, 80],
         ZoneKind::Warehouse => [190, 160, 110],
+        ZoneKind::ThroneRoom => [170, 60, 150],
     }
 }
 

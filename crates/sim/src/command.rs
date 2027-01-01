@@ -1473,6 +1473,10 @@ pub enum Event {
     NobleArrived {
         citizen: CitizenId,
     },
+    /// The ruler of the realm came to live in the colony.
+    MonarchArrived {
+        citizen: CitizenId,
+    },
     /// Skilled citizens of a labor formed a guild.
     GuildFormed {
         labor: u8,

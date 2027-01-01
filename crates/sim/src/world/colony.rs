@@ -274,6 +274,7 @@ impl World {
             self.send_migrants();
             self.send_defectors();
             self.send_caravans();
+            self.send_first_ruler();
             self.send_noble();
             self.send_visitors();
             self.make_demand();
@@ -305,6 +306,7 @@ impl World {
         }
         self.live_together(&mut Rng::mixed(self.tick ^ LIFE_SALT));
         self.succeed_rulers();
+        self.seat_ruler();
         self.judge_demand();
         self.judge_post_demands();
         self.judge_guilds();

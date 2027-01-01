@@ -1049,6 +1049,7 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             (ZoneKind::Barracks, _) => ", barracks",
             (ZoneKind::ArcheryRange, _) => ", archery range",
             (ZoneKind::Warehouse, _) => ", warehouse",
+            (ZoneKind::ThroneRoom, _) => ", throne room",
         };
         if zone.kind == ZoneKind::Library {
             s += &format!(" (value {})", world.library_value(zone_id));
@@ -1504,6 +1505,14 @@ fn party_lines(world: &World) -> Vec<String> {
                         format!("to {town}: {}", kind.name().to_lowercase())
                     },
                 ),
+                sim::Purpose::Ruler => (
+                    "Monarch",
+                    if p.homeward {
+                        format!("going home to {town}")
+                    } else {
+                        format!("from {town}")
+                    },
+                ),
                 sim::Purpose::Noble => (
                     "Noble",
                     if p.homeward {
@@ -1587,7 +1596,40 @@ pub(crate) fn room_word(kind: sim::ZoneKind) -> &'static str {
         sim::ZoneKind::Barracks => "barracks",
         sim::ZoneKind::ArcheryRange => "archery range",
         sim::ZoneKind::Warehouse => "warehouse",
+        sim::ZoneKind::ThroneRoom => "throne room",
     }
+}
+
+/// What a capital is to its realm, or what its ruler waits for.
+pub(crate) fn court_line(world: &World) -> Option<String> {
+    let map = world.world_map();
+    if let Some(realm) = world.capital_of() {
+        let realm = &map.factions[usize::from(realm)];
+        let mut line = format!("Capital of {}", realm.name);
+        if let Some(&seat) = realm.towns.first() {
+            let town = &map.settlements[usize::from(seat)].name;
+            line += &format!("; {town} is held by a steward");
+        }
+        return Some(line);
+    }
+    if world.rank() < sim::Rank::Capital {
+        return None;
+    }
+    let Some(realm) = world.ruled_by() else {
+        return Some("A free capital: the elected leader is its head".to_string());
+    };
+    if map.declared(realm) {
+        return None;
+    }
+    let needs: Vec<&str> = world.court_needs().iter().map(|n| n.text()).collect();
+    Some(if needs.is_empty() {
+        format!(
+            "The monarch of {} is expected",
+            map.factions[usize::from(realm)].name
+        )
+    } else {
+        format!("The monarch will not come without: {}", needs.join(", "))
+    })
 }
 
 /// When the colony next votes for its leader.
@@ -1608,6 +1650,7 @@ pub(crate) fn ask_words(ask: sim::Ask) -> String {
         sim::Ask::Beds { total } => format!("{total} beds in the colony"),
         sim::Ask::Workshops { total } => format!("{total} workshops in the colony"),
         sim::Ask::Goods { worth } => format!("trade goods worth {worth}"),
+        sim::Ask::Court(need) => need.text().to_string(),
     }
 }
 
@@ -1616,7 +1659,7 @@ pub(crate) fn demand_line(world: &World, d: &sim::Demand) -> String {
     let days = d.deadline.saturating_sub(world.tick()) / sim::DAY_TICKS;
     format!(
         "The {} demands {}: {days} day{} left",
-        world.rank().title(),
+        world.noble_title(),
         ask_words(d.ask),
         if days == 1 { "" } else { "s" }
     )
@@ -1693,7 +1736,7 @@ pub(crate) fn demand_cost(world: &World, d: &sim::Demand) -> String {
     };
     format!(
         "{how}: the {} is insulted and standing with {realm} falls by {}",
-        world.rank().title(),
+        world.noble_title(),
         sim::DEMAND_FAILED_STANDING
     )
 }

@@ -224,6 +224,7 @@ impl Tool {
             Tool::Zone(Some(ZoneKind::Barracks)) => "Zone: barracks",
             Tool::Zone(Some(ZoneKind::ArcheryRange)) => "Zone: archery range",
             Tool::Zone(Some(ZoneKind::Warehouse)) => "Zone: warehouse",
+            Tool::Zone(Some(ZoneKind::ThroneRoom)) => "Zone: throne room",
             Tool::Zone(None) => "Clear zone",
             Tool::Fell(true) => "Fell trees",
             Tool::Fell(false) => "Unmark trees",
@@ -284,7 +285,8 @@ impl Tool {
             Some(ZoneKind::Armory) => Some(ZoneKind::Barracks),
             Some(ZoneKind::Barracks) => Some(ZoneKind::ArcheryRange),
             Some(ZoneKind::ArcheryRange) => Some(ZoneKind::Warehouse),
-            Some(ZoneKind::Warehouse) => None,
+            Some(ZoneKind::Warehouse) => Some(ZoneKind::ThroneRoom),
+            Some(ZoneKind::ThroneRoom) => None,
             None => Some(ZoneKind::Bedroom),
         }
     }
@@ -370,6 +372,7 @@ pub(crate) const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Zone(Some(ZoneKind::Barracks)), "Barracks"),
             (Tool::Zone(Some(ZoneKind::ArcheryRange)), "Archery range"),
             (Tool::Zone(Some(ZoneKind::Warehouse)), "Warehouse"),
+            (Tool::Zone(Some(ZoneKind::ThroneRoom)), "Throne room"),
             (Tool::Zone(None), "Clear zone"),
             (Tool::Farm(true), "Farm plot"),
             (Tool::Farm(false), "Clear farm plot"),

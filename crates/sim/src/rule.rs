@@ -18,6 +18,16 @@ pub struct Succeeded {
 /// Seats the heir of every faction whose ruler is no longer living, and
 /// writes it in the history. A faction with no heir keeps looking.
 pub(crate) fn succeed(people: &mut Register, factions: &mut [Faction]) -> Vec<Succeeded> {
+    succeed_at(people, factions, None)
+}
+
+/// [`succeed`] with the colony as the seat of the realm `capital`, where
+/// kin born there may be the heir too.
+pub(crate) fn succeed_at(
+    people: &mut Register,
+    factions: &mut [Faction],
+    capital: Option<FactionId>,
+) -> Vec<Succeeded> {
     let mut done = Vec::new();
     let mut ruling: Vec<PersonId> = factions.iter().filter_map(|f| f.ruler).collect();
     for (f, faction) in factions.iter_mut().enumerate() {
@@ -59,6 +69,7 @@ pub(crate) fn succeed(people: &mut Register, factions: &mut [Faction]) -> Vec<Su
                         seat,
                         faction.named_heir,
                         &ruling,
+                        capital == Some(faction_id),
                     ) else {
                         note_ring_lost(people, faction_id, old, Some(seat));
                         continue;

@@ -7,7 +7,7 @@
 
 use super::mood::ThoughtKind;
 use super::posts::Post;
-use super::{CitizenId, SEASON_TICKS, World, ZoneKind};
+use super::{CitizenId, CourtNeed, SEASON_TICKS, World, ZoneKind};
 use super::{Furniture, unit_value};
 use crate::LifeStage;
 use crate::{
@@ -24,6 +24,8 @@ pub const DEMAND_DAYS: u64 = 10;
 /// when it is met.
 pub const DEMAND_FAILED_STANDING: i8 = 4;
 pub const DEMAND_MET_STANDING: i8 = 2;
+/// Tiles a ruler asks of a room beyond what a noble of the rank does.
+const RULER_EXTRA_TILES: u16 = 8;
 /// Goods a noble may ban the export of.
 const BANNABLE: [MaterialId; 5] = [m::WOOD, m::STONE, m::METAL, m::CLOTH, m::LEATHER];
 
@@ -221,6 +223,8 @@ pub enum Ask {
     Workshops { total: u16 },
     /// Free goods worth at least this much in the piles.
     Goods { worth: u64 },
+    /// A room or seat of the court the ruler has lost.
+    Court(CourtNeed),
 }
 
 /// Demands open at once in the colony, guilds apart.
@@ -306,6 +310,7 @@ impl World {
                 self.furniture_count(|f| matches!(f, Furniture::Workshop(_))) >= total
             }
             Ask::Goods { worth } => self.goods_worth() >= worth,
+            Ask::Court(need) => !self.court_needs().contains(&need),
         }
     }
 
@@ -511,6 +516,7 @@ impl World {
     pub(super) fn send_noble(&mut self) {
         if self.rank < Rank::Village
             || self.has_post(Post::Noble)
+            || self.capital_of.is_some()
             || self.lost
             || self.citizens.is_empty()
             || self.under_raid()
@@ -518,7 +524,7 @@ impl World {
                 .world_map
                 .parties
                 .iter()
-                .any(|p| p.purpose == Purpose::Noble)
+                .any(|p| matches!(p.purpose, Purpose::Noble | Purpose::Ruler))
         {
             return;
         }
@@ -548,7 +554,7 @@ impl World {
         self.set_out(Purpose::Noble, members, town, route);
     }
 
-    fn route_from(&self, town: SettlementId) -> Option<Vec<(u32, u32)>> {
+    pub(super) fn route_from(&self, town: SettlementId) -> Option<Vec<(u32, u32)>> {
         let t = &self.world_map.settlements[usize::from(town)];
         let route = self.world_map.route((t.x, t.y), self.world_map.site)?;
         (route.len() >= 2).then_some(route)
@@ -556,7 +562,7 @@ impl World {
 
     /// The attendants this stage gives the noble: their own first, then
     /// others of the ruling town.
-    fn household_of(&self, town: SettlementId, noble: PersonId) -> Vec<PersonId> {
+    pub(super) fn household_of(&self, town: SettlementId, noble: PersonId) -> Vec<PersonId> {
         let want = usize::from(self.rank.stage().household);
         let rulers = crate::rule::rulers(&self.world_map.factions);
         let own = (self.people.get(noble).partner.into_iter()).chain(self.people.children(noble));
@@ -600,26 +606,12 @@ impl World {
         self.set_out(Purpose::Visitor(kind), members, town, route);
     }
 
-    /// The noble walks in and takes the post.
+    /// The noble walks in and takes the post, unless the ruler has come
+    /// to live here meanwhile.
     pub(super) fn noble_arrives(&mut self, party: &crate::Party, at: crate::Pos) {
-        let mut alone = party.clone();
-        let household = alone.members.split_off(1);
-        self.welcome_party(&alone, at);
-        if !household.is_empty() {
-            let mut guests = party.clone();
-            guests.id = self.world_map.next_party;
-            self.world_map.next_party += 1;
-            guests.members = household;
-            guests.purpose = Purpose::Visitor(VisitorKind::Household);
-            self.begin_stay(guests, VisitorKind::Household, at);
-        }
-        let person = party.members[0];
-        let found = self
-            .citizens
-            .iter()
-            .find(|(_, c)| c.person == Some(person))
-            .map(|(id, _)| id);
-        if let Some(citizen) = found {
+        if let Some(citizen) = self.arrive_with_household(party, at)
+            && self.capital_of.is_none()
+        {
             self.posts[Post::Noble.code()] = Some(citizen);
             self.events.push(Event::NobleArrived { citizen });
         }
@@ -633,10 +625,18 @@ impl World {
         {
             return;
         }
-        let Some((_, realm)) = self.ruling_realm() else {
+        let ruler = self.noble().is_some() && self.noble() == self.resident_ruler();
+        let home = self.capital_of.filter(|_| ruler);
+        let Some(realm) = home.or_else(|| self.ruled_by()) else {
             return;
         };
         if self.world_map.declared(realm) {
+            return;
+        }
+        if ruler {
+            if let Some(ask) = self.ruler_ask() {
+                self.open_demand(ask, realm);
+            }
             return;
         }
         let (tiles, more) = self.rank.noble_asks();
@@ -658,6 +658,30 @@ impl World {
                 material: BANNABLE[rng.range_i32(0, BANNABLE.len() as i32) as usize],
             },
         };
+        self.open_demand(ask, realm);
+    }
+
+    /// A lost room of the court first; else a bigger throne room, a
+    /// bigger bedroom or an export ban, whichever is not met already.
+    fn ruler_ask(&self) -> Option<Ask> {
+        if let Some(&need) = self.court_needs().first() {
+            return Some(Ask::Court(need));
+        }
+        let tiles = self.rank.noble_asks().0 + RULER_EXTRA_TILES;
+        let mut asks: Vec<Ask> = [ZoneKind::ThroneRoom, ZoneKind::Bedroom]
+            .into_iter()
+            .map(|kind| Ask::Room { kind, tiles })
+            .filter(|&ask| !self.met(ask))
+            .collect();
+        let mut rng = Rng::mixed(self.tick ^ DEMAND_SALT);
+        if self.allow_bans {
+            let material = BANNABLE[rng.range_i32(0, BANNABLE.len() as i32) as usize];
+            asks.push(Ask::NoExport { material });
+        }
+        (!asks.is_empty()).then(|| asks[rng.range_i32(0, asks.len() as i32) as usize])
+    }
+
+    fn open_demand(&mut self, ask: Ask, realm: FactionId) {
         let demand = Demand {
             ask,
             realm,
@@ -726,13 +750,13 @@ impl World {
 const _: () = assert!(DEMAND_DAYS * crate::DAY_TICKS < SEASON_TICKS);
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::world::guilds::Guild;
     use crate::world::testkit::{Z, citizen, hall};
     use crate::{ATLAS_SIZES, Area, Atlas, Command, Pos, WorldMap};
 
-    fn zoned(w: &mut World, kind: ZoneKind, x: i32) {
+    pub(in crate::world) fn zoned(w: &mut World, kind: ZoneKind, x: i32) {
         let at = Pos::new(x, 4, Z);
         w.submit(Command::SetZone {
             area: Area::new(at, at),
@@ -742,7 +766,7 @@ mod tests {
     }
 
     /// The hall on a site the first town can reach, people and all.
-    fn realm() -> World {
+    pub(in crate::world) fn realm() -> World {
         let a = Atlas::generate(3, ATLAS_SIZES[0]);
         let site = (0..a.size * a.size)
             .map(|i| (i % a.size, i / a.size))

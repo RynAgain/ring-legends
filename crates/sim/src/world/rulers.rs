@@ -26,7 +26,8 @@ impl World {
     }
 
     pub(super) fn succeed_rulers(&mut self) {
-        let done = crate::rule::succeed(&mut self.people, &mut self.world_map.factions);
+        let factions = &mut self.world_map.factions;
+        let done = crate::rule::succeed_at(&mut self.people, factions, self.capital_of);
         self.note_seated(&done);
         let map = &self.world_map;
         crate::rule::scramble_ring(&mut self.people, &map.factions, &map.settlements);

@@ -29,6 +29,8 @@ pub enum Purpose {
     Visitor(VisitorKind),
     /// A squad of the colony sent to a town (see `world/missions.rs`).
     Mission(MissionKind),
+    /// The ruler of the realm, come to live in the colony.
+    Ruler,
 }
 
 /// What a squad is sent to a town to do.

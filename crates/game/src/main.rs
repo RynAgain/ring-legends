@@ -3536,6 +3536,7 @@ mod tests {
             ZoneKind::Barracks,
             ZoneKind::ArcheryRange,
             ZoneKind::Warehouse,
+            ZoneKind::ThroneRoom,
         ] {
             view.act(zone);
             assert_eq!(view.tool, Tool::Zone(Some(kind)));
@@ -6086,7 +6087,7 @@ mod tests {
             view.act(Action::Pick(tool));
             assert_eq!(view.tool, tool);
         }
-        assert_eq!(PIECES.len(), 65);
+        assert_eq!(PIECES.len(), 66);
     }
 
     #[test]
@@ -6669,6 +6670,22 @@ mod tests {
             test_view().world_command(refuse, &sim.world),
             Some(Command::RefusePostDemand { post })
         );
+    }
+    #[test]
+    fn a_capital_names_the_rooms_its_monarch_waits_for() {
+        let mut sim = new_sim(1, AREA);
+        let atlas = sim::Atlas::generate(3, sim::ATLAS_SIZES[0]);
+        let site = (0..atlas.size * atlas.size)
+            .map(|i| (i % atlas.size, i / atlas.size))
+            .find(|&(x, y)| {
+                atlas.can_settle(x, y) && sim::WorldMap::new(&atlas, (x, y)).days_away[0].is_some()
+            })
+            .expect("a site a town can reach");
+        sim.world.set_world_map(sim::WorldMap::new(&atlas, site));
+        sim.world.set_rank_for_tests(sim::Rank::Capital);
+        let rows: Vec<_> = post_rows(&sim.world, None).into_iter().flatten().collect();
+        let wanted = "The monarch will not come without: a throne room with a chair";
+        assert!(rows.iter().any(|(_, l)| l.contains(wanted)), "{rows:?}");
     }
     #[test]
     fn the_storyteller_is_reached_by_the_menu_and_its_rows_change_the_world() {

@@ -20,7 +20,7 @@ fn post_row(world: &World, post: Post, current: Post) -> Row {
         .map_or("empty".to_string(), |c| hud::citizen_name(world, c));
     if !post.appointable() {
         let title = if post == Post::Noble {
-            world.rank().title()
+            world.noble_title()
         } else {
             post.name()
         };
@@ -102,8 +102,8 @@ fn election_blocks(world: &World) -> Vec<Block> {
 /// The rank, the noble's demand with what failing costs and when, and
 /// the policy toggle.
 fn noble_blocks(world: &World) -> Vec<Block> {
-    let rank = world.rank();
     let mut blocks = vec![Block::Note(hud::rank_line(world), Tone::Normal)];
+    blocks.extend(hud::court_line(world).map(|line| Block::Note(line, Tone::Normal)));
     if let Some(d) = world.demand() {
         blocks.push(Block::Note(hud::demand_line(world, d), Tone::Warn));
         blocks.push(Block::Note(hud::demand_cost(world, d), Tone::Dim));
@@ -113,7 +113,7 @@ fn noble_blocks(world: &World) -> Vec<Block> {
         )]));
     } else if world.noble().is_some() {
         blocks.push(Block::Note(
-            format!("The {} asks nothing now", rank.title()),
+            format!("The {} asks nothing now", world.noble_title()),
             Tone::Dim,
         ));
     }

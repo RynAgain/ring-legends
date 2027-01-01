@@ -170,6 +170,7 @@ impl World {
             let map = &self.world_map;
             let faction = &map.factions[usize::from(f)];
             if faction.is_warren()
+                || self.capital_of == Some(f)
                 || self.at_war_with(f)
                 || map.standing[usize::from(f)] > HOSTILE_STANDING
                 || !faction.towns.iter().any(|&t| map.knows_of_colony(t))

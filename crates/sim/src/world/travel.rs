@@ -176,6 +176,7 @@ impl World {
                 | Purpose::Envoy
                 | Purpose::Caravan
                 | Purpose::Noble
+                | Purpose::Ruler
                 | Purpose::Mission(_)
                 | Purpose::Visitor(_) => self.people.get(p).allegiance,
                 Purpose::Raid | Purpose::Sneak(_) => {
@@ -246,7 +247,7 @@ impl World {
         {
             if matches!(
                 party.purpose,
-                Purpose::Caravan | Purpose::Noble | Purpose::Visitor(_)
+                Purpose::Caravan | Purpose::Noble | Purpose::Ruler | Purpose::Visitor(_)
             ) {
                 party.turn_back(&self.world_map);
                 self.world_map.parties.push(party);
@@ -325,6 +326,7 @@ impl World {
             }
             Purpose::Visitor(_) => self.raise_petition(party, at),
             Purpose::Noble => self.noble_arrives(&party, at),
+            Purpose::Ruler => self.ruler_arrives(&party, at),
             _ => self.welcome_party(&party, at),
         }
     }
@@ -350,7 +352,7 @@ impl World {
                     count,
                 }
             }
-            Purpose::Raid | Purpose::Sneak(_) | Purpose::Noble => return,
+            Purpose::Raid | Purpose::Sneak(_) | Purpose::Noble | Purpose::Ruler => return,
             Purpose::Defectors(_) => Event::DefectorsArrived {
                 from: party.from,
                 at,

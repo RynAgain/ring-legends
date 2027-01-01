@@ -170,6 +170,7 @@ pub(crate) fn life_news(world: &World, e: &Event) -> Option<String> {
                 }
                 sim::Purpose::Caravan => format!("A caravan set out from {town} for the colony"),
                 sim::Purpose::Noble => format!("A noble set out from {town} for the colony"),
+                sim::Purpose::Ruler => format!("The monarch set out from {town} for the colony"),
                 sim::Purpose::Visitor(kind) => format!(
                     "{count} {} set out from {town} for the colony",
                     if count == 1 {

@@ -929,6 +929,11 @@ fn news(world: &World, e: &Event) -> Option<(Kind, String, Option<Pos>)> {
             format!("The colony rose to a {}", rank.name().to_lowercase()),
             None,
         ),
+        Event::MonarchArrived { citizen } => (
+            Kind::Noble,
+            "The monarch has come to the realm".to_string(),
+            world.citizens().get(citizen).map(|c| c.pos),
+        ),
         Event::NobleArrived { .. } => (
             Kind::Noble,
             format!(
@@ -941,7 +946,7 @@ fn news(world: &World, e: &Event) -> Option<(Kind, String, Option<Pos>)> {
             Kind::Noble,
             format!(
                 "The {} of {} demands {}",
-                world.rank().title().to_lowercase(),
+                world.noble_title().to_lowercase(),
                 world.world_map().factions[usize::from(realm)].name,
                 crate::hud::ask_words(ask)
             ),

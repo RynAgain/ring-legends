@@ -115,6 +115,7 @@ pub use store::{Id, Store};
 pub use surface::{Column, REGION_CHUNKS, REGION_TILES, Square, Surface, middle_corner};
 pub use tile::{MaterialId, Shape, Tile, material};
 pub use treaty::{ColonyWar, ExportRequest, TermsReply, Treaty, TreatyKind, Tributary};
+pub use world::CourtNeed;
 pub use world::TEACH_PERIOD;
 pub use world::layout;
 pub use world::{

@@ -192,6 +192,8 @@ pub enum ZoneKind {
     /// Four tiles or more with one filter and one priority, one store for
     /// hauling. See [`super::belts`].
     Warehouse,
+    /// The seat of the ruler at a capital: a chair in it is the throne.
+    ThroneRoom,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -236,6 +238,8 @@ pub enum ZoneNeed {
     /// Nobody owns it: housing gives a bedroom to a citizen once it has a
     /// bed, and an office goes to a post holder.
     Owner,
+    /// No chair stands in it to sit on as a throne.
+    Chair,
 }
 
 impl ZoneNeed {
@@ -243,6 +247,7 @@ impl ZoneNeed {
         match self {
             ZoneNeed::Bed => "Needs a bed inside it",
             ZoneNeed::Owner => "Has no owner yet",
+            ZoneNeed::Chair => "Needs a chair inside it",
         }
     }
 }
@@ -273,6 +278,10 @@ impl World {
         let owned = matches!(z.kind, ZoneKind::Bedroom | ZoneKind::Office);
         if owned && z.owner.is_none() {
             out.push(ZoneNeed::Owner);
+        }
+        let throne = |(&p, &f)| f == Furniture::Chair && z.area.contains(p);
+        if z.kind == ZoneKind::ThroneRoom && !self.furniture.iter().any(throne) {
+            out.push(ZoneNeed::Chair);
         }
         out
     }
@@ -539,7 +548,8 @@ impl World {
                 | ZoneKind::Armory
                 | ZoneKind::Barracks
                 | ZoneKind::ArcheryRange
-                | ZoneKind::Warehouse => continue,
+                | ZoneKind::Warehouse
+                | ZoneKind::ThroneRoom => continue,
             };
             if self.connected(start, p) {
                 if taken.contains(&p) {
