@@ -1,8 +1,9 @@
 //! Clothes. Each citizen wears one set that wears out a day at a time.
 //! When it is nearly gone the citizen puts on a spare from their own pack,
-//! if they came with one, or else a free set from the colony's stock, and
-//! one with nothing left to wear goes ragged and unhappy. Leather sets
-//! are warm; people who arrive at a site with snow come in leather.
+//! if they came with one (at home, when it hangs in a wardrobe), or else a
+//! free set from the colony's stock, and one with nothing left to wear goes
+//! ragged and unhappy. Leather sets are warm; people who arrive at a site
+//! with snow come in leather.
 
 use super::{CitizenId, ItemKind, World, Worn};
 use crate::{Quality, Rng, material};
@@ -93,7 +94,22 @@ impl World {
             .sum()
     }
 
+    /// Puts on a spare set from the citizen's pack, if there is one.
+    pub(super) fn change_from_pack(&mut self, cid: CitizenId) -> bool {
+        let Some(c) = self.citizens.get_mut(cid) else {
+            return false;
+        };
+        let Some(set) = c.pack.pop() else {
+            return false;
+        };
+        c.clothes = CLOTHES_DAYS;
+        c.clad = set.material;
+        true
+    }
+
     /// One day's wear. Citizens due a set take a free one, in id order.
+    /// Those with a spare in their wardrobe change when they next wake at
+    /// home, but go in tatters for it no longer than anyone.
     pub(super) fn wear_clothes(&mut self) {
         let mut spare = self.free_clothes();
         let ids: Vec<CitizenId> = self.citizens.iter().map(|(id, _)| id).collect();
@@ -103,10 +119,11 @@ impl World {
             if c.clothes > REPLACE_AT {
                 continue;
             }
-            if let Some(set) = c.pack.pop() {
-                c.clothes = CLOTHES_DAYS;
-                c.clad = set.material;
-            } else if let Some(item) = spare.pop() {
+            let can_wait = !c.pack.is_empty() && c.clothes > TATTERED_AT;
+            if can_wait && self.hangs_clothes(id) || self.change_from_pack(id) {
+                continue;
+            }
+            if let Some(item) = spare.pop() {
                 let made_of = self.items.get(item).expect("listed").material;
                 let c = self.citizens.get_mut(id).expect("listed");
                 c.clothes = CLOTHES_DAYS;

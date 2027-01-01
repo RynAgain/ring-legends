@@ -526,6 +526,7 @@ impl World {
         let now = self.tick;
         let mut thoughts: Vec<(CitizenId, ThoughtKind)> = Vec::new();
         let mut mourners: Vec<(crate::PersonId, CitizenId, bool)> = Vec::new();
+        let mut woke_at_home = Vec::new();
         for e in &self.events {
             match *e {
                 Event::Relished { citizen, .. } => {
@@ -537,6 +538,9 @@ impl World {
                 } => {
                     if let Some(c) = self.citizens.get(citizen) {
                         thoughts.push((citizen, self.sleep_thought(citizen, c.pos)));
+                        if self.zone_at(c.pos).is_some_and(|(_, z)| z.houses(citizen)) {
+                            woke_at_home.push(citizen);
+                        }
                     }
                 }
                 Event::CitizenDied { citizen, at, .. } => {
@@ -583,6 +587,9 @@ impl World {
                     c.feelings.forget(ThoughtKind::SleptInFineRoom);
                 }
             }
+        }
+        for cid in woke_at_home {
+            self.wake_among_things(cid);
         }
     }
 

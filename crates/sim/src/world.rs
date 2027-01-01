@@ -12,6 +12,7 @@ mod autoplan_ops;
 mod background;
 mod bag;
 mod beastform;
+mod belongings;
 mod belts;
 mod bench;
 mod blows;
