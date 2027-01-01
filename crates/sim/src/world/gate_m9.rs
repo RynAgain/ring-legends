@@ -925,7 +925,7 @@ mod magic_items {
             (m::SAPPHIRE, 3),
             (m::RUBY, 3),
             (m::DIAMOND, 3),
-            (m::MYTHRIL, 4),
+            (m::SYLUVEL, 4),
             (m::STONE, 0),
             (m::FOOD, 0),
         ] {
@@ -1000,12 +1000,12 @@ mod magic_items {
 
     #[test]
     fn forging_is_deterministic_and_the_seed_varies_the_traits() {
-        let a = Magic::forge(m::MYTHRIL, 16, 15, 99);
-        assert_eq!(a, Magic::forge(m::MYTHRIL, 16, 15, 99));
+        let a = Magic::forge(m::SYLUVEL, 16, 15, 99);
+        assert_eq!(a, Magic::forge(m::SYLUVEL, 16, 15, 99));
         assert_eq!(a.power(), 4);
         assert_eq!(a.tiers, [4, 4, 4]);
         let seen: std::collections::BTreeSet<u64> = (0..40)
-            .map(|s| Magic::forge(m::MYTHRIL, 16, 15, s).hash_word())
+            .map(|s| Magic::forge(m::SYLUVEL, 16, 15, s).hash_word())
             .collect();
         assert!(
             seen.len() > 10,

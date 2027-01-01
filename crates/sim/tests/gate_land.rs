@@ -676,7 +676,7 @@ fn aquifer_marks_sit_only_on_rock_walls_inside_a_band() {
 }
 
 #[test]
-fn the_sea_has_deep_rock_under_it_magma_in_it_and_mythril_above_it() {
+fn the_sea_has_deep_rock_under_it_magma_in_it_and_syluvel_above_it() {
     let atlas = land(3);
     let mut with_sea = 0;
     for (x, y) in sites(&atlas) {
@@ -695,13 +695,13 @@ fn the_sea_has_deep_rock_under_it_magma_in_it_and_mythril_above_it() {
                 assert_ne!(sea.material(), material::WATER, "water in the sea");
             }
         }
-        let mythril = g
+        let syluvel = g
             .map
             .tiles()
             .iter()
-            .filter(|t| t.material() == material::MYTHRIL)
+            .filter(|t| t.material() == material::SYLUVEL)
             .count();
-        assert!(mythril > 0, "no mythril at {x},{y}");
+        assert!(syluvel > 0, "no syluvel at {x},{y}");
     }
     assert!(with_sea > 0);
 }

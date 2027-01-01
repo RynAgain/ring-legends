@@ -642,7 +642,7 @@ mod tests {
             material::CHARCOAL,
             material::SILVER,
             material::GOLD,
-            material::MYTHRIL,
+            material::SYLUVEL,
         ];
         let kinds = [
             ItemKind::Sword,

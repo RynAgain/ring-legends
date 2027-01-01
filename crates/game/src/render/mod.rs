@@ -392,7 +392,7 @@ pub fn material_name(m: MaterialId) -> &'static str {
         material::IRON_ORE => "iron ore",
         material::SILVER => "silver",
         material::GOLD => "gold",
-        material::MYTHRIL => "mythril thread",
+        material::SYLUVEL => "syluvel thread",
         material::AMETHYST => "amethyst",
         material::GARNET => "garnet",
         material::SAPPHIRE => "sapphire",

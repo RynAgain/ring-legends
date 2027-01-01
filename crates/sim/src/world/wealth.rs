@@ -75,7 +75,7 @@ pub fn unit_value(material: MaterialId) -> u64 {
         m::AMETHYST | m::GARNET | m::GOLD => 40,
         m::SAPPHIRE | m::RUBY => 60,
         m::DIAMOND => 80,
-        m::MYTHRIL => 100,
+        m::SYLUVEL => 100,
         _ => 0,
     }
 }

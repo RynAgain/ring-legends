@@ -349,12 +349,12 @@ const FORGE_BASE: &[Recipe] = &[
     Recipe::item(material::SILVER, 1, 140, ItemKind::MagicRing),
     Recipe::item(material::METAL, 1, 140, ItemKind::MagicRing),
     Recipe::item(material::GOLD, 1, 160, ItemKind::MagicRing),
-    Recipe::item(material::MYTHRIL, 1, 200, ItemKind::MagicRing),
+    Recipe::item(material::SYLUVEL, 1, 200, ItemKind::MagicRing),
     Recipe::item(material::WOOD, 2, 140, ItemKind::Amulet),
     Recipe::item(material::SILVER, 2, 160, ItemKind::Amulet),
     Recipe::item(material::METAL, 2, 160, ItemKind::Amulet),
     Recipe::item(material::GOLD, 2, 180, ItemKind::Amulet),
-    Recipe::item(material::MYTHRIL, 2, 240, ItemKind::Amulet),
+    Recipe::item(material::SYLUVEL, 2, 240, ItemKind::Amulet),
 ];
 
 const BUTCHER: &[Recipe] = &[Recipe::bulk(material::CARCASS, 1, 50, material::MEAT, 3)];

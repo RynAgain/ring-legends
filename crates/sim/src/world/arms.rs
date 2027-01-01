@@ -62,7 +62,7 @@ pub fn value_percent(kind: ItemKind) -> u64 {
 }
 
 /// Hardness of a material as arms: 1 wood and leather, 2 soft metals,
-/// 3 iron and bronze, 4 steel, 5 mythril. Anything else is a poor material.
+/// 3 iron and bronze, 4 steel, 5 syluvel. Anything else is a poor material.
 pub fn tier(material: MaterialId) -> u16 {
     match material {
         _ if m::class(material) == m::WOOD => 1,
@@ -70,7 +70,7 @@ pub fn tier(material: MaterialId) -> u16 {
         m::SILVER | m::GOLD | m::COPPER_BAR | m::TIN_BAR => 2,
         m::METAL | m::IRON_BAR | m::BRONZE_BAR => 3,
         m::STEEL_BAR => 4,
-        m::MYTHRIL => 5,
+        m::SYLUVEL => 5,
         _ => 1,
     }
 }
@@ -167,7 +167,7 @@ pub fn gear_word(material: MaterialId) -> &'static str {
         m::IRON_BAR => "iron",
         m::BRONZE_BAR => "bronze",
         m::STEEL_BAR => "steel",
-        m::MYTHRIL => "mythril",
+        m::SYLUVEL => "syluvel",
         _ => "plain",
     }
 }
@@ -222,10 +222,10 @@ mod tests {
     use crate::Quality;
 
     #[test]
-    fn steel_is_stronger_than_iron_and_weaker_than_mythril() {
+    fn steel_is_stronger_than_iron_and_weaker_than_syluvel() {
         let steel = tier(crate::material::STEEL_BAR);
         assert!(steel > tier(crate::material::IRON_BAR));
-        assert!(steel < tier(crate::material::MYTHRIL));
+        assert!(steel < tier(crate::material::SYLUVEL));
     }
 
     #[test]
@@ -244,7 +244,7 @@ mod tests {
         };
         assert_eq!(dmg(ItemKind::Sword, m::WOOD, Quality::Plain), 6);
         assert_eq!(dmg(ItemKind::Sword, m::METAL, Quality::Plain), 18);
-        assert_eq!(dmg(ItemKind::Sword, m::MYTHRIL, Quality::Plain), 30);
+        assert_eq!(dmg(ItemKind::Sword, m::SYLUVEL, Quality::Plain), 30);
         assert_eq!(dmg(ItemKind::Sword, m::METAL, Quality::Masterwork), 32);
         assert_eq!(
             stat(ItemKind::Shield, m::METAL, Quality::Plain),
@@ -268,7 +268,7 @@ mod tests {
         assert!(tier(m::WOOD) < tier(m::SILVER));
         assert_eq!(tier(m::SILVER), tier(m::GOLD));
         assert!(tier(m::GOLD) < tier(m::METAL));
-        assert!(tier(m::METAL) < tier(m::MYTHRIL));
+        assert!(tier(m::METAL) < tier(m::SYLUVEL));
         assert_eq!(tier(m::STONE), 1);
     }
 

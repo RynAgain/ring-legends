@@ -1,6 +1,6 @@
 //! The ground of a play area, made from the world map region it is
 //! settled in: the surface from `surface.rs`, soil over layers of
-//! stone, veins of ore, metal and gems as rich as the site, mythril
+//! stone, veins of ore, metal and gems as rich as the site, syluvel
 //! thread at the bottom, and animals by biome.
 
 use crate::atlas::{hash, layered};
@@ -31,12 +31,12 @@ pub const CAVERN_HEADROOM: i32 = 2;
 const BANDS: usize = 6;
 /// How far band edges rise and fall, as a share of the ground's depth.
 const BAND_WOBBLE: f32 = 0.12;
-/// Levels at the bottom of the map that mythril thread runs in.
-pub const MYTHRIL_LEVELS: i32 = 3;
-/// Mythril pockets on a 4 by 4 chunk area of an ore-poor site.
-const MYTHRIL_POCKETS: f32 = 2.0;
-/// Mythril pocket length range in tiles, upper bound exclusive.
-const MYTHRIL_LENGTH: (i32, i32) = (2, 5);
+/// Levels at the bottom of the map that syluvel thread runs in.
+pub const SYLUVEL_LEVELS: i32 = 3;
+/// Syluvel pockets on a 4 by 4 chunk area of an ore-poor site.
+const SYLUVEL_POCKETS: f32 = 2.0;
+/// Syluvel pocket length range in tiles, upper bound exclusive.
+const SYLUVEL_LENGTH: (i32, i32) = (2, 5);
 /// Regions across a province of one ore kind, on a 129 region world.
 const PROVINCE: f32 = 12.0;
 /// Places tried for each animal before it is left out, as all may be water.
@@ -55,7 +55,7 @@ const PILLAR: f32 = 0.82;
 /// the lowest is a sealed marker layer, the one above it the magma sea.
 pub const DEEP_LEVELS: i32 = 2;
 /// The least `low` (levels of rock under the highest ground) that leaves
-/// stone over the sea and the thread of mythril. Shallower sites, such as
+/// stone over the sea and the thread of syluvel. Shallower sites, such as
 /// one chunk deep, have no sea.
 const SEA_MIN_LOW: i32 = 12;
 /// The band of stone layers an aquifer soaks, as shares of `low`.
@@ -402,13 +402,13 @@ impl Atlas {
         let veins = ((stone / VEIN_EVERY) as f32 * richness) as i32;
         carve(&mut map, &VEINS, &mix, veins.max(1), is_rock);
         let area = (sx * sy) as f32 / (4 * CHUNK * 4 * CHUNK) as f32;
-        let pockets = ((MYTHRIL_POCKETS * area * richness.max(1.0)) as i32).max(1);
+        let pockets = ((SYLUVEL_POCKETS * area * richness.max(1.0)) as i32).max(1);
         for _ in 0..pockets {
             let (x, y) = (rng.range_i32(0, sx), rng.range_i32(0, sy));
-            let start = Pos::new(x, y, rng.range_i32(deep, deep + MYTHRIL_LEVELS));
-            let length = rng.range_i32(MYTHRIL_LENGTH.0, MYTHRIL_LENGTH.1);
-            map.carve_vein(start, MYTHRIL, length, &mut rng, |map, next| {
-                (deep..deep + MYTHRIL_LEVELS).contains(&next.z)
+            let start = Pos::new(x, y, rng.range_i32(deep, deep + SYLUVEL_LEVELS));
+            let length = rng.range_i32(SYLUVEL_LENGTH.0, SYLUVEL_LENGTH.1);
+            map.carve_vein(start, SYLUVEL, length, &mut rng, |map, next| {
+                (deep..deep + SYLUVEL_LEVELS).contains(&next.z)
                     && map
                         .get(next)
                         .is_some_and(|t| t.shape() == Shape::Wall && is_rock(t.material()))
@@ -416,7 +416,7 @@ impl Atlas {
         }
         soak_band(&mut map, low, self.aquifer(x, y));
         let cave_floors = carve_caverns(&mut map, seed, self.cavern_layers(x, y), low, rock_top);
-        keep_mythril(&mut map, seed, deep);
+        keep_syluvel(&mut map, seed, deep);
         map.reveal_from_sky();
         let (cx, cy) = square.camp;
         let start = Pos::new(cx, cy, at(cx, cy));
@@ -582,18 +582,18 @@ fn carve_sea(map: &mut Map, low: i32) -> Vec<Pos> {
     sea
 }
 
-/// A cavern can open up every tile the mythril lies in. Then one tile of
+/// A cavern can open up every tile the syluvel lies in. Then one tile of
 /// the rock left in its levels holds it instead, drawn apart from the rest
 /// so no other site changes.
-fn keep_mythril(map: &mut Map, seed: u64, deep: i32) {
+fn keep_syluvel(map: &mut Map, seed: u64, deep: i32) {
     let (sx, sy, _) = map.size();
     let mut rock = Vec::new();
-    for z in deep..deep + MYTHRIL_LEVELS {
+    for z in deep..deep + SYLUVEL_LEVELS {
         for y in 0..sy {
             for x in 0..sx {
                 let p = Pos::new(x, y, z);
                 let Some(t) = map.get(p) else { continue };
-                if t.material() == MYTHRIL {
+                if t.material() == SYLUVEL {
                     return;
                 }
                 if t.shape() == Shape::Wall && is_rock(t.material()) {
@@ -604,7 +604,7 @@ fn keep_mythril(map: &mut Map, seed: u64, deep: i32) {
     }
     let mut rng = Rng::mixed(hash(seed, 63, 0, 0));
     if let Some(&p) = rock.get(rng.range_i32(0, rock.len().max(1) as i32) as usize) {
-        map.set(p, Tile::new(MYTHRIL, Shape::Wall));
+        map.set(p, Tile::new(SYLUVEL, Shape::Wall));
     }
 }
 
@@ -1103,7 +1103,7 @@ mod tests {
     }
 
     #[test]
-    fn mythril_lies_in_small_pockets_at_the_bottom_of_every_site() {
+    fn syluvel_lies_in_small_pockets_at_the_bottom_of_every_site() {
         for biome in [
             Biome::Meadow,
             Biome::Desert,
@@ -1111,19 +1111,19 @@ mod tests {
             Biome::Tundra,
         ] {
             let g = ground(biome);
-            let mythril: Vec<i32> = all(&g.map, MYTHRIL).iter().map(|p| p.z).collect();
-            assert!(!mythril.is_empty(), "{biome:?} has no mythril");
+            let syluvel: Vec<i32> = all(&g.map, SYLUVEL).iter().map(|p| p.z).collect();
+            assert!(!syluvel.is_empty(), "{biome:?} has no syluvel");
             assert!(
-                mythril.iter().all(|&z| z < DEEP_LEVELS + MYTHRIL_LEVELS),
+                syluvel.iter().all(|&z| z < DEEP_LEVELS + SYLUVEL_LEVELS),
                 "{biome:?}"
             );
-            assert!(mythril.len() < 40, "{biome:?} has {}", mythril.len());
+            assert!(syluvel.len() < 40, "{biome:?} has {}", syluvel.len());
         }
         let (atlas, x, y) = site(Biome::Mountains);
         let big = atlas.ground(x, y, 16, 2);
-        let mythril = all(&big.map, MYTHRIL);
-        assert!(mythril.len() > 20, "{}", mythril.len());
-        assert!(mythril.iter().all(|p| p.z < DEEP_LEVELS + MYTHRIL_LEVELS));
+        let syluvel = all(&big.map, SYLUVEL);
+        assert!(syluvel.len() > 20, "{}", syluvel.len());
+        assert!(syluvel.iter().all(|p| p.z < DEEP_LEVELS + SYLUVEL_LEVELS));
     }
 
     #[test]
@@ -1634,12 +1634,12 @@ mod pinned {
     }
 
     #[test]
-    fn a_site_whose_mythril_the_caverns_took_gets_one_tile_back_in_the_rock() {
-        let mythril = |m: &Map| -> Vec<Pos> {
+    fn a_site_whose_syluvel_the_caverns_took_gets_one_tile_back_in_the_rock() {
+        let syluvel = |m: &Map| -> Vec<Pos> {
             let (sx, sy, sz) = m.size();
             (0..sz)
                 .flat_map(|z| (0..sy).flat_map(move |y| (0..sx).map(move |x| Pos::new(x, y, z))))
-                .filter(|&p| m.get(p).unwrap().material() == MYTHRIL)
+                .filter(|&p| m.get(p).unwrap().material() == SYLUVEL)
                 .collect()
         };
         let open = Tile::new(material::AIR, Shape::Open);
@@ -1647,30 +1647,30 @@ mod pinned {
         let stone = Tile::new(material::STONE, Shape::Wall);
         let floor = Tile::new(material::STONE, Shape::Floor);
         // One rock wall among tiles that cannot hold it, in the band.
-        let only = Pos::new(5, 6, DEEP_LEVELS + MYTHRIL_LEVELS - 1);
+        let only = Pos::new(5, 6, DEEP_LEVELS + SYLUVEL_LEVELS - 1);
         let mut m = rock(1);
         let (sx, sy, sz) = m.size();
         for z in 0..sz {
             for y in 0..sy {
                 for x in 0..sx {
                     let t = [open, soil, floor][((x + y) % 3) as usize];
-                    let inside = (DEEP_LEVELS..DEEP_LEVELS + MYTHRIL_LEVELS).contains(&z);
+                    let inside = (DEEP_LEVELS..DEEP_LEVELS + SYLUVEL_LEVELS).contains(&z);
                     m.set(Pos::new(x, y, z), if inside { t } else { stone });
                 }
             }
         }
         let mut none = m.clone();
-        keep_mythril(&mut none, 7, DEEP_LEVELS);
+        keep_syluvel(&mut none, 7, DEEP_LEVELS);
         assert_eq!(none.tiles(), m.tiles(), "no rock left: nothing to do");
         m.set(only, stone);
-        keep_mythril(&mut m, 7, DEEP_LEVELS);
-        assert_eq!(mythril(&m), [only]);
+        keep_syluvel(&mut m, 7, DEEP_LEVELS);
+        assert_eq!(syluvel(&m), [only]);
         assert_eq!(m.get(only).unwrap().shape(), Shape::Wall);
         // A site that still has some is left as it is.
         let mut kept = rock(1);
-        kept.set(Pos::new(0, 0, 0), Tile::new(MYTHRIL, Shape::Wall));
-        keep_mythril(&mut kept, 7, 0);
-        assert_eq!(mythril(&kept), [Pos::new(0, 0, 0)]);
+        kept.set(Pos::new(0, 0, 0), Tile::new(SYLUVEL, Shape::Wall));
+        keep_syluvel(&mut kept, 7, 0);
+        assert_eq!(syluvel(&kept), [Pos::new(0, 0, 0)]);
     }
 
     #[test]

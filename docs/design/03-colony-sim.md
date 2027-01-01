@@ -91,7 +91,7 @@ One screen lists every good the settlement has, where it is, how much is reserve
 
 - Ore smelts into its own bar: copper, tin or iron (2 ore make 1 bar). Every metal item names its metal.
 - Alloys are made when ordered: 1 copper bar and 1 tin bar make 2 bronze bars; 1 iron bar and 1 charcoal make 1 steel bar. The smelter burns 1 wood into 1 charcoal.
-- A forge order takes any metal or one named metal. Steel arms are better than iron or bronze, and mythril better than steel.
+- A forge order takes any metal or one named metal. Steel arms are better than iron or bronze, and syluvel better than steel.
 
 ### Wood
 

@@ -108,6 +108,7 @@ Every people names its people, its places and the things it makes in its own ton
 | Goblins | English, crude: some joking, some just rotten (lore below) | Fartbucket, Snotgrub, Ditchlicker, Rotgut |
 
 - **Our own tongues, never borrowed.** Elvish, dwarvish, orcish and the wildblood tongues are invented for Ring Legends: their own sounds, word roots and rules, never taken from Tolkien, D&D, Warhammer or any other setting, and no names lifted from them (see the IP rules in 00).
+- **Syluvel**, the best metal there is, has an elvish name: *sylu*, star, and *uvel*, steel. Men may call it palesteel.
 - **Each tongue is real enough to mean something.** A small dictionary of roots (stone, river, star, iron, home, old, red...) with rules for putting them together, so "Silverwater" in Men's speech has an elvish and a dwarvish form, and a translation can be shown on hover. Names are built from roots, not random syllables.
 - **What gets named in it.** People (given and family or clan names), settlements, realms, the things they make (artifacts, books, masterwork items), and later places on the map named by whoever lives nearest.
 - **Goblins.** Names are new to goblins and mean little to them. The words Men called them by stuck and became their names, so goblin names are crude English: some meant as jokes, some plain insults. Warrens and goblin realms are named the same way. Kept crude, not hateful: no slurs, nothing about real-world groups.

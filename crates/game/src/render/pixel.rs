@@ -99,7 +99,7 @@ pub fn material_color(m: MaterialId) -> Rgb {
         material::DEEP_ROCK => [24, 20, 30],
         material::COPPER_ORE | material::TIN_ORE | material::IRON_ORE => [112, 104, 100],
         material::SILVER | material::GOLD => [106, 100, 96],
-        material::MYTHRIL => [70, 80, 96],
+        material::SYLUVEL => [70, 80, 96],
         m if material::kind(m) == material::Kind::Gem => [96, 92, 102],
         m if material::block_stone(m).is_some() => lighter(material_color(
             material::block_stone(m).unwrap_or(material::STONE),
@@ -117,7 +117,7 @@ pub fn fleck(m: MaterialId) -> Option<(Rgb, u32)> {
         material::Kind::Gem => 4,
         _ => return None,
     };
-    let rate = if m == material::MYTHRIL { 6 } else { rate };
+    let rate = if m == material::SYLUVEL { 6 } else { rate };
     Some((goods_color(m), rate))
 }
 
@@ -184,7 +184,7 @@ pub fn goods_color(m: MaterialId) -> Rgb {
         material::IRON_ORE => [170, 86, 62],
         material::SILVER => [214, 218, 226],
         material::GOLD => [238, 198, 68],
-        material::MYTHRIL => [150, 228, 242],
+        material::SYLUVEL => [150, 228, 242],
         material::AMETHYST => [164, 98, 214],
         material::GARNET => [156, 32, 54],
         material::SAPPHIRE => [52, 92, 224],

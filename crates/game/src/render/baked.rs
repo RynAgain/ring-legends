@@ -712,8 +712,8 @@ mod tests {
             }
         }
         assert_eq!(
-            super::super::material_name(material::MYTHRIL),
-            "mythril thread"
+            super::super::material_name(material::SYLUVEL),
+            "syluvel thread"
         );
     }
 

@@ -110,7 +110,7 @@ pub mod material {
     pub const SILVER: MaterialId = 32;
     pub const GOLD: MaterialId = 33;
     /// The most precious metal, in small pockets near the bottom.
-    pub const MYTHRIL: MaterialId = 34;
+    pub const SYLUVEL: MaterialId = 34;
     // Gems, kept whole when dug.
     pub const AMETHYST: MaterialId = 35;
     pub const GARNET: MaterialId = 36;
@@ -241,7 +241,7 @@ pub mod material {
             }
             ALABASTER | MARBLE | OBSIDIAN => Kind::FineStone,
             ORE | COPPER_ORE | TIN_ORE | IRON_ORE => Kind::Ore,
-            SILVER | GOLD | MYTHRIL => Kind::Precious,
+            SILVER | GOLD | SYLUVEL => Kind::Precious,
             AMETHYST | GARNET | SAPPHIRE | RUBY | DIAMOND => Kind::Gem,
             WATER => Kind::Water,
             _ => Kind::Goods,
@@ -328,7 +328,7 @@ pub mod material {
     }
 
     /// How hard a built or natural thing of `m` is to break, from 1 (soil)
-    /// up: soil, wood, plain stone, blocks, hard stone, metal, mythril.
+    /// up: soil, wood, plain stone, blocks, hard stone, metal, syluvel.
     /// Sets hit points and how long siege diggers take over a wall.
     pub fn sturdiness(m: MaterialId) -> u32 {
         if let Some(stone) = block_stone(m).filter(|_| m != BLOCK) {
@@ -345,7 +345,7 @@ pub mod material {
             QUARTZITE | GRANITE | BASALT | IRON_ORE | OBSIDIAN => 5,
             SILVER | GOLD => 6,
             AMETHYST | GARNET | SAPPHIRE | RUBY | DIAMOND | METAL => 7,
-            MYTHRIL => 9,
+            SYLUVEL => 9,
             DEEP_ROCK => 10,
             _ => 1,
         }
@@ -382,7 +382,7 @@ pub mod material {
             METAL => 5,
             SILVER | GOLD => 6,
             AMETHYST | GARNET | SAPPHIRE | RUBY | DIAMOND => 7,
-            MYTHRIL => 8,
+            SYLUVEL => 8,
             _ => 1,
         }
     }
@@ -662,13 +662,13 @@ mod tests {
         assert_eq!(dug(STONE), Some(STONE));
         assert_eq!(dug(IRON_ORE), Some(IRON_ORE));
         assert_eq!(dug(ORE), Some(ORE));
-        for m in [MARBLE, GOLD, MYTHRIL, RUBY, BLOCK] {
+        for m in [MARBLE, GOLD, SYLUVEL, RUBY, BLOCK] {
             assert_eq!(dug(m), Some(m));
         }
         for m in [SOIL, AIR, WATER, WOOD] {
             assert_eq!(dug(m), None);
         }
-        assert!(is_vein(MYTHRIL) && is_vein(DIAMOND) && is_vein(COPPER_ORE));
+        assert!(is_vein(SYLUVEL) && is_vein(DIAMOND) && is_vein(COPPER_ORE));
         assert_eq!((left(GOLD), left(IRON_ORE)), (STONE, STONE));
         assert_eq!((left(MARBLE), left(GRANITE)), (MARBLE, GRANITE));
         assert!(!is_vein(MARBLE) && is_rock(MARBLE) && !is_rock(SOIL) && !is_rock(BLOCK));
@@ -728,9 +728,9 @@ mod tests {
     }
 
     #[test]
-    fn sturdiness_climbs_from_soil_to_mythril() {
+    fn sturdiness_climbs_from_soil_to_syluvel() {
         use material::*;
-        let order = [SOIL, WOOD, STONE, BLOCK, GRANITE, METAL, MYTHRIL];
+        let order = [SOIL, WOOD, STONE, BLOCK, GRANITE, METAL, SYLUVEL];
         for pair in order.windows(2) {
             assert!(sturdiness(pair[0]) < sturdiness(pair[1]), "{pair:?}");
             assert!(hit_points(pair[0]) < hit_points(pair[1]));
@@ -745,7 +745,7 @@ mod tests {
         use material::*;
         assert!(finish(SOIL) <= finish(STONE) && finish(STONE) < finish(BLOCK));
         assert!(finish(BLOCK) < finish(MARBLE) && finish(MARBLE) < finish(METAL));
-        assert!(finish(METAL) < finish(DIAMOND) && finish(DIAMOND) < finish(MYTHRIL));
+        assert!(finish(METAL) < finish(DIAMOND) && finish(DIAMOND) < finish(SYLUVEL));
         assert!(finish(STONE) >= 1);
     }
 

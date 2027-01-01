@@ -34,7 +34,7 @@ fn a_good_draws_in_its_own_colour_at_twelve_pixels() {
     assert_ne!(hash(wood), hash(Icon::Goods(material::GOLD)));
     assert_ne!(
         hash(Icon::Goods(material::GOLD)),
-        hash(Icon::Goods(material::MYTHRIL))
+        hash(Icon::Goods(material::SYLUVEL))
     );
 }
 
