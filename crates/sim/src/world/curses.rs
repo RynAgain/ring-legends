@@ -207,10 +207,23 @@ impl World {
 
     /// Adds `by` corruption to a citizen.
     pub(super) fn taint_citizen(&mut self, cid: CitizenId, by: u8) {
+        if self.kept_from_the_rot(cid) {
+            return;
+        }
         let by = by.saturating_sub(self.charm_power(cid, crate::TraitEffect::ResistRot));
         if let Some(c) = self.citizens.get_mut(cid) {
             c.corruption = c.corruption.saturating_add(by).min(MAX_CORRUPTION);
         }
+    }
+
+    /// Whether the blessing of the First Star keeps `cid` from the rot, the
+    /// sickness of a colony. A curse that never lifts is no sickness.
+    pub(super) fn kept_from_the_rot(&self, cid: CitizenId) -> bool {
+        self.people.keeps_from_sickness(self.folk_of(cid))
+            && self
+                .citizens
+                .get(cid)
+                .is_some_and(|c| c.curse.is_none_or(|k| k.kind.lifts()))
     }
 
     /// The corruption a cast of `school` adds to the caster, for the UI.
@@ -336,11 +349,15 @@ impl World {
             let Some(id) = self.citizens.id_at(index) else {
                 continue;
             };
+            let kept = self.kept_from_the_rot(id);
             let c = self.citizens.get_mut(id).expect("live");
+            if kept {
+                c.corruption = 0;
+            }
             if let Some(curse) = c.curse.as_mut() {
                 curse.days = curse.days.saturating_add(1);
                 let every = curse.kind.grows_every();
-                if every > 0 && curse.days % every == 0 {
+                if !kept && every > 0 && curse.days % every == 0 {
                     c.corruption = (c.corruption + 1).min(MAX_CORRUPTION);
                 }
             }

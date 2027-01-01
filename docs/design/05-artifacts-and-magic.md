@@ -130,9 +130,13 @@ Worn time accumulates and never fully resets.
 
 Taking the ring off is possible early and gets harder over time.
 
-### The First Star and old age
+### The blessing of the First Star
 
-While an elven ruler holds the First Star, elves do not die of old age (`Register::ring_keeps_elves`, used by the yearly lineage pass and the colony's daily deaths). They can still die any other way. The heir takes the ring the same day the ruler dies, and a holder who died this year still counts, so there is no gap in which old elves die off. The effect ends when the ring is lost, in the colony's hands, held by a ruler of another folk, or its dead holder has no heir seated by the next year.
+The First Star's brightness is the life and the divine blessing of the elves. While the ruler of an elven realm holds it, no full elf falls ill or dies of illness or old age, in the world's history and in the colony (`Register::keeps_from_sickness`, the one check for both). Any elven realm's ruler counts. Half-elves are not kept, and elves can still die any other way: wounds, hunger, fire, the ring's own corruption and the rest.
+
+In history, illness is the early death of a grown person in the yearly pass. In a colony the one sickness is the rot: a kept elf takes no corruption and sheds what they had the next day, so an elf already sick when the blessing returns is well at once. A curse that never lifts (the undead, vampires, necromancers) is not a sickness and runs its course.
+
+The heir takes the ring the same day the ruler dies, and a holder who died this year still counts, so there is no gap in which the elves go unkept. The blessing ends when the ring is lost, in the colony's hands, held by someone who rules no elven realm, or its dead holder has no heir for a year. The history writes it once when the blessing is lost and once when it comes back, naming who held the ring and who has it now, and the colony's news says it too when it happens in play (`Register::weigh_star`).
 
 ### Lesser rings of the elements
 

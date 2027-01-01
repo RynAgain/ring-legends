@@ -79,6 +79,7 @@ impl World {
             && !self.people.ring_colony;
         if holds && self.place_first_star(at).is_some() {
             self.people.ring_colony = true;
+            self.weigh_star();
         }
     }
 
@@ -124,6 +125,7 @@ impl World {
         self.people.ring_at = None;
         self.people.ring_colony = true;
         self.ring_news(Happened::RingRecovered { place: town });
+        self.weigh_star();
     }
 
     /// Writes the happening and tells the news.
@@ -249,6 +251,7 @@ impl World {
                 self.force_off_ring(wearer);
             }
             self.ring_leaves(demand.from, demand.envoy);
+            self.weigh_star();
         } else {
             *standing = standing.saturating_sub(REFUSE_STANDING).max(-100);
             self.ring_word.refused.push(realm);
@@ -277,6 +280,7 @@ impl World {
         let realm = self.world_map.settlements[usize::from(from)].faction;
         self.ring_leaves(from, by);
         self.ring_news(Happened::RingStolen { realm, by });
+        self.weigh_star();
     }
 
     /// Where a raider of a band that wants the ring should go: the wearer

@@ -80,3 +80,20 @@ kind if there is none, so a world always reaches its count.
 - Beasts that are loose ravage a nearby town as before, so a world sees far more
   ravages (see the numbers in the issue 55 commit).
 
+## The blessing of the First Star (issue 236)
+
+While an elven ruler holds the First Star, full elves no longer fall ill (they already did not age). People alive at year 250 over 30 seeds, size 129, world generation only:
+
+| folk | before | after |
+|------|--------|-------|
+| Men | 15646 | 15250 |
+| Elves | 12386 | 13097 |
+| Half-elves | 2427 | 2182 |
+| Dwarves | 9280 | 9300 |
+| Orcs | 9560 | 9909 |
+| Goblins | 7619 | 9603 |
+| Wildbloods (hare, boar, stag) | 9134 | 9039 |
+| Worlds with the blessing unbroken | 29 of 30 | 30 of 30 |
+
+Elves gain about 6% and crowd nobody out. Every world's history is redrawn by the change, so the other rows move by chance as well.
+

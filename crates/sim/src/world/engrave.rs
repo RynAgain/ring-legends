@@ -317,7 +317,7 @@ mod tests {
         }
         assert_eq!(
             out,
-            "Fine Year 39: Wolflinde Thornwright of Elmheim became ruler of the Realm of H\nPlain Year 0: The town of Ironheim was founded by Gundwulf Wolfstead of Elmhei\nFine Year 45: Siegberta Ashwald of Elmheim died at the age of 79, the longest\nFine Year 0: The town of Wolfford was founded by Rodtrude Grauberg of Elmheim\nGood Year 6: The colony was founded by 9 settlers at region 3, 4.\n"
+            "Fine Year 150: Stink Midden the Roc fell on Elmheim and killed 2 people, amon\nPlain Year 0: Berngunde Weisshof of Elmheim was crowned ruler of the Realm of \nFine Year 18: The Realm of Hazelfold finished a road from Elmheim to Hochford\nFine Year 74: Anshilde Thornwright of Elmheim became ruler of the Realm of Ha\nGood Year 0: Berngunde Weisshof of Elmheim was crowned ruler of the Realm of \n"
         );
     }
 

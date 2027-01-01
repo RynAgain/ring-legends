@@ -27,7 +27,9 @@ pub(crate) const MAGIC: &[u8; 4] = b"RLSV";
 /// 100: the librarian and the copies they ask for, last in the world.
 /// 101: the books people wish to write and what they saw, last in the
 /// world.
-pub const SAVE_VERSION: u32 = 101;
+/// 102: two new history records, of the First Star's blessing; no change of
+/// shape, but an older game has no name for them.
+pub const SAVE_VERSION: u32 = 102;
 /// The oldest save still read; its labor experience counts on the old
 /// curve.
 pub(crate) const OLD_CURVE_VERSION: u32 = 74;
@@ -330,6 +332,7 @@ impl World {
             return Err(LoadError::Corrupt(format!("{} trailing bytes", rest.len())));
         }
         world.rebuild_scratch();
+        world.weigh_star();
         world.drop_hauler_guild();
         world.play(None);
         if version == OLD_CURVE_VERSION {
@@ -363,6 +366,8 @@ impl Atlas {
         if !rest.is_empty() || atlas.regions().len() != (atlas.size * atlas.size) as usize {
             return Err(LoadError::Corrupt("world map has the wrong size".into()));
         }
+        let mut atlas = atlas;
+        atlas.people.weigh_star(&atlas.factions);
         Ok(atlas)
     }
 }

@@ -346,10 +346,12 @@ fn guests_traders_the_waiting_and_the_held_die_too() {
     let mut w = hostile_colony(0, 6);
     event(&mut w, DebugEvent::Newcomers);
     let petition = w.petitions()[0].clone();
-    let adults = w.people.adults_at(crate::Home::Town(petition.party.from));
-    let mut others = adults
-        .into_iter()
-        .filter(|p| !petition.party.members.contains(p));
+    // From any town: the party may be all the grown people of its own.
+    let mut others = (0..w.world_map().settlements.len() as u16)
+        .flat_map(|t| w.people.adults_at(crate::Home::Town(t)))
+        .filter(|p| !petition.party.members.contains(p))
+        .collect::<Vec<_>>()
+        .into_iter();
     let at = w.citizens().iter().next().unwrap().1.pos;
     let party = |p| {
         let mut party = petition.party.clone();

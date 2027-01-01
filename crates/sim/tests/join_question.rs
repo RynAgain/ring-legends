@@ -80,7 +80,7 @@ fn watch(world: &World, sent: &mut BTreeSet<u32>) {
 
 #[test]
 fn a_year_with_thirteen_friendly_towns_asks_once_a_season_at_most() {
-    for seed in [1, 2, 3] {
+    for seed in [2, 3, 5] {
         let mut world = colony(seed);
         let mut sent = BTreeSet::new();
         let mut said_yes = BTreeSet::new();

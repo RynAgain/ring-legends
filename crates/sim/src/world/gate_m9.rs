@@ -3277,3 +3277,128 @@ fn a_healer_has_both_a_spell_and_some_arcane_skill() {
     assert!(c.spells.bits() != 0 && c.skills.arcane() == 0);
     assert!(!World::is_healer(c), "no arcane skill");
 }
+
+// ---- the blessing of the First Star ------------------------------------------
+
+mod blessing {
+    use super::super::fight::tests::scene;
+    use super::happened;
+    use crate::world::testkit::hostile_colony;
+    use crate::{CitizenId, Event, Folk, Happened, Names, PersonId, Pos, StarHands, World};
+
+    /// A colony of an elf and a man, and an elven realm whose ruler has the
+    /// First Star.
+    fn blessed() -> (World, [CitizenId; 2], PersonId) {
+        let mut w = scene(2, 0);
+        if let Some(item) = w.first_star.item.take() {
+            w.lift_item(item);
+            w.items.remove(item);
+        }
+        let ids: Vec<CitizenId> = w.citizens.iter().map(|(id, _)| id).collect();
+        for (&id, folk) in ids.iter().zip([Folk::Elf, Folk::Men]) {
+            let person = w.citizens.get(id).unwrap().person.expect("a person");
+            w.people.set_folk(person, folk);
+        }
+        let ruler = w.world_map.factions[0].ruler.expect("a ruler");
+        w.world_map.factions[0].folk = Folk::Elf;
+        w.people.ring = Some(ruler);
+        w.people.ring_lost = false;
+        w.people.ring_colony = false;
+        w.weigh_star();
+        assert!(w.people.ring_keeps_elves());
+        (w, [ids[0], ids[1]], ruler)
+    }
+
+    fn corruption(w: &World, id: CitizenId) -> u8 {
+        w.citizens.get(id).unwrap().corruption
+    }
+
+    fn lost(w: &World) -> usize {
+        (w.people.history.entries().iter())
+            .filter(|e| matches!(e.what, Happened::BlessingLost { .. }))
+            .count()
+    }
+
+    #[test]
+    fn a_blessed_elf_of_the_colony_takes_no_rot_and_sheds_what_they_had() {
+        let (mut w, [elf, man], ruler) = blessed();
+        w.taint_citizen(elf, 40);
+        w.taint_citizen(man, 40);
+        assert_eq!((corruption(&w, elf), corruption(&w, man)), (0, 40));
+        w.people.ring = Some(w.citizens.get(man).unwrap().person.unwrap());
+        w.weigh_star();
+        w.taint_citizen(elf, 40);
+        assert_eq!(corruption(&w, elf), 40);
+        w.people.ring = Some(ruler);
+        w.weigh_star();
+        w.run_curses();
+        assert_eq!((corruption(&w, elf), corruption(&w, man)), (0, 40));
+    }
+
+    #[test]
+    fn a_colony_that_brings_the_first_star_in_ends_the_blessing_once_and_says_so() {
+        let (mut w, [elf, _], ruler) = blessed();
+        let at: Pos = w.citizens.get(elf).unwrap().pos;
+        w.events.clear();
+        w.holder_brings_ring(Some(ruler), at);
+        w.weigh_star();
+        w.weigh_star();
+        assert!(!w.people.ring_keeps_elves(), "no colony hand gives it");
+        assert_eq!(lost(&w), 1);
+        assert!(happened(&w, |h| matches!(
+            h,
+            Happened::BlessingLost {
+                hands: StarHands::Colony,
+                ..
+            }
+        )));
+        assert!(
+            w.events()
+                .iter()
+                .any(|e| matches!(e, Event::WorldNews { .. }))
+        );
+        w.taint_citizen(elf, 40);
+        assert_eq!(corruption(&w, elf), 40, "the elf wearer's own colony");
+        let names = Names {
+            people: &w.people,
+            settlements: &w.world_map.settlements,
+            factions: &w.world_map.factions,
+            first_king: None,
+            length: 250,
+            history_seed: 0,
+        };
+        let said = crate::plain(&w.people.history.entries().last().unwrap().sentence(&names));
+        assert!(said.contains("the First Star"), "{said}");
+        assert!(said.contains("now the colony has it."), "{said}");
+    }
+
+    #[test]
+    fn an_old_save_shows_the_new_name_and_has_the_blessing_at_once() {
+        let mut w = hostile_colony(0, 0);
+        let ruler = w.world_map.factions[0].ruler.expect("a ruler");
+        w.world_map.factions[0].folk = Folk::Elf;
+        w.people.ring = Some(ruler);
+        w.weigh_star();
+        let entries = w.people.history.entries().len();
+        for version in [89, crate::SAVE_VERSION] {
+            let w = World::load_bytes(&w.save_bytes_as(version)).expect("loads");
+            assert!(w.people.ring_keeps_elves(), "save {version}");
+            assert_eq!(w.people.history.entries().len(), entries);
+            let names = Names {
+                people: &w.people,
+                settlements: &w.world_map.settlements,
+                factions: &w.world_map.factions,
+                first_king: None,
+                length: 250,
+                history_seed: 0,
+            };
+            assert!((w.people.history.entries().iter()).any(|e| {
+                crate::plain(&e.sentence(&names)).contains("Anisylu, the First Star")
+            }));
+        }
+        w.people.ring_lost = true;
+        w.weigh_star();
+        let w = World::load_bytes(&w.save_bytes()).expect("loads");
+        assert!(!w.people.ring_keeps_elves());
+    }
+}

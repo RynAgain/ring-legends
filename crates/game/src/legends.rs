@@ -111,6 +111,8 @@ pub fn group_of(what: &Happened) -> Group {
         | Happened::RingTaken { .. }
         | Happened::RingPassed { .. }
         | Happened::RingFell { .. }
+        | Happened::BlessingLost { .. }
+        | Happened::BlessingBack { .. }
         | Happened::RingSeized { .. }
         | Happened::RingStolen { .. }
         | Happened::RingRecovered { .. }
@@ -857,7 +859,7 @@ pub(crate) fn ring_head(names: &Names) -> Vec<Row> {
     let mut rows = vec![heading(sim::FIRST_STAR_TITLE)];
     rows.push(vec![plain(
         "Anisylu is elvish for first star. Its brightness is the life and the divine \
-         blessing of the elves. While an elven ruler holds it, no elf sickens or dies of age.",
+         blessing of the elves. While an elven ruler holds it, no elf falls ill or dies of age.",
     )]);
     rows.push(match names.people.ring {
         Some(p) if names.people.ring_lost => {

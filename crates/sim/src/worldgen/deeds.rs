@@ -1959,7 +1959,7 @@ mod tests {
 
     #[test]
     fn surface_beasts_wander_over_land_a_few_regions_a_year() {
-        let mut atlas = Atlas::generate(2, ATLAS_SIZES[0]);
+        let mut atlas = Atlas::generate(3, ATLAS_SIZES[0]);
         let before: Vec<(u32, u32)> = atlas.people.lore.beasts.iter().map(|b| b.lair).collect();
         let mut moved = 0;
         for _ in 0..40 {

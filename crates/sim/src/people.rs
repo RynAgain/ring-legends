@@ -7,9 +7,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::atlas::hash;
-use crate::history::{Happened, History};
+use crate::history::{Happened, History, StarHands};
 use crate::names::{self, Role, Tongue};
-use crate::settlement::{FactionId, SettlementId, SuccessionLaw};
+use crate::settlement::{Faction, FactionId, SettlementId, SuccessionLaw};
 use crate::skills::{LEARNING_AGE, Skills};
 use crate::{Labors, Rng};
 
@@ -535,6 +535,14 @@ impl Person {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct StarState {
+    holder: PersonId,
+    hands: StarHands,
+    /// The holder rules an elven realm: the elves have the blessing.
+    blessed: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Register {
     people: Vec<Person>,
@@ -578,6 +586,10 @@ pub struct Register {
     /// The colony has the ring; `ring` is then the last holder before it.
     #[serde(default)]
     pub ring_colony: bool,
+    /// Where the First Star is, as last weighed; see [`Self::weigh_star`].
+    /// Not saved: a load weighs it again, writing nothing.
+    #[serde(skip)]
+    star: Option<StarState>,
     /// Who holds each lesser ring of the elements, in [`Element::ALL`]
     /// order (see 05).
     #[serde(default)]
@@ -742,7 +754,7 @@ impl Register {
                 0.0
             } else if elder {
                 self.age_death_odds_of(id)
-            } else if p.stage(year) == LifeStage::Adult {
+            } else if p.stage(year) == LifeStage::Adult && !self.keeps_from_sickness(p.folk) {
                 p.folk.early_death_odds()
             } else {
                 0.0
@@ -888,29 +900,74 @@ impl Register {
         }
     }
 
-    /// Whether the First Star keeps the elves from old age: an elven ruler holds
-    /// it. A holder who died this year still counts, because the heir takes
-    /// the ring the same day, so there is no gap between kings when the old
-    /// die off. Once it is lost, or in the colony's hands, or with a ruler
-    /// of another folk, or its holder has been dead for a year with no heir
-    /// seated, it does not.
+    /// Whether the elves have the blessing of the First Star: no full elf
+    /// sickens or dies of illness or age.
     pub fn ring_keeps_elves(&self) -> bool {
-        self.ring.is_some_and(|holder| {
-            let Some(p) = self.people.get(holder as usize) else {
-                return false;
-            };
-            !self.ring_lost
-                && !self.ring_colony
-                && p.folk == Folk::Elf
-                && p.gone.is_none_or(|(year, _)| year >= self.year)
-        })
+        self.star.is_some_and(|s| s.blessed)
     }
 
-    /// Yearly odds that `id` dies of age: the folk's curve, nothing for an
-    /// elf while [`Self::ring_keeps_elves`].
+    /// The one check for the blessing: whether someone of `folk` is kept
+    /// from sickness and age.
+    pub fn keeps_from_sickness(&self, folk: Folk) -> bool {
+        folk == Folk::Elf && self.ring_keeps_elves()
+    }
+
+    /// Looks again at who has the First Star, and writes it in the history
+    /// when the elves lose the blessing or get it back; returns whether it
+    /// did. To be called after the ring or a seat changes hands. The first
+    /// look, of a new or a loaded world, writes nothing. A holder who died
+    /// this year still counts, because the heir takes the ring the same
+    /// day, so there is no gap between kings when the old die off.
+    pub fn weigh_star(&mut self, factions: &[Faction]) -> bool {
+        let Some(holder) = self.ring else {
+            return false;
+        };
+        let hands = if self.ring_colony {
+            StarHands::Colony
+        } else if self.ring_lost {
+            StarHands::Lost
+        } else {
+            StarHands::Held
+        };
+        let alive = self
+            .people
+            .get(holder as usize)
+            .is_some_and(|p| p.gone.is_none_or(|(year, _)| year >= self.year));
+        let realm = factions
+            .iter()
+            .position(|f| f.folk == Folk::Elf && f.ruler == Some(holder))
+            .filter(|_| hands == StarHands::Held && alive);
+        let now = StarState {
+            holder,
+            hands,
+            blessed: realm.is_some(),
+        };
+        let Some(was) = self.star.replace(now) else {
+            return false;
+        };
+        let what = match (was.blessed, realm) {
+            (true, None) => Happened::BlessingLost {
+                old: was.holder,
+                now: holder,
+                hands,
+            },
+            (false, Some(realm)) => Happened::BlessingBack {
+                old: was.holder,
+                hands: was.hands,
+                now: holder,
+                realm: realm as FactionId,
+            },
+            _ => return false,
+        };
+        self.history.push(self.year, what);
+        true
+    }
+
+    /// Yearly odds that `id` dies of age: the folk's curve, nothing for one
+    /// [`Self::keeps_from_sickness`].
     pub fn age_death_odds_of(&self, id: PersonId) -> f32 {
         let p = &self.people[id as usize];
-        if p.folk == Folk::Elf && self.ring_keeps_elves() {
+        if self.keeps_from_sickness(p.folk) {
             return 0.0;
         }
         p.folk.age_death_odds(p.age(self.year))
@@ -2993,7 +3050,7 @@ mod tests {
     }
 
     #[test]
-    fn elves_past_old_age_do_not_die_of_it_while_an_elf_holds_the_first_star() {
+    fn elves_past_old_age_do_not_die_of_it_while_an_elven_ruler_holds_the_first_star() {
         let mut r = Register::of_people(vec![
             born_at(Folk::Elf, -1000),
             born_at(Folk::Elf, -1000),
@@ -3002,6 +3059,7 @@ mod tests {
         r.year = 0;
         assert!(r.age_death_odds_of(1) > 0.0);
         r.ring = Some(0);
+        r.weigh_star(&[seat(Folk::Elf, 0)]);
         assert!(r.ring_keeps_elves());
         assert_eq!(r.age_death_odds_of(1), 0.0);
         assert!(r.age_death_odds_of(2) > 0.0, "men still age");
@@ -3013,25 +3071,28 @@ mod tests {
     }
 
     #[test]
-    fn old_age_returns_when_no_elf_holds_the_first_star() {
+    fn old_age_returns_when_no_elven_ruler_holds_the_first_star() {
         let mut r = Register::of_people(vec![
             born_at(Folk::Elf, -1000),
             born_at(Folk::Elf, -1000),
             born_at(Folk::Men, 0),
         ]);
         r.year = 0;
-        r.ring = Some(2);
-        assert!(!r.ring_keeps_elves());
-        assert!(r.age_death_odds_of(1) > 0.0);
-        r.ring = Some(0);
-        r.ring_lost = true;
-        assert!(r.age_death_odds_of(1) > 0.0);
-        r.ring_lost = false;
-        r.ring_colony = true;
-        assert!(r.age_death_odds_of(1) > 0.0);
-        r.ring_colony = false;
-        r.ring = None;
-        assert!(r.age_death_odds_of(1) > 0.0);
+        let realms = [seat(Folk::Elf, 0), seat(Folk::Men, 2), seat(Folk::Men, 1)];
+        let mut weighed = |set: &dyn Fn(&mut Register)| {
+            r.ring = Some(0);
+            (r.ring_lost, r.ring_colony) = (false, false);
+            r.weigh_star(&realms);
+            assert!(r.ring_keeps_elves());
+            set(&mut r);
+            r.weigh_star(&realms);
+            assert!(!r.ring_keeps_elves());
+            assert!(r.age_death_odds_of(1) > 0.0);
+        };
+        weighed(&|r| r.ring = Some(2));
+        weighed(&|r| r.ring = Some(1));
+        weighed(&|r| r.ring_lost = true);
+        weighed(&|r| r.ring_colony = true);
     }
 
     #[test]
@@ -3042,19 +3103,105 @@ mod tests {
             born_at(Folk::Elf, -1000),
         ]);
         r.year = 0;
+        let realms = [seat(Folk::Elf, 0)];
         r.ring = Some(0);
         r.end(0, Gone::Died);
         assert!(!r.get(0).alive());
+        r.weigh_star(&realms);
         assert!(r.ring_keeps_elves());
         assert_eq!(r.age_death_odds_of(1), 0.0);
-        r.ring = Some(2);
-        assert_eq!(r.age_death_odds_of(1), 0.0);
         r.year = 1;
-        r.ring = Some(0);
+        r.weigh_star(&realms);
         assert!(
             !r.ring_keeps_elves(),
             "a holder long dead with no heir keeps nothing"
         );
+    }
+
+    fn seat(folk: Folk, ruler: PersonId) -> Faction {
+        Faction {
+            name: "Realm".into(),
+            folk,
+            towns: vec![0],
+            ruler: Some(ruler),
+            law: SuccessionLaw::Bloodline,
+            named_heir: None,
+        }
+    }
+
+    /// Who fell ill and died of it over `years`, of the elves and of the
+    /// half-elves.
+    fn ill(r: &mut Register, rng: &mut Rng, factions: &[Faction], years: u32) -> (usize, usize) {
+        let dead = |r: &Register, folk| {
+            (0..r.len() as PersonId)
+                .filter(|&id| {
+                    r.get(id).folk == folk && r.get(id).cause == Some(DeathCause::Illness)
+                })
+                .count()
+        };
+        let before = (dead(r, Folk::Elf), dead(r, Folk::HalfElf));
+        for _ in 0..years {
+            r.pass_year(rng, &[], &[0, 1]);
+            r.weigh_star(factions);
+        }
+        (
+            dead(r, Folk::Elf) - before.0,
+            dead(r, Folk::HalfElf) - before.1,
+        )
+    }
+
+    #[test]
+    fn the_first_star_keeps_elves_from_illness_only_while_an_elven_ruler_has_it() {
+        // 0 rules the elves, 1 rules the men, then elves and half-elves.
+        let mut people = vec![born_at(Folk::Elf, -100), born_at(Folk::Men, -20)];
+        people.extend((0..4000).map(|i| {
+            let folk = if i % 2 == 0 { Folk::Elf } else { Folk::HalfElf };
+            born_at(folk, -60)
+        }));
+        let mut r = Register::of_people(people);
+        r.year = 0;
+        let realms = [seat(Folk::Elf, 0), seat(Folk::Men, 1)];
+        let mut rng = Rng::mixed(11);
+        r.ring = Some(0);
+        r.weigh_star(&realms);
+        let (elves, half) = ill(&mut r, &mut rng, &realms, 15);
+        assert_eq!(elves, 0);
+        assert!(half > 0, "a half-elf still falls ill");
+        r.ring = Some(1);
+        r.weigh_star(&realms);
+        assert!(ill(&mut r, &mut rng, &realms, 15).0 > 0);
+        r.ring = Some(0);
+        r.weigh_star(&realms);
+        assert_eq!(ill(&mut r, &mut rng, &realms, 15).0, 0);
+        let told: Vec<&Happened> = (r.history.entries().iter())
+            .map(|e| &e.what)
+            .filter(|w| {
+                matches!(
+                    w,
+                    Happened::BlessingLost { .. } | Happened::BlessingBack { .. }
+                )
+            })
+            .collect();
+        assert_eq!(
+            told,
+            [
+                &Happened::BlessingLost {
+                    old: 0,
+                    now: 1,
+                    hands: StarHands::Held
+                },
+                &Happened::BlessingBack {
+                    old: 1,
+                    hands: StarHands::Held,
+                    now: 0,
+                    realm: 0
+                },
+            ]
+        );
+        // An elf who rules no realm gets the elves nothing by holding it.
+        r.ring = Some(2);
+        r.weigh_star(&realms);
+        assert!(ill(&mut r, &mut rng, &realms, 15).0 > 0);
     }
 
     #[test]

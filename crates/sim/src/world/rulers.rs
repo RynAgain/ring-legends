@@ -11,6 +11,15 @@ impl World {
         self.people.history.push(year, what);
     }
 
+    /// Looks again at who has the First Star, and tells the news when the
+    /// elves lose its blessing or get it back.
+    pub(crate) fn weigh_star(&mut self) {
+        if self.people.weigh_star(&self.world_map.factions) {
+            let entry = self.people.history.entries().len() as u32 - 1;
+            self.events.push(Event::WorldNews { entry });
+        }
+    }
+
     /// The colony's founding is written the first day it has people and a
     /// world around it.
     pub(super) fn chronicle_founding(&mut self) {
@@ -32,6 +41,7 @@ impl World {
         let map = &self.world_map;
         crate::rule::scramble_ring(&mut self.people, &map.factions, &map.settlements);
         crate::lesser::keep_lesser_rings(&mut self.people, &map.factions);
+        self.weigh_star();
         for s in done {
             self.events.push(Event::RulerSucceeded {
                 faction: s.faction,

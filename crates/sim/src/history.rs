@@ -491,6 +491,29 @@ pub enum Happened {
         place: SettlementId,
         beast: u16,
     },
+    /// The First Star left the elven ruler `old`: sickness and age come
+    /// back to the elves. `now` is its holder, or its last one.
+    BlessingLost {
+        old: PersonId,
+        now: PersonId,
+        hands: StarHands,
+    },
+    /// An elven ruler has the First Star again. `old` and `hands` say where
+    /// it was.
+    BlessingBack {
+        old: PersonId,
+        hands: StarHands,
+        now: PersonId,
+        realm: FactionId,
+    },
+}
+
+/// Who has the First Star: its holder, nobody since they died, or the colony.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum StarHands {
+    Held,
+    Lost,
+    Colony,
 }
 
 /// What happened to an artifact in the colony.
@@ -698,6 +721,12 @@ impl Happened {
                 who == Subject::Ring || realm(f) || person(old) || person(new)
             }
             Happened::RingFell { old, at } => who == Subject::Ring || person(old) || place(at),
+            Happened::BlessingLost { old, now, .. } => {
+                who == Subject::Ring || person(old) || person(now)
+            }
+            Happened::BlessingBack {
+                old, now, realm: f, ..
+            } => who == Subject::Ring || realm(f) || person(old) || person(now),
             Happened::RingSeized { realm: f, by, at } => {
                 who == Subject::Ring || realm(f) || person(by) || place(at)
             }
@@ -906,6 +935,25 @@ impl Happened {
             }
             Happened::RingLost { realm, old } => vec![Subject::Ring, Realm(realm), Person(old)],
             Happened::RingFell { old, at } => vec![Subject::Ring, Person(old), Place(at)],
+            Happened::BlessingLost { old, now, hands } => {
+                let mut said = vec![Subject::Ring, Person(old), Person(now)];
+                if hands == StarHands::Colony {
+                    said.push(Colony);
+                }
+                said
+            }
+            Happened::BlessingBack {
+                old,
+                hands,
+                now,
+                realm,
+            } => {
+                let mut said = vec![Subject::Ring, Person(old), Person(now), Realm(realm)];
+                if hands == StarHands::Colony {
+                    said.push(Colony);
+                }
+                said
+            }
             Happened::RingSeized { realm, by, at } => {
                 vec![Subject::Ring, Realm(realm), Person(by), Place(at)]
             }
@@ -1341,6 +1389,50 @@ impl Entry {
                 .text("fell, at")
                 .place(names, at)
                 .text("."),
+            Happened::BlessingLost { old, now, hands } => {
+                let line = line
+                    .text("The elves lost the blessing of")
+                    .link("the First Star", Subject::Ring)
+                    .text(".")
+                    .person(names, old, None)
+                    .text("held it, and");
+                let line = match hands {
+                    StarHands::Held => line.text("now").person(names, now, None).text("has it."),
+                    StarHands::Lost => line.text("now no hand holds it."),
+                    StarHands::Colony => line
+                        .text("now the")
+                        .link("colony", Subject::Colony)
+                        .text("has it."),
+                };
+                line.text("Elves sicken and grow old again.")
+            }
+            Happened::BlessingBack {
+                old,
+                hands,
+                now,
+                realm,
+            } => {
+                let line = line
+                    .text("The blessing of")
+                    .link("the First Star", Subject::Ring)
+                    .text("came back to the elves.");
+                let line = match hands {
+                    StarHands::Held => line.person(names, old, None).text("held it, and"),
+                    StarHands::Lost => line
+                        .text("It lay lost after")
+                        .person(names, old, None)
+                        .text(", and"),
+                    StarHands::Colony => line
+                        .text("The")
+                        .link("colony", Subject::Colony)
+                        .text("held it, and"),
+                };
+                line.text("now")
+                    .person(names, now, None)
+                    .text("who rules the")
+                    .realm(names, realm)
+                    .text("holds it. No elf falls ill or dies of age.")
+            }
             Happened::RingSeized { realm, by, at } => line
                 .person(names, by, None)
                 .text("of the")

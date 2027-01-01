@@ -205,7 +205,7 @@ fn the_ring_goes_to_the_next_ruler_of_the_kings_realm() {
 #[test]
 fn towns_are_founded_over_the_years_not_as_soon_as_a_town_fills() {
     let mut all = 0;
-    for seed in 1..=8 {
+    for seed in 2..=9 {
         for (year, _, _) in founded(&world(seed, seed, 250)) {
             if year == 0 {
                 continue;

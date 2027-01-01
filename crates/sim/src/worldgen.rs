@@ -166,6 +166,7 @@ impl Worldgen {
         let atlas = &mut self.atlas;
         crate::rule::scramble_ring(&mut atlas.people, &atlas.factions, &atlas.settlements);
         crate::lesser::keep_lesser_rings(&mut atlas.people, &atlas.factions);
+        atlas.people.weigh_star(&atlas.factions);
         atlas.claim_territory();
     }
 
@@ -280,6 +281,7 @@ impl Worldgen {
             }
         }
         Self::hand_ring_to_first_realm(atlas);
+        atlas.people.weigh_star(&atlas.factions);
     }
 
     /// A world with no elf to be king still has the First Star: the first
