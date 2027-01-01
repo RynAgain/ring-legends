@@ -7,7 +7,7 @@ use super::orders::{Pick, target};
 use super::scene::LEVEL;
 use super::scene::{Grid, Kind};
 use super::slots::{Count, Slot};
-use super::view::{Door, Session, outdoor_colour, sky_step};
+use super::view::{Door, Session, outdoor_colour, sky_colour, sky_step};
 use super::walk::Eye;
 use crate::action::{Action, dispatch};
 use crate::render::{Decor, Facing};
@@ -1455,4 +1455,78 @@ fn a_click_on_a_bench_lists_what_it_makes_and_makes_it() {
     press(&mut app, What::Queue(1));
     let queue = &app.world().resource::<Sim>().world.workshops()[&bench].queue;
     assert_eq!(queue.iter().map(|l| l.recipe).collect::<Vec<_>>(), [1]);
+}
+
+#[test]
+fn the_sky_and_its_haze_turn_grey_with_rain_and_darker_in_a_storm() {
+    use crate::rain::tests::{FALLS, until};
+    use sim::Weather;
+    let sky = |weather| sky_colour(32, weather).to_srgba();
+    let blue = |weather| sky(weather).blue - sky(weather).red;
+    for weather in FALLS {
+        assert!(blue(weather) * 2.0 < blue(Weather::Clear), "{weather:?}");
+        let (mut app, ..) = app();
+        until(&mut app.world_mut().resource_mut(), weather);
+        enter(&mut app);
+        app.update();
+        let sim = app.world().resource::<Sim>();
+        assert_eq!(sim.world.weather(), weather);
+        let want = sky_colour(sky_step(sim.world.tick()), weather);
+        let eye = app.world().resource::<Session>().camera;
+        let eye = app.world().entity(eye);
+        assert!(matches!(
+            eye.get::<Camera>().expect("camera").clear_color,
+            ClearColorConfig::Custom(c) if c == want
+        ));
+        assert_eq!(eye.get::<DistanceFog>().expect("fog").color, want);
+    }
+    let light = |weather| sky(weather).green;
+    assert!(light(Weather::Storm) < light(Weather::Rain));
+}
+
+/// Where everything that falls is drawn, from the eye.
+fn falling(app: &mut App) -> Vec<[f32; 3]> {
+    use bevy::camera::visibility::NoFrustumCulling;
+    let mut drawn = app
+        .world_mut()
+        .query_filtered::<&Mesh3d, With<NoFrustumCulling>>();
+    let meshes = app.world().resource::<Assets<Mesh>>();
+    drawn
+        .iter(app.world())
+        .flat_map(|m| {
+            let mesh = meshes.get(&m.0).expect("a mesh");
+            let at = mesh.attribute(Mesh::ATTRIBUTE_POSITION).expect("places");
+            at.as_float3().expect("places").to_vec()
+        })
+        .collect()
+}
+
+#[test]
+fn rain_falls_round_the_eye_stands_still_paused_and_ends() {
+    use crate::rain::{Rain, tests::until};
+    let (mut app, ..) = app();
+    until(&mut app.world_mut().resource_mut(), sim::Weather::Storm);
+    app.world_mut().resource_mut::<Sim>().paused = true;
+    enter(&mut app);
+    app.update();
+    let held = falling(&mut app);
+    assert!(!held.is_empty());
+    app.update();
+    assert!(falling(&mut app) == held, "still while paused");
+    app.world_mut().resource_mut::<Rain>().secs += 0.05;
+    app.update();
+    assert!(falling(&mut app) != held, "it moves with the time");
+    let world = &mut app.world_mut().resource_mut::<Sim>().world;
+    let mut map = world.world_map().clone();
+    let climate = map.climate.take();
+    world.set_world_map(map.clone());
+    app.update();
+    assert!(falling(&mut app).is_empty(), "over with the storm");
+    map.climate = climate;
+    let world = &mut app.world_mut().resource_mut::<Sim>().world;
+    world.set_world_map(map);
+    app.update();
+    assert!(!falling(&mut app).is_empty());
+    tap(&mut app, KeyCode::Escape);
+    assert!(!inside(&app) && falling(&mut app).is_empty());
 }

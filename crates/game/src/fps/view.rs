@@ -30,7 +30,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::ui::{IsDefaultUiCamera, UiTargetCamera};
 use bevy::window::{CursorGrabMode, CursorOptions};
-use sim::{CHUNK, CitizenId, Command, DAY_TICKS, Pos, World};
+use sim::{CHUNK, CitizenId, Command, DAY_TICKS, Pos, Weather, World};
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
@@ -62,6 +62,7 @@ const STEPS: [KeyCode; 8] = [
 ];
 
 pub(crate) fn plugin(app: &mut App) {
+    app.init_resource::<crate::rain::Rain>();
     app.add_systems(
         Update,
         (
@@ -77,6 +78,7 @@ pub(crate) fn plugin(app: &mut App) {
             creatures,
             doors,
             light,
+            super::rain::rain,
             orders::areas,
             hud,
             slots::show,
@@ -161,6 +163,8 @@ pub(super) struct Session {
     version: u64,
     /// How light the sky is, in 32 steps.
     day: u8,
+    /// What is falling round the eye.
+    pub(super) shower: Option<super::rain::Shower>,
 }
 
 type CardKey = (AssetId<Image>, URect, bool, [u8; 4]);
@@ -468,6 +472,7 @@ fn start(commands: &mut Commands, sim: &Sim, who: CitizenId, stores: &mut Stores
         next: 0,
         version: world.map().version(),
         day: 0,
+        shower: None,
     }
 }
 
@@ -783,6 +788,19 @@ pub(super) fn outdoor_colour(day: u8) -> Color {
 
 fn daylight(day: u8) -> f32 {
     0.4 + 0.6 * f32::from(day) / 32.0
+}
+
+/// The sky, and the haze far off: blue when clear, grey under rain and
+/// snow, darker in a storm.
+pub(super) fn sky_colour(day: u8, weather: Weather) -> Color {
+    let light = 0.02 + 0.98 * f32::from(day) / 32.0;
+    let [r, g, b] = match weather {
+        Weather::Clear => [0.45, 0.62, 0.74],
+        Weather::Rain => [0.44, 0.49, 0.5],
+        Weather::Storm => [0.26, 0.3, 0.31],
+        Weather::Snow => [0.56, 0.6, 0.6],
+    };
+    Color::srgb(0.04 + r * light, 0.05 + g * light, 0.12 + b * light)
 }
 
 /// The sky's step at `tick`: a soft swing from midnight to noon and back.
@@ -1138,7 +1156,6 @@ fn light(
         return;
     };
     let day = sky_step(sim.world.tick());
-    let light = daylight(day);
     let changed = session.day != day;
     session.day = day;
     if changed {
@@ -1157,8 +1174,7 @@ fn light(
     let Ok((mut camera, mut fog)) = camera.get_mut(session.camera) else {
         return;
     };
-    let dark = 0.02 + 0.98 * (light - 0.4) / 0.6;
-    let sky = Color::srgb(0.04 + 0.45 * dark, 0.05 + 0.62 * dark, 0.12 + 0.74 * dark);
+    let sky = sky_colour(day, sim.world.weather());
     camera.clear_color = ClearColorConfig::Custom(sky);
     let outside = session.grid.cell(session.eye.tile()).sky;
     let (colour, start, end) = if outside {

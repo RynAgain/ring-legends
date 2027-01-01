@@ -8,6 +8,7 @@ mod hands;
 mod hud;
 mod mesh;
 mod orders;
+mod rain;
 mod scene;
 mod slots;
 mod view;

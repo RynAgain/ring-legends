@@ -521,4 +521,6 @@ fn frame_times_with_and_without_rain() {
     timed(&mut walk, "flat zoomed out");
     look(&mut walk, at, true, 4.0);
     timed(&mut walk, "iso zoomed out");
+    walk.enter();
+    timed(&mut walk, "first person");
 }

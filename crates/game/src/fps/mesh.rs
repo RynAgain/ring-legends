@@ -2,7 +2,7 @@
 //! out, and light is painted into the corners.
 
 use super::atlas::{Atlas, Over, Tex, uv};
-use super::scene::{Cell, Grid, Kind, LEVEL};
+use super::scene::{BRIM, Cell, Grid, Kind, LEVEL};
 use crate::render::shapes::{Cube, Part, Stuff, UNIT};
 use crate::render::{Decor, TreeLook, trunk_half};
 use bevy::math::Vec3;
@@ -670,12 +670,12 @@ pub fn build(grid: &Grid, atlas: &mut Atlas, (cx, cy, cz): (i32, i32, i32)) -> C
                     Kind::Stair => b.stair(p, m),
                     Kind::Liquid => {
                         b.slab(p, m, true);
-                        b.liquid(p, Tex::Water, LEVEL * 0.8, 0.75);
+                        b.liquid(p, Tex::Water, BRIM, 0.75);
                     }
                     Kind::Open => {}
                 }
                 if !cell.solid() {
-                    let deep = |d: u8| f32::from(d) / 7.0 * LEVEL * 0.8;
+                    let deep = |d: u8| f32::from(d) / 7.0 * BRIM;
                     if cell.things.water > 0 {
                         b.liquid(p, Tex::Water, deep(cell.things.water), 0.7);
                     }
