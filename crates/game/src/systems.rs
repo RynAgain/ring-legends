@@ -202,6 +202,14 @@ fn bones(c: &sim::Citizen) -> Option<sim::MaterialId> {
     })
 }
 
+/// What the statue `c` carries to its place or to a pile is made of.
+fn statue(world: &World, c: &sim::Citizen) -> Option<sim::MaterialId> {
+    let set_up = c.build.and_then(|b| b.item).filter(|i| i.carrying);
+    let put_away = c.carry.filter(|k| k.carrying).map(|k| k.item);
+    let item = world.items().get(set_up.map(|i| i.item).or(put_away)?)?;
+    (item.kind == ItemKind::Statue).then_some(item.material)
+}
+
 /// `looks` are theirs by [`sim::Looks::of`], which the callers that run
 /// each frame keep.
 pub(crate) fn citizen_look(
@@ -223,6 +231,7 @@ pub(crate) fn citizen_look(
             .map(|h| material::class(h.material)),
         hurts: hurts(&citizen.body),
         bones: bones(citizen),
+        statue: statue(world, citizen),
         ..CitizenLook::colony(world.stage_of(id), sex, outfit(looks.dress))
     }
 }
@@ -1018,6 +1027,9 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
     });
     render::lay_facings(map, &mut marks, engines, z);
     render::lay_graves(map, &mut marks, world.graves().keys().copied(), z);
+    let statues = (world.furniture().keys()).filter(|p| p.z == z);
+    let statues = statues.filter_map(|&p| Some((p, world.statue_at(p)?.shows)));
+    render::lay_statues(map, &mut marks, statues, z);
     render::lay_made(
         map,
         &mut marks,

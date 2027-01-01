@@ -28,6 +28,8 @@ pub(crate) mod shots;
 #[cfg(test)]
 mod slab_tests;
 #[cfg(test)]
+mod statue_shots;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 pub(crate) mod tomb_shots;

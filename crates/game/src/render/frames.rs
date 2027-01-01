@@ -551,6 +551,28 @@ mod tests {
     }
 
     #[test]
+    fn a_carried_statue_shows_in_its_own_colour_instead_of_a_crate() {
+        let art = Baked::new();
+        for facing in Facing::ALL {
+            let with = |statue| {
+                let look = look(Folk::Men, LifeStage::Adult, Sex::Male, Outfit::Tunic);
+                let look = CitizenLook {
+                    facing,
+                    statue,
+                    ..look
+                };
+                [Pose::Carry, Pose::Idle].map(|pose| art.citizen_frames(look, pose))
+            };
+            let [carry, idle] = with(None);
+            let [gold, gold_idle] = with(Some(material::GOLD));
+            let [marble, _] = with(Some(material::MARBLE));
+            assert_ne!(carry, gold, "{facing:?}");
+            assert_ne!(gold, marble, "{facing:?}");
+            assert_eq!(idle, gold_idle, "{facing:?}");
+        }
+    }
+
+    #[test]
     fn a_strip_holds_each_pose_where_start_says() {
         let art = Baked::new();
         for stage in [

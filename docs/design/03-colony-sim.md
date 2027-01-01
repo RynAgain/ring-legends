@@ -40,6 +40,15 @@ Status: in. `World::lost`, `Event::ColonyLost` at the last death and `Command::S
 - Grief, in mood lost and days from the death: for kin 12 for up to 20 days while the body lies, 6 for up to 10 in a grave, 5 in a coffin; for a friend 8 for up to 12, then 4 for up to 6, or 3 in a coffin. A burial replaces the grief of the death and never adds to it.
 - The auto fort lays out its tomb as before and makes no coffins.
 
+## Statues and fine rooms
+
+- A statue is made of 3 stone at the stonecutter or 3 bars of any metal at the forge, and set up from the Build menu. Nobody is blocked by one. Taking it down gives the same statue back.
+- Each shows a person in one of six poses, a beast, or a person against a beast, with one line about the deed. It is taken from the records the colony knows the way an engraving is, half the time from the years since the founding. It is chosen once, by the seed, and stays with the item (`World.statues`).
+- A statue gives its room 3 points, 1 to 8 for its material and 2 for each step of quality. That beauty is felt 2 tiles around it. Its price counts as wealth like any item's.
+- One word says what a room is worth, by the one room value for every kind of room: plain, fine from 12, grand from 60, splendid from 150. It stands on the pages of rooms, bedrooms, offices, libraries and warehouses. Nobles and the ruler ask for rooms, never for a value.
+- A citizen who is in a fine room that is not their own bedroom, or passes fine statues or engravings outside one, is glad of it: 1 mood for a day, 2 in a grand or splendid place. Each citizen looks on one day in 3. It never pushes another thought out, and a jail or a pasture gives none.
+- The auto fort makes no statues.
+
 ## Bones
 
 - The butcher gives a bone with each carcass (`BUTCHER_BONES`). A big animal leaves more carcasses, so it gives more: a burrowhop 1, a fernstag 3, a tuskhog 4, a gloomback 8.
@@ -101,7 +110,7 @@ Every store has a **filter** (category, material, quality, condition) and a **pr
 ### Boxes and barrels (#221)
 
 - A floor tile holds 40 units of one good, or 4 items. With a box or barrel on it, it holds 120 units of one good, or 12 items, not both. `tile_holds` in `world/stores.rs` is the one place that says how much.
-- A box takes dry goods and items. Big pieces (chair, table, bed, stool, ladder, barrel, coffin, ballista bolt, another box) go in nothing. A barrel takes food, seed and drink, and is the same barrel a brewery fills.
+- A box takes dry goods and items. Big pieces (chair, table, bed, stool, ladder, barrel, coffin, statue, ballista bolt, another box) go in nothing. A barrel takes food, seed and drink, and is the same barrel a brewery fills.
 - A box is 2 wood at the carpenter or 2 metal at the forge. Barrels are wood.
 - Each store (stockpile tiles that touch) says how many boxes and how many barrels it wants, none at first. Haulers bring empty ones and fill those tiles first.
 - While a brewery has orders and no empty barrel lies free, none is taken to a store, and an empty one standing in a store goes back to it.

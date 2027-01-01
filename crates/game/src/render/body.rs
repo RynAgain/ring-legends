@@ -478,6 +478,26 @@ fn long_bone(f: &mut Frame, (x0, x1): (i32, i32), top: i32, m: MaterialId) {
     k.stamp(f, OUTLINE);
 }
 
+/// A statue held across on its back, from column `x0` to `x1`.
+fn laid_statue(f: &mut Frame, (x0, x1): (i32, i32), top: i32, m: MaterialId) {
+    let c = goods_color(m);
+    let (light, dark) = (scale(c, 1.25), scale(c, 0.7));
+    let mut k = Part::default();
+    k.rect(x1 - 2, x1, top - 2, top + 6, c);
+    k.rect(x1, x1, top - 2, top + 6, dark);
+    // The body, the shoulders, then a neck and a round head.
+    k.rect(x0 + 7, x1 - 3, top + 1, top + 3, c);
+    k.rect(x0 + 7, x1 - 3, top + 1, top + 1, light);
+    k.rect(x0 + 5, x0 + 7, top, top + 4, c);
+    k.rect(x0 + 5, x0 + 7, top, top, light);
+    k.rect(x0 + 5, x0 + 7, top + 4, top + 4, dark);
+    k.rect(x0 + 4, x0 + 4, top + 1, top + 3, dark);
+    k.rect(x0 + 1, x0 + 2, top, top + 4, light);
+    k.rect(x0, x0 + 3, top + 1, top + 3, light);
+    k.rect(x0 + 2, x0 + 2, top + 1, top + 1, dark);
+    k.stamp(f, OUTLINE);
+}
+
 /// A look standing at rest.
 pub(super) fn citizen_sprite(look: CitizenLook) -> Vec<u8> {
     figure(look, &Stance::default()).0
@@ -1329,6 +1349,9 @@ impl Person {
         if let Some(m) = self.look.bones {
             return long_bone(f, (x0 - 2, x1 + 2), top, m);
         }
+        if let Some(m) = self.look.statue {
+            return laid_statue(f, (x0 - 2, x1 + 2), top, m);
+        }
         let bottom = (top + 5).min(SOLE - 1);
         let mut k = Part::default();
         k.rect(x0, x1, top, bottom, CRATE);
@@ -1464,6 +1487,8 @@ impl Person {
             a.stamp(f, OUTLINE);
             if let Some(m) = self.look.bones {
                 long_bone(f, (x1, x1 + 10), ctop, m);
+            } else if let Some(m) = self.look.statue {
+                laid_statue(f, (x1, x1 + 12), ctop, m);
             } else {
                 let mut k = Part::default();
                 k.rect(x1 + 1, x1 + 7, ctop, bottom, CRATE);

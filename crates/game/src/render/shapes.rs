@@ -5,7 +5,12 @@
 use super::bins::BinLook;
 use super::pixel::{goods_color, noise, scale};
 use super::{ItemLook, Rgb, wood};
-use sim::{Furniture, ItemKind, MaterialId, MechKind, Pos, StoreBin, WorkshopKind, material};
+use sim::{
+    Furniture, ItemKind, Likeness, MaterialId, MechKind, Pos, StoreBin, WorkshopKind, material,
+};
+
+#[path = "statue_shapes.rs"]
+mod statues;
 
 /// Units along a tile's edge, one for each pixel of its art.
 pub const UNIT: f32 = 32.0;
@@ -30,6 +35,9 @@ pub enum Thing {
     Coffin,
     /// A box or barrel in a store, or a box put down somewhere.
     Bin(BinLook),
+    Statue(Likeness),
+    /// A statue put down on its back.
+    LaidStatue,
 }
 
 /// One tile of a thing, which may stand on several.
@@ -102,6 +110,7 @@ impl Part {
         let whole = match item.kind {
             ItemKind::Barrel => Thing::Barrel,
             ItemKind::Box => Thing::Bin(BinLook::empty(StoreBin::Box)),
+            ItemKind::Statue => Thing::LaidStatue,
             _ => return None,
         };
         let alone = item.below == [None; 2];
@@ -117,6 +126,15 @@ impl Part {
     pub fn grave(coffin: bool) -> Part {
         Part {
             whole: if coffin { Thing::Coffin } else { Thing::Grave },
+            x: 0,
+            y: 0,
+            facing: 0,
+        }
+    }
+
+    pub fn statue(shows: Likeness) -> Part {
+        Part {
+            whole: Thing::Statue(shows),
             x: 0,
             y: 0,
             facing: 0,
@@ -627,6 +645,8 @@ fn cubes(thing: Thing) -> Option<Vec<Cube>> {
         }
         Thing::Grave => grave(&mut kit),
         Thing::Coffin => shut_coffin(&mut kit),
+        Thing::Statue(shows) => statues::statue(&mut kit, shows),
+        Thing::LaidStatue => statues::lying(&mut kit),
     }
     Some(kit.0)
 }
@@ -1125,16 +1145,6 @@ fn shut_coffin(k: &mut Kit) {
     );
 }
 
-fn statue(k: &mut Kit) {
-    use Stuff::*;
-    k.cube(CarvedDark, (6.0, 26.0), (8.0, 26.0), (0.0, 2.0))
-        .cube(Carved, (8.0, 24.0), (10.0, 24.0), (2.0, 7.0))
-        .drum(Carved, (16.0, 17.0), 5.5, (7.0, 14.0))
-        .cube(Carved, (10.0, 22.0), (14.0, 20.0), (14.0, 22.0))
-        .cube(CarvedDark, (13.0, 19.0), (20.0, 22.0), (15.0, 17.5))
-        .drum(CarvedLight, (16.0, 17.0), 3.6, (22.5, 29.0));
-}
-
 fn grave(k: &mut Kit) {
     use Stuff::*;
     for (half, y, high) in [
@@ -1204,7 +1214,7 @@ fn furnishing(k: &mut Kit, piece: Furniture) -> Option<()> {
                 .cube(Wood, (1.0, 31.0), (13.0, 20.0), (27.5, 30.0));
         }
         Furniture::Coffin => open_coffin(k),
-        Furniture::Statue => statue(k),
+        Furniture::Statue => statues::statue(k, statues::PLAIN),
         Furniture::CompostBin => {
             k.cube(Leather, (5.0, 27.0), (5.0, 27.0), (0.0, 9.0))
                 .drum(Green, (12.0, 12.0), 5.0, (9.0, 12.0))
@@ -1798,7 +1808,7 @@ impl Lens<'_> {
             light *= 0.72;
         }
         if edge {
-            light *= 0.62;
+            light *= if stuff.carved() { 0.42 } else { 0.62 };
         }
         scale(c, light)
     }
@@ -1819,17 +1829,23 @@ fn cast_any(cubes: &[Cube], o: [f32; 3], d: [f32; 3], own: usize) -> bool {
 
 /// How far up the picture a unit of height lifts a thing in the fort view.
 const TILT: f32 = 0.5;
+/// The same for a statue, which is seen more from the front.
+const STATUE_TILT: f32 = 0.8;
 
 /// `part` from above and a little to the south, `px` square.
 pub fn from_above(part: Part, made: MaterialId) -> Option<Vec<Option<Dot>>> {
     let cubes = part.cubes()?;
     let whole = size(part.whole);
-    let tall = cubes.iter().map(|c| c.hi[2]).fold(0.0, f32::max) * TILT;
+    let tilt = match part.whole {
+        Thing::Statue(_) | Thing::Piece(Furniture::Statue) => STATUE_TILT,
+        _ => TILT,
+    };
+    let tall = cubes.iter().map(|c| c.hi[2]).fold(0.0, f32::max) * tilt;
     let squeeze = (whole.1 - tall) / whole.1;
     let (left, top) = part.corner();
     let lens = Lens {
         cubes: &cubes,
-        eye: [0.0, TILT / squeeze, 1.0],
+        eye: [0.0, tilt / squeeze, 1.0],
         sun: [-0.5, 0.35, 1.0],
         shade: [0.7, 0.74, 1.0],
         turned: (0, whole),
@@ -1839,7 +1855,7 @@ pub fn from_above(part: Part, made: MaterialId) -> Option<Vec<Option<Dot>>> {
         let (x, y) = (x as f32 + 0.5 + left, y as f32 + 0.5 + top);
         [x, (y - tall) / squeeze, 0.0]
     };
-    let spot = |p: [f32; 3]| (p[0] - left, p[1] * squeeze + tall - p[2] * TILT - top);
+    let spot = |p: [f32; 3]| (p[0] - left, p[1] * squeeze + tall - p[2] * tilt - top);
     let tile = UNIT as i32;
     Some(lens.draw((tile, tile), start, spot, |_| true))
 }
@@ -1887,7 +1903,7 @@ pub fn from_corner(
 mod tests {
     use super::*;
     use sim::material;
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
 
     const MECHS: [MechKind; 4] = [
         MechKind::Door,
@@ -1921,6 +1937,7 @@ mod tests {
             .chain(mechs)
             .chain([Thing::Barrel, Thing::Grave, Thing::Coffin])
             .chain([Thing::Bin(BinLook::empty(StoreBin::Box))])
+            .chain([Thing::LaidStatue])
             .collect()
     }
 
@@ -1933,6 +1950,8 @@ mod tests {
             Thing::Mech(kind, on) => vec![Part::mech(kind, on, false).unwrap()],
             Thing::Barrel => Part::item(lone(ItemKind::Barrel)).into_iter().collect(),
             Thing::Bin(_) => Part::item(lone(ItemKind::Box)).into_iter().collect(),
+            Thing::LaidStatue => Part::item(lone(ItemKind::Statue)).into_iter().collect(),
+            Thing::Statue(shows) => vec![Part::statue(shows)],
             Thing::Grave => vec![Part::grave(false)],
             Thing::Coffin => vec![Part::grave(true)],
         }
@@ -1989,6 +2008,49 @@ mod tests {
         }
     }
 
+    fn every_statue() -> Vec<Thing> {
+        statues::every().into_iter().map(Thing::Statue).collect()
+    }
+
+    #[test]
+    fn no_two_statues_look_alike_in_any_view() {
+        let made = material::MARBLE;
+        let mut flat = BTreeMap::new();
+        let mut iso = BTreeMap::new();
+        for thing in every_statue() {
+            let part = parts(thing)[0];
+            let dots = |d: Vec<Option<Dot>>| format!("{d:?}");
+            let top = dots(from_above(part, made).unwrap());
+            let side = dots(from_corner(part, made, 0, (64, 64), 47).unwrap());
+            for (seen, look) in [(&mut flat, top), (&mut iso, side)] {
+                if let Some(other) = seen.insert(look, thing) {
+                    panic!("{thing:?} looks like {other:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_statue_has_the_colour_of_what_it_is_made_of() {
+        let part = Part::statue(statues::PLAIN);
+        let colours: BTreeSet<_> = [
+            material::STONE,
+            material::MARBLE,
+            material::COPPER_BAR,
+            material::SILVER,
+            material::GOLD,
+            material::SYLUVEL,
+        ]
+        .map(|made| {
+            let dots = from_above(part, made).unwrap();
+            let sum = |k: usize| dots.iter().flatten().map(|d| u32::from(d.c[k])).sum();
+            [sum(0), sum(1), sum(2)]
+        })
+        .into_iter()
+        .collect::<BTreeSet<[u32; 3]>>();
+        assert_eq!(colours.len(), 6);
+    }
+
     #[test]
     fn every_tile_of_a_footprint_shows_something_from_every_side() {
         for part in shaped().into_iter().flat_map(parts) {
@@ -2004,7 +2066,7 @@ mod tests {
 
     #[test]
     fn a_shape_stays_over_its_own_floor_and_under_the_next_level() {
-        for whole in shaped() {
+        for whole in shaped().into_iter().chain(every_statue()) {
             let (wide, deep) = size(whole);
             // Only a square one turns.
             for facing in 0..if wide == deep { 4 } else { 1 } {
@@ -2025,7 +2087,8 @@ mod tests {
 
     #[test]
     fn iso_shows_nothing_cut_off_at_the_edge_of_a_picture() {
-        for part in shaped().into_iter().flat_map(parts) {
+        let all = shaped().into_iter().chain(every_statue());
+        for part in all.flat_map(parts) {
             for rot in 0..4 {
                 let dots = corner(part, rot);
                 assert!(dots[..64].iter().all(Option::is_none), "{part:?}");

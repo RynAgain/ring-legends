@@ -542,7 +542,10 @@ fn a_coffin_is_made_where_beds_are_and_planned_from_the_item() {
         let later = later.skip_while(coins).skip_while(of_bone);
         let boxed = later.clone().take_while(|r| boxes(r)).count();
         assert_eq!(boxed > 0, shop != Stonecutter);
-        assert!(later.clone().skip(boxed).all(statues), "after all saved ones");
+        assert!(
+            later.clone().skip(boxed).all(statues),
+            "after all saved ones"
+        );
         assert_eq!(later.count() > boxed, shop != Carpenter);
     }
 }

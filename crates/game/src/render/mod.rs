@@ -118,6 +118,8 @@ pub struct CitizenLook {
     pub hurts: [Hurt; 4],
     /// The bones they carry, drawn instead of a crate.
     pub bones: Option<MaterialId>,
+    /// The statue they carry, drawn instead of a crate.
+    pub statue: Option<MaterialId>,
 }
 
 /// The side of a person that is drawn. A side view faces the right of the
@@ -158,6 +160,7 @@ impl CitizenLook {
             coins: None,
             hurts: [Hurt::None; 4],
             bones: None,
+            statue: None,
         }
     }
 
@@ -772,6 +775,19 @@ pub fn lay_graves(map: &Map, decor: &mut [Decor], graves: impl Iterator<Item = P
     for p in graves.filter(|p| p.z == z) {
         let d = &mut decor[(p.y * sx + p.x) as usize];
         d.part = Some(Part::grave(d.piece == Some(Furniture::Coffin)));
+    }
+}
+
+/// Shows what each statue on level `z`, laid by [`lay_rooms`], is of.
+pub fn lay_statues(
+    map: &Map,
+    decor: &mut [Decor],
+    statues: impl Iterator<Item = (Pos, sim::Likeness)>,
+    z: i32,
+) {
+    let sx = map.size().0;
+    for (p, shows) in statues.filter(|(p, _)| p.z == z) {
+        decor[(p.y * sx + p.x) as usize].part = Some(Part::statue(shows));
     }
 }
 
