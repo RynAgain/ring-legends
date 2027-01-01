@@ -3,6 +3,7 @@
 //! directly.
 
 mod baked;
+mod body;
 mod creature_frames;
 mod flora;
 mod frames;
@@ -81,9 +82,26 @@ pub struct CitizenLook {
     pub folk: Folk,
     pub sex: Sex,
     pub outfit: Outfit,
+    pub facing: Facing,
+}
+
+/// The side of a person that is drawn. A side view faces the right of the
+/// picture and is mirrored for the left.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Facing {
+    #[default]
+    Front,
+    Back,
+    Side,
+}
+
+impl Facing {
+    #[cfg(test)]
+    pub const ALL: [Facing; 3] = [Facing::Front, Facing::Back, Facing::Side];
 }
 
 impl CitizenLook {
+    #[cfg(test)]
     pub const STAGES: [LifeStage; 4] = [
         LifeStage::Baby,
         LifeStage::Child,
@@ -99,9 +117,11 @@ impl CitizenLook {
             sex,
             outfit,
             folk: Folk::Men,
+            facing: Facing::Front,
         }
     }
 
+    #[cfg(test)]
     pub fn colony_variants() -> impl Iterator<Item = Self> {
         Folk::ALL.into_iter().flat_map(|folk| {
             Self::STAGES.into_iter().flat_map(move |stage| {
@@ -111,6 +131,7 @@ impl CitizenLook {
                         folk,
                         sex,
                         outfit,
+                        facing: Facing::Front,
                     })
                 })
             })
@@ -137,6 +158,7 @@ pub fn citizen_sheet(art: &impl Art) -> (usize, usize, Vec<u8>) {
                 folk,
                 sex,
                 outfit,
+                facing: Facing::Front,
             });
             for (y, pixels) in image.chunks_exact(side * 4).enumerate() {
                 let start = ((row * side + y) * width + col * side) * 4;

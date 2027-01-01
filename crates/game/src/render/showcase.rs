@@ -4,7 +4,7 @@
 
 use super::preview::Canvas;
 use super::{
-    Art, Baked, CitizenLook, CreaturePose, Folk, LifeStage, MonsterLook, Outfit, Pose, Sex,
+    Art, Baked, CitizenLook, CreaturePose, Facing, Folk, LifeStage, MonsterLook, Outfit, Pose, Sex,
     animal_strip, monster_strip, raider_start, raider_strip,
 };
 use sim::Species;
@@ -224,6 +224,7 @@ fn dump_everyone() {
             sex,
             stage: LifeStage::Adult,
             outfit: Outfit::Tunic,
+            facing: Facing::Front,
         };
         art.citizen_frames(look, pose)
     };
@@ -233,6 +234,7 @@ fn dump_everyone() {
             sex: Sex::Male,
             stage: LifeStage::Adult,
             outfit,
+            facing: Facing::Front,
         };
         let strip = raider_strip(&art, look);
         let n = super::raider_strip_len();
@@ -321,6 +323,7 @@ fn dump_furniture() {
         sex: Sex::Female,
         stage: LifeStage::Adult,
         outfit: Outfit::Tunic,
+        facing: Facing::Front,
     };
     let sit = art.citizen_frames(look, Pose::Sit);
     let craft = art.citizen_frames(look, Pose::Craft);
@@ -364,6 +367,7 @@ fn dump_folk() {
                                 sex,
                                 stage: LifeStage::Adult,
                                 outfit: Outfit::Tunic,
+                                facing: Facing::Front,
                             },
                             Pose::Idle,
                         )[0]
@@ -404,4 +408,104 @@ fn baked_sizes() {
         CreaturePose::strip_len(false),
         animals * sprite * CreaturePose::strip_len(false)
     );
+}
+
+#[test]
+#[ignore]
+fn dump_people() {
+    let out = out_dir();
+    let art = Baked::new();
+    let idle = |folk, stage, sex, outfit, facing| {
+        let look = CitizenLook {
+            folk,
+            sex,
+            stage,
+            outfit,
+            facing,
+        };
+        art.citizen_frames(look, Pose::Idle).remove(0)
+    };
+    // Every folk and sex across, from the front, the side and the back.
+    let rows: Vec<Vec<Vec<u8>>> = Facing::ALL
+        .into_iter()
+        .flat_map(|facing| {
+            [Sex::Female, Sex::Male].map(|sex| {
+                Folk::ALL
+                    .map(|folk| idle(folk, LifeStage::Adult, sex, Outfit::Tunic, facing))
+                    .to_vec()
+            })
+        })
+        .collect();
+    sheet(&rows, 32, 6).save(&out.join("folk.png"));
+    let rows: Vec<Vec<Vec<u8>>> = Facing::ALL
+        .into_iter()
+        .flat_map(|facing| {
+            [LifeStage::Child, LifeStage::Elder, LifeStage::Baby].map(|stage| {
+                Folk::ALL
+                    .map(|folk| idle(folk, stage, Sex::Female, Outfit::Apron, facing))
+                    .to_vec()
+            })
+        })
+        .collect();
+    sheet(&rows, 32, 4).save(&out.join("stages.png"));
+    let rows: Vec<Vec<Vec<u8>>> = Facing::ALL
+        .into_iter()
+        .flat_map(|facing| {
+            [Outfit::Coat, Outfit::Leather, Outfit::Mail, Outfit::Plate].map(|outfit| {
+                Folk::ALL
+                    .map(|folk| idle(folk, LifeStage::Adult, Sex::Male, outfit, facing))
+                    .to_vec()
+            })
+        })
+        .collect();
+    sheet(&rows, 32, 4).save(&out.join("outfits.png"));
+    let walks: Vec<Vec<Vec<u8>>> = Folk::ALL
+        .into_iter()
+        .map(|folk| {
+            Facing::ALL
+                .into_iter()
+                .flat_map(|facing| {
+                    let look = CitizenLook {
+                        folk,
+                        sex: Sex::Male,
+                        stage: LifeStage::Adult,
+                        outfit: Outfit::Tunic,
+                        facing,
+                    };
+                    art.citizen_frames(look, Pose::Walk)
+                })
+                .collect()
+        })
+        .collect();
+    sheet(&walks, 32, 4).save(&out.join("walk.png"));
+    for (folk, row) in Folk::ALL.into_iter().zip(&walks) {
+        let n = row.len() / 3;
+        for (i, facing) in Facing::ALL.into_iter().enumerate() {
+            let order: Vec<usize> = (i * n..(i + 1) * n).collect();
+            let name = format!("walk_{folk:?}_{facing:?}.gif").to_lowercase();
+            cycle_gif(&out, &name, row, 32, &order);
+        }
+    }
+    for facing in Facing::ALL {
+        let rows: Vec<Vec<Vec<u8>>> = Pose::ALL
+            .into_iter()
+            .map(|pose| {
+                [Folk::Men, Folk::Dwarf, Folk::Orc]
+                    .into_iter()
+                    .flat_map(|folk| {
+                        let look = CitizenLook {
+                            folk,
+                            sex: Sex::Male,
+                            stage: LifeStage::Adult,
+                            outfit: Outfit::Tunic,
+                            facing,
+                        };
+                        art.citizen_frames(look, pose)
+                    })
+                    .collect()
+            })
+            .collect();
+        let name = format!("poses_{facing:?}.png").to_lowercase();
+        sheet(&rows, 32, 4).save(&out.join(name));
+    }
 }

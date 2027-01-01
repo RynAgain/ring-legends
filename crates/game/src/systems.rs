@@ -1,6 +1,7 @@
 //! The in-play systems: input, the sim clock, drawing, the HUD and the side panel.
 
 use super::*;
+use crate::people_art::{self, PeopleArt};
 
 /// Wheel notches in one frame's scroll. A mouse wheel reports lines (one
 /// per notch); a macOS trackpad reports pixels, many per frame.
@@ -87,9 +88,8 @@ pub(crate) struct MapArt {
 /// Sprite images for creatures, made once at start.
 #[derive(Resource)]
 pub(crate) struct Looks {
-    pub(crate) citizens: HashMap<CitizenLook, Handle<Image>>,
-    /// Raiders wear mail, one look per folk and sex.
-    pub(crate) raiders: HashMap<CitizenLook, Handle<Image>>,
+    /// Citizens' and raiders' strips, drawn as first wanted.
+    pub(crate) people: PeopleArt,
     /// Indexed by species, then tame.
     pub(crate) animals: Vec<[Handle<Image>; 2]>,
     pub(crate) monsters: HashMap<render::MonsterLook, Handle<Image>>,
@@ -1104,7 +1104,8 @@ fn show_strip(sprite: &mut Sprite, layout: Handle<TextureAtlasLayout>, index: us
 pub(crate) fn sync_citizens(
     mut commands: Commands,
     sim: Res<Sim>,
-    looks: Res<Looks>,
+    mut looks: ResMut<Looks>,
+    mut images: ResMut<Assets<Image>>,
     view: Res<View>,
     mut sprites: Query<
         (
@@ -1139,8 +1140,23 @@ pub(crate) fn sync_citizens(
             continue;
         };
         glide.follow(citizen.pos, spot(citizen.pos, id.0), now, MOVE_TICKS as f32);
+        if !glide.moving(now)
+            && citizen.path.is_empty()
+            && let Some(way) = anim::toward(world, id.0)
+        {
+            glide.way = way;
+        }
         glides.insert(id.0, *glide);
     }
+
+    // A sprite not yet spawned stands already facing what it will face.
+    let newcomer = |id: CitizenId, at: Pos| {
+        let mut glide = Glide::standing(at, spot(at, id));
+        if let Some(way) = anim::toward(world, id) {
+            glide.way = way;
+        }
+        glide
+    };
 
     // Resolve all glides before drawing babies, so a bundle uses the
     // carrier's current animation even if its entity is visited first.
@@ -1151,36 +1167,38 @@ pub(crate) fn sync_citizens(
                 let carrier = glides
                     .get(&carrying)
                     .copied()
-                    .unwrap_or_else(|| Glide::standing(at, spot(at, carrying)));
+                    .unwrap_or_else(|| newcomer(carrying, at));
                 let offset = Vec2::new(if carrier.facing_left { -7.0 } else { 7.0 }, 0.0);
                 let held = carrier.at(now);
                 let z = depth.above(depth.of(held.y, Who::citizen(carrying)));
-                return ((held + offset).extend(z), carrier.facing_left, at.z);
+                return ((held + offset).extend(z), carrier.way, at.z);
             }
             let drawn = glide.at(now) - Vec2::Y * 7.0;
             return (
                 drawn.extend(depth.of(drawn.y, Who::citizen(id))),
-                glide.facing_left,
+                glide.way,
                 p,
             );
         }
         let drawn = glide.at(now);
-        let facing = match world.citizens().get(id) {
-            Some(c) if !glide.moving(now) => anim::seat_facing(world, c.pos, glide.facing_left),
-            _ => glide.facing_left,
-        };
-        (drawn.extend(depth.of(drawn.y, Who::citizen(id))), facing, p)
+        (
+            drawn.extend(depth.of(drawn.y, Who::citizen(id))),
+            glide.way,
+            p,
+        )
     };
     let mut selected = None;
     for (_, id, glide, mut sprite, mut transform, mut visibility, mut flinch) in &mut sprites {
         let Some(c) = world.citizens().get(id.0) else {
             continue;
         };
-        let look = citizen_look(world, id.0, c);
-        let (at, facing_left, z) = pose(id.0, c.pos.z, look.stage, *glide);
-        let image = &looks.citizens[&look];
-        if sprite.image != *image {
-            sprite.image = image.clone();
+        let mut look = citizen_look(world, id.0, c);
+        let (at, way, z) = pose(id.0, c.pos.z, look.stage, *glide);
+        let (facing, mirrored) = people_art::shown(way, view.iso, view.rot);
+        look.facing = facing;
+        let image = looks.people.citizen(look, &mut images);
+        if sprite.image != image {
+            sprite.image = image;
         }
         show_frame(
             &mut sprite,
@@ -1198,7 +1216,7 @@ pub(crate) fn sync_citizens(
             sprite.color = tint;
         }
         transform.translation = placed(&view, world.map(), at, z, side(&sprite));
-        sprite.flip_x = facing_left;
+        sprite.flip_x = mirrored;
         *visibility = visible_on(z, &view);
         if view.selected == Some(id.0) && z == view.z {
             let marked = if look.stage == LifeStage::Baby {
@@ -1211,11 +1229,13 @@ pub(crate) fn sync_citizens(
     }
     for (id, c) in world.citizens().iter() {
         if !glides.contains_key(&id) {
-            let look = citizen_look(world, id, c);
-            let glide = Glide::standing(c.pos, spot(c.pos, id));
-            let (at, facing_left, z) = pose(id, c.pos.z, look.stage, glide);
-            let mut sprite = creature(looks.citizens[&look].clone(), 1.0);
-            sprite.flip_x = facing_left;
+            let mut look = citizen_look(world, id, c);
+            let glide = newcomer(id, c.pos);
+            let (at, way, z) = pose(id, c.pos.z, look.stage, glide);
+            let (facing, mirrored) = people_art::shown(way, view.iso, view.rot);
+            look.facing = facing;
+            let mut sprite = creature(looks.people.citizen(look, &mut images), 1.0);
+            sprite.flip_x = mirrored;
             show_frame(
                 &mut sprite,
                 &looks,
@@ -1350,7 +1370,8 @@ fn raider_facts(world: &World, raider: &sim::Raider, glide: &Glide, now: f32) ->
 pub(crate) fn sync_raiders(
     mut commands: Commands,
     sim: Res<Sim>,
-    looks: Res<Looks>,
+    mut looks: ResMut<Looks>,
+    mut images: ResMut<Assets<Image>>,
     view: Res<View>,
     mut sprites: Query<(
         Entity,
@@ -1371,9 +1392,13 @@ pub(crate) fn sync_raiders(
     let crowd = Crowd::of(world);
     let depth = Depth::new(size);
     let at_depth = |at: Vec2, who| at.extend(depth.of(at.y, who));
-    let look_of = |person| {
+    let layout = looks.layouts.raider.clone();
+    let mut strip_of = |person, way| {
         let p = world.people().get(person);
-        looks.raiders[&raider_look(p.folk, p.sex)].clone()
+        let mut look = raider_look(p.folk, p.sex);
+        let (facing, mirrored) = people_art::shown(way, view.iso, view.rot);
+        look.facing = facing;
+        (looks.people.raider(look, &mut images), mirrored)
     };
     let mut seen = Vec::new();
     for (entity, id, mut glide, mut sprite, mut transform, mut visibility) in &mut sprites {
@@ -1385,6 +1410,11 @@ pub(crate) fn sync_raiders(
         let p = raider.pos;
         let to = crowd.spot(render::tile_center(size, p.x, p.y), p, Who::raider(id.0));
         glide.follow(p, to, now, MOVE_TICKS as f32);
+        if !glide.moving(now)
+            && let Some(way) = anim::raider_toward(world, p)
+        {
+            glide.way = way;
+        }
         transform.translation = placed(
             &view,
             world.map(),
@@ -1392,14 +1422,18 @@ pub(crate) fn sync_raiders(
             p.z,
             side(&sprite),
         );
-        sprite.flip_x = glide.facing_left;
+        let (image, mirrored) = strip_of(raider.person, glide.way);
+        if sprite.image != image {
+            sprite.image = image;
+        }
+        sprite.flip_x = mirrored;
         let index = anim::raider_index(
             raider_facts(world, raider, &glide, now),
             anim::step_of(&glide, now),
             clock,
             Who::raider(id.0),
         );
-        show_strip(&mut sprite, looks.layouts.raider.clone(), index);
+        show_strip(&mut sprite, layout.clone(), index);
         sprite.color = if raider.body.hurt() {
             Color::srgb(1.0, 0.6, 0.6)
         } else if world.raider_hidden(raider.band) {
@@ -1413,15 +1447,20 @@ pub(crate) fn sync_raiders(
         if !seen.contains(&id) {
             let p = raider.pos;
             let at = crowd.spot(render::tile_center(size, p.x, p.y), p, Who::raider(id));
-            let glide = Glide::standing(p, at);
-            let mut sprite = creature(look_of(raider.person), 0.9);
+            let mut glide = Glide::standing(p, at);
+            if let Some(way) = anim::raider_toward(world, p) {
+                glide.way = way;
+            }
+            let (image, mirrored) = strip_of(raider.person, glide.way);
+            let mut sprite = creature(image, 0.9);
+            sprite.flip_x = mirrored;
             let index = anim::raider_index(
                 raider_facts(world, raider, &glide, now),
                 anim::step_of(&glide, now),
                 clock,
                 Who::raider(id),
             );
-            show_strip(&mut sprite, looks.layouts.raider.clone(), index);
+            show_strip(&mut sprite, layout.clone(), index);
             commands.spawn((
                 sprite,
                 Transform::from_translation(placed(

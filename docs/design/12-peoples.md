@@ -123,7 +123,7 @@ Children take their mother's or father's people (chosen at birth, half and half)
 
 ## Look
 
-Every people shares one 32 by 32 body sheet (see 06), so poses and animation are drawn once:
+People are drawn on 32 by 32 frames (see 06) from parts (head, hair, beard, ears, torso, arms, legs, tail) placed for each people and side, so one table of poses serves them all. Raiders and visitors use the same art.
 
 | People | Sprite change from the base |
 |---|---|
@@ -133,6 +133,8 @@ Every people shares one 32 by 32 body sheet (see 06), so poses and animation are
 | Orcs | Body 2 rows taller and 3 columns wider, green to grey skin, tusks |
 | Goblins | Body 8 rows shorter, large ears, green to yellow skin |
 | Wildblood | Base body with a head, ears and tail layer per stock, fur in the animal's colours |
+
+Each person has a front, a back and a side drawing; the side one is mirrored for the other way. Everyone faces the way they last walked, or their work, their seat's table, a foe or someone near they talk with. The flat and slanted views pick the drawing by the map (walking up the screen shows the back); first person picks it by where the eye stands. This is view state only: nothing is saved or hashed. A person's strip of frames is drawn when first wanted and at most 1024 are kept.
 
 ## Playing a people
 

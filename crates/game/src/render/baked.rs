@@ -3,13 +3,14 @@
 //! thing drawn over a tile into an overlay, so painting a tile copies and
 //! blends pixels instead of working each one out.
 
+use super::body::citizen_sprite;
 use super::flora::plant_pixel;
 use super::pixel::{
     DIGIT_BACK, GLYPH, OPEN_DARK, PX, SPRITE, STOCKPILE_HATCH, UNKNOWN, UNREACHABLE_BACK,
-    animal_sprite, citizen_sprite, dig_color, digit_pixel, fleck, goods_color, goods_pixel,
-    gore_pixel, is_ramp_glyph, is_stair_glyph, item_pixel, material_color, mech_pixel, mix,
-    monster_sprite, noise, piece_frame, piece_pixel, plot_pixel, scale, shade_leaf, tree_pixel,
-    tree_shadow, zone_color,
+    animal_sprite, dig_color, digit_pixel, fleck, goods_color, goods_pixel, gore_pixel,
+    is_ramp_glyph, is_stair_glyph, item_pixel, material_color, mech_pixel, mix, monster_sprite,
+    noise, piece_frame, piece_pixel, plot_pixel, scale, shade_leaf, tree_pixel, tree_shadow,
+    zone_color,
 };
 use super::wood;
 use super::{

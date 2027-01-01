@@ -23,6 +23,9 @@ pub struct Glide {
     ticks: f32,
     tile: Pos,
     pub facing_left: bool,
+    /// The way faced on the map, y south: the last step, or what was last
+    /// turned to. The view's own, never the sim's.
+    pub way: (i32, i32),
 }
 
 impl Glide {
@@ -34,6 +37,7 @@ impl Glide {
             ticks: 1.0,
             tile,
             facing_left: false,
+            way: (0, 1),
         }
     }
 
@@ -47,6 +51,13 @@ impl Glide {
             || (tile.x - self.tile.x).abs() > MAX_GLIDE
             || (tile.y - self.tile.y).abs() > MAX_GLIDE;
         let here = self.at(now);
+        let step = (
+            (tile.x - self.tile.x).signum(),
+            (tile.y - self.tile.y).signum(),
+        );
+        if step != (0, 0) {
+            self.way = step;
+        }
         if tile.x != self.tile.x {
             self.facing_left = tile.x < self.tile.x;
         }
@@ -57,6 +68,7 @@ impl Glide {
             ticks: ticks.max(1.0),
             tile,
             facing_left: self.facing_left,
+            way: self.way,
         };
     }
 
@@ -293,6 +305,19 @@ mod tests {
         assert!(g.facing_left);
         g.follow(p2, v2, 1.5, 2.0);
         assert_eq!(g.at(3.0), v2, "same tile again restarts nothing");
+    }
+
+    #[test]
+    fn the_way_faced_is_kept_when_standing_still() {
+        let (p0, v0) = at(0);
+        let mut glide = Glide::standing(p0, v0);
+        assert_eq!(glide.way, (0, 1), "a newcomer faces down the map");
+        let north = Pos { y: p0.y - 1, ..p0 };
+        glide.follow(north, v0 + Vec2::Y, 0.0, 4.0);
+        assert_eq!(glide.way, (0, -1));
+        glide.follow(north, v0 + Vec2::Y, 100.0, 4.0);
+        assert!(!glide.moving(100.0));
+        assert_eq!(glide.way, (0, -1));
     }
 
     #[test]

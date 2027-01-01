@@ -2,11 +2,11 @@
 //! 32 pixels a tile. [`super::baked`] bakes these into the tiles drawn.
 
 use super::wood;
-use super::{CitizenLook, Folk, Goods, MechLook, Outfit, PlotLook, Rgb, TreeLook};
+use super::{Goods, MechLook, PlotLook, Rgb, TreeLook};
 use sim::TreePart;
 use sim::{
-    BeastKind, CropKind, DigKind, Furniture, LifeStage, MaterialId, MechKind, MonsterBreed, Piece,
-    Sex, Species, WorkshopKind, ZoneKind, material,
+    BeastKind, CropKind, DigKind, Furniture, MaterialId, MechKind, MonsterBreed, Piece, Species,
+    WorkshopKind, ZoneKind, material,
 };
 
 /// Pixels per tile edge.
@@ -1553,77 +1553,6 @@ pub fn animal_color(species: Species, tame: bool) -> [u8; 3] {
 /// Sprites are drawn on a grid of this many pixels a side.
 pub const SPRITE: usize = 32;
 
-const CITIZEN: [&str; SPRITE] = [
-    "................................",
-    "................................",
-    "...........oooooooooo...........",
-    ".........oohhhhhhhhhhoo.........",
-    "........ohhhHHhhhhHHhhho........",
-    "........ohhHHhhhhhhHHhho........",
-    ".......ohhhhhhhhhhhhhhhho.......",
-    ".......ohhhhsssssssshhhho.......",
-    ".......ohssssssssssssssho.......",
-    ".......ohssessssssssessho.......",
-    ".......oSssessssssssessSo.......",
-    "........oSssssssssssssSo........",
-    ".........oSSssssssssSSo.........",
-    "..........ooSSSSSSSSoo..........",
-    ".......ooooottttttttooooo.......",
-    "......ottttttTTttTTtttttto......",
-    ".....otttttttTttttTttttttto.....",
-    ".....ottdttttttttttttttdtto.....",
-    "....ottdotttttdttdtttttodtto....",
-    "....otddotttttdttdtttttoddto....",
-    "....otdoottttddttddttttoodto....",
-    "....ossollllllkkkkllllllosso....",
-    "....oSSoopppppPppPpppppooSSo....",
-    ".....oo.oppppPppppPppppo.oo.....",
-    "........oppppppooppppppo........",
-    "........opppppo..opppppo........",
-    "........oppPppo..oppPppo........",
-    "........obbbbbo..obbbbbo........",
-    ".......obbbbbbo..obbbbbbo.......",
-    ".......oooooooo..oooooooo.......",
-    "................................",
-    "................................",
-];
-
-const CHILD: [&str; 21] = [
-    ".....oooooo.....",
-    "...oohhHhhhoo...",
-    "..ohhHHhhhhHho..",
-    "..ohhhssshhhho..",
-    "..ohssssssssho..",
-    "..oSsesssesSso..",
-    "...oSssssSSo....",
-    "....oSSSSSo.....",
-    "...ooottoooo....",
-    "..otttTTtttto...",
-    ".ottotttttotto..",
-    ".otdottttdodto..",
-    ".osoottttdooso..",
-    "..o.olllklo.o...",
-    "....oppPppo.....",
-    "....opppppo.....",
-    "....opo.opo.....",
-    "....opo.opo.....",
-    "...obbo.obbo....",
-    "...oooo.oooo....",
-    "................",
-];
-
-const BABY: [&str; 9] = [
-    "......oooo...",
-    ".....osssso..",
-    "..ooosessSo..",
-    ".oTTTosSSo...",
-    "oTTtTtooTo...",
-    "otTTtTtTto...",
-    ".odtTTtdo....",
-    "..oooooo.....",
-    ".............",
-];
-
 const FERNSTAG: [&str; SPRITE] = [
     "................................",
     "....................a.....a.....",
@@ -2428,319 +2357,6 @@ fn sprite(
     out
 }
 
-/// The colours a citizen is painted in, and the tunic colour that stands
-/// in for any other character.
-pub(super) fn citizen_palette(look: CitizenLook) -> (Vec<(char, Rgb)>, Rgb) {
-    let (skin, hair) = match look.folk {
-        Folk::Men => ([232, 186, 150], [92, 58, 34]),
-        Folk::Dwarf => ([213, 156, 117], [131, 61, 39]),
-        Folk::Elf => ([231, 199, 166], [153, 116, 61]),
-        Folk::Orc => ([143, 163, 112], [54, 61, 50]),
-        Folk::Goblin => ([163, 181, 83], [65, 65, 42]),
-        Folk::StagWildblood => ([192, 151, 103], [96, 67, 49]),
-        Folk::HareWildblood => ([214, 198, 176], [135, 115, 104]),
-        Folk::BoarWildblood => ([169, 148, 130], [71, 58, 49]),
-        Folk::HalfElf => ([234, 192, 158], [122, 86, 47]),
-    };
-    let hair = if look.stage == LifeStage::Elder {
-        [168, 164, 166]
-    } else {
-        hair
-    };
-    let tunic = match (look.stage, look.outfit) {
-        (LifeStage::Baby, _) => [174, 87, 84],
-        (LifeStage::Elder, Outfit::Tunic) => [132, 100, 164],
-        (LifeStage::Child, Outfit::Tunic) => [80, 159, 121],
-        (_, Outfit::Tunic) => [70, 130, 210],
-        (_, Outfit::Apron) => [157, 111, 67],
-        (_, Outfit::Coat) => [143, 72, 98],
-        (_, Outfit::Leather) => [149, 98, 57],
-        (_, Outfit::Mail) => [122, 142, 151],
-        (_, Outfit::Plate) => [143, 164, 182],
-    };
-    let outline = [24, 20, 26];
-    let palette = vec![
-        ('o', outline),
-        ('h', hair),
-        ('H', mix(hair, [255; 3], 0.27)),
-        ('s', skin),
-        ('S', scale(skin, 0.81)),
-        ('e', [30, 24, 24]),
-        ('t', tunic),
-        ('T', mix(tunic, [255; 3], 0.3)),
-        ('d', scale(tunic, 0.62)),
-        ('l', [70, 48, 32]),
-        ('k', [200, 170, 80]),
-        ('p', [64, 60, 70]),
-        ('P', [92, 88, 100]),
-        ('b', [70, 48, 32]),
-    ];
-    (palette, tunic)
-}
-
-pub fn citizen_sprite(look: CitizenLook) -> Vec<u8> {
-    let (art, origin): (&[&str], _) = match look.stage {
-        LifeStage::Baby => (&BABY, (10, 12)),
-        LifeStage::Child => (&CHILD, (8, 10)),
-        LifeStage::Adult | LifeStage::Elder => (&CITIZEN, (0, 0)),
-    };
-    let (palette, tunic) = citizen_palette(look);
-    let (skin, hair, outline) = (palette[3].1, palette[1].1, palette[0].1);
-    let mut out = sprite(art, SPRITE, origin, &palette, tunic);
-    if look.stage == LifeStage::Baby {
-        return out;
-    }
-
-    let adult = look.stage >= LifeStage::Adult;
-    let face_y = if adult { 8 } else { 14 };
-    let mut paint = |x: usize, y: usize, c: Rgb| {
-        let i = (y * SPRITE + x) * 4;
-        out[i..i + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
-    };
-    if look.sex == Sex::Female {
-        let x = if adult { 23 } else { 20 };
-        let highlight = mix(hair, [240, 218, 174], 0.28);
-        for dy in 0..10 {
-            let x = if dy < 4 { x } else { x + 1 };
-            paint(x - 1, face_y + dy, outline);
-            paint(x + 2, face_y + dy, outline);
-            paint(x, face_y + dy, if dy == 8 { [215, 178, 92] } else { hair });
-            paint(
-                x + 1,
-                face_y + dy,
-                if dy % 2 == 0 { highlight } else { hair },
-            );
-        }
-        paint(x + 1, face_y + 10, outline);
-        paint(x + 2, face_y + 10, outline);
-    }
-    match look.folk {
-        Folk::Elf | Folk::HalfElf | Folk::Goblin => {
-            let x = if adult { 7 } else { 10 };
-            let length = match look.folk {
-                Folk::Goblin | Folk::Elf => 4,
-                Folk::HalfElf => 2,
-                _ => 3,
-            };
-            for dx in 0..length {
-                let mut y = face_y + usize::from(dx < 2);
-                // An elf's ears sweep up at the tips.
-                if look.folk == Folk::Elf && dx == 0 {
-                    y -= 2;
-                } else if look.folk == Folk::Elf && dx == 1 {
-                    y -= 1;
-                }
-                for side in [x - length + dx, SPRITE - 1 - (x - length + dx)] {
-                    paint(side, y - 1, outline);
-                    paint(side, y, skin);
-                    paint(side, y + 1, scale(skin, 0.68));
-                }
-            }
-        }
-        Folk::Dwarf if adult => {
-            for y in 11usize..=16 {
-                let taper = y.saturating_sub(13);
-                for x in (10 + taper)..(22 - taper) {
-                    paint(
-                        x,
-                        y,
-                        if x % 3 == 0 {
-                            mix(hair, [255; 3], 0.2)
-                        } else {
-                            hair
-                        },
-                    );
-                }
-            }
-        }
-        Folk::Orc if adult => {
-            // A wide mouth with a tusk rising at each end of it.
-            for x in 13..=18 {
-                paint(x, 12, [48, 56, 38]);
-            }
-            for x in [12, 19] {
-                paint(x, 11, [250, 236, 190]);
-                paint(x, 12, [250, 236, 190]);
-            }
-        }
-        Folk::StagWildblood => {
-            for side in [false, true] {
-                let x = |x| if side { SPRITE - 1 - x } else { x };
-                let antler = [214, 179, 132];
-                for (dx, dy) in [
-                    (10, 7),
-                    (10, 6),
-                    (9, 5),
-                    (9, 4),
-                    (8, 3),
-                    (8, 2),
-                    (10, 3),
-                    (11, 2),
-                    (11, 1),
-                ] {
-                    paint(x(dx), face_y - dy, antler);
-                }
-                paint(x(10), face_y - 1, hair);
-            }
-        }
-        Folk::HareWildblood => {
-            for x in [10, 20] {
-                for dy in 2..=8 {
-                    paint(x + 1, face_y - dy, if dy == 8 { outline } else { skin });
-                    if dy < 8 {
-                        paint(x, face_y - dy, outline);
-                        paint(
-                            x + 2,
-                            face_y - dy,
-                            if dy < 6 { [182, 128, 127] } else { hair },
-                        );
-                    }
-                }
-            }
-        }
-        Folk::BoarWildblood => {
-            for x in [9, 22] {
-                paint(x, face_y - 5, outline);
-                paint(x, face_y - 4, hair);
-                paint(x + 1, face_y - 3, skin);
-            }
-            for x in 13..19 {
-                paint(
-                    x,
-                    face_y + 3,
-                    if x == 14 || x == 17 { outline } else { hair },
-                );
-            }
-        }
-        _ => {}
-    }
-    if adult {
-        dress_citizen(look.outfit, &mut paint);
-    }
-    let Some((width, height)) = folk_fit(look.folk) else {
-        return out;
-    };
-    resize_citizen(&out, width, height)
-}
-
-fn dress_citizen(outfit: Outfit, paint: &mut impl FnMut(usize, usize, Rgb)) {
-    match outfit {
-        Outfit::Tunic => {}
-        Outfit::Apron => {
-            for y in 16..25 {
-                for x in 12..20 {
-                    paint(
-                        x,
-                        y,
-                        if x == 12 || x == 19 {
-                            [107, 72, 46]
-                        } else {
-                            [200, 160, 104]
-                        },
-                    );
-                }
-            }
-            for x in 14..18 {
-                paint(x, 22, [124, 86, 54]);
-            }
-        }
-        Outfit::Coat => {
-            for y in 16..25 {
-                let hem = usize::from(y > 21);
-                for x in [10 - hem, 11 - hem, 20 + hem, 21 + hem] {
-                    paint(x, y, [191, 118, 111]);
-                }
-                paint(15, y, [80, 39, 62]);
-            }
-            for y in [16, 19, 22] {
-                paint(16, y, [227, 190, 125]);
-            }
-        }
-        Outfit::Leather | Outfit::Mail | Outfit::Plate => {
-            let (dark, mid, light) = match outfit {
-                Outfit::Leather => ([96, 58, 39], [142, 87, 49], [218, 158, 90]),
-                Outfit::Mail => ([67, 82, 91], [111, 133, 143], [186, 205, 205]),
-                Outfit::Plate => ([79, 96, 121], [153, 174, 195], [225, 236, 236]),
-                _ => unreachable!(),
-            };
-            for y in 15..22 {
-                for x in 9..23 {
-                    let rim = x == 9 || x == 22 || y == 21;
-                    let highlight = match outfit {
-                        Outfit::Leather => (x == 11 || x == 20) && y % 2 == 0,
-                        Outfit::Mail => (x + 2 * y) % 4 == 0,
-                        Outfit::Plate => y == 15 || (y == 18 && (12..20).contains(&x)),
-                        _ => false,
-                    };
-                    paint(
-                        x,
-                        y,
-                        if rim {
-                            dark
-                        } else if highlight {
-                            light
-                        } else {
-                            mid
-                        },
-                    );
-                }
-            }
-            if outfit == Outfit::Plate {
-                for y in 4..10 {
-                    let inset = usize::from(y == 4) * 2;
-                    for x in (9 + inset)..(23 - inset) {
-                        let c = if y == 9 {
-                            dark
-                        } else if y == 4 || x == 14 {
-                            light
-                        } else {
-                            mid
-                        };
-                        paint(x, y, c);
-                    }
-                }
-                for x in [7, 8, 23, 24] {
-                    paint(x, 16, light);
-                    paint(x, 17, mid);
-                }
-            }
-        }
-    }
-}
-
-/// Reshape the common sprite while keeping its feet aligned with the tile.
-/// The size a folk's body is stretched to on its sprite, if it is.
-pub(super) fn folk_fit(folk: Folk) -> Option<(usize, usize)> {
-    match folk {
-        Folk::Dwarf => Some((34, 28)),
-        Folk::Elf => Some((30, 34)),
-        Folk::HalfElf => Some((30, 32)),
-        Folk::Orc => Some((36, 34)),
-        Folk::Goblin => Some((33, 24)),
-        _ => None,
-    }
-}
-
-fn resize_citizen(src: &[u8], width: usize, height: usize) -> Vec<u8> {
-    let mut out = vec![0; SPRITE * SPRITE * 4];
-    for y in 0..height {
-        let dy = y as isize + SPRITE as isize - height as isize;
-        if dy < 0 {
-            continue;
-        }
-        for x in 0..width {
-            let dx = x as isize + (SPRITE as isize - width as isize) / 2;
-            if !(0..SPRITE as isize).contains(&dx) {
-                continue;
-            }
-            let from = ((y * SPRITE / height) * SPRITE + x * SPRITE / width) * 4;
-            let to = (dy as usize * SPRITE + dx as usize) * 4;
-            out[to..to + 4].copy_from_slice(&src[from..from + 4]);
-        }
-    }
-    out
-}
-
 pub fn animal_sprite(species: Species, tame: bool) -> Vec<u8> {
     let body = animal_color(species, tame);
     let art = match species {
@@ -2979,8 +2595,11 @@ mod tests {
         }
     }
 
+    use super::super::body::citizen_sprite;
+    use super::super::{CitizenLook, Facing, Folk, Outfit};
     use super::*;
     use crate::render::*;
+    use sim::{LifeStage, Sex};
     use sim::{Map, Pos, Rng, Shape, Tile};
     use std::sync::OnceLock;
 
@@ -3221,7 +2840,7 @@ mod tests {
 
     #[test]
     fn sprites_are_full_rows_and_tame_animals_differ() {
-        for art in [&CITIZEN, &FERNSTAG, &BURROWHOP, &TUSKHOG] {
+        for art in [&FERNSTAG, &BURROWHOP, &TUSKHOG] {
             assert!(art.iter().all(|row| row.chars().count() == SPRITE));
         }
         let sizes = [
@@ -3463,6 +3082,7 @@ mod tests {
                         folk,
                         sex,
                         outfit,
+                        facing: Facing::Front,
                     };
                     let pixels = citizen_sprite(look);
                     assert_eq!(pixels.len(), SPRITE * SPRITE * 4);

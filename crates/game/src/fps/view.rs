@@ -1,7 +1,7 @@
 //! Going into the view and back, and drawing it frame by frame.
 
 use super::atlas::{Atlas, SIDE, Tex, uv};
-use super::cards::{Backs, Side, facing, frame, side, spot};
+use super::cards::{facing, frame, shows, side, spot};
 use super::hands::{Held, hands};
 use super::hud::{self, hud};
 use super::mesh::{self, Layer, Quads};
@@ -11,12 +11,12 @@ use super::slots;
 use super::walk::Eye;
 use crate::action::{Action, dispatch};
 use crate::motion::Glide;
-use crate::render::{Art, Baked, CitizenLook};
+use crate::render::{Art, Baked};
 use crate::shell_spawn::{
     AnimalSprite, CitizenSprite, MainCamera, MonsterSprite, RaiderSprite, UiButton, button_color,
     button_row,
 };
-use crate::systems::{citizen_look, level_decor, sim_time, sync_monsters};
+use crate::systems::{Looks, citizen_look, level_decor, raider_look, sim_time, sync_monsters};
 use crate::tools::{Category, Tool};
 use crate::view::View;
 use crate::{SPEEDS, Screen, Sim};
@@ -30,7 +30,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::ui::{IsDefaultUiCamera, UiTargetCamera};
 use bevy::window::{CursorGrabMode, CursorOptions};
-use sim::{CHUNK, CitizenId, Command, DAY_TICKS, LifeStage, Pos, World};
+use sim::{CHUNK, CitizenId, Command, DAY_TICKS, Pos, World};
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
@@ -150,7 +150,6 @@ pub(super) struct Session {
     cards: HashMap<CardKey, Handle<StandardMaterial>>,
     /// Loose things' materials, by their slot and whether under the sky.
     pub(super) still: HashMap<(URect, bool), Handle<StandardMaterial>>,
-    backs: Backs,
     /// The card standing for each of the fort view's sprites.
     standing: HashMap<Entity, Entity>,
     chunks: HashMap<Chunk, Vec<Entity>>,
@@ -461,7 +460,6 @@ fn start(commands: &mut Commands, sim: &Sim, who: CitizenId, stores: &mut Stores
         card: stores.meshes.add(Rectangle::new(1.0, 1.0)),
         cards: HashMap::new(),
         still: HashMap::new(),
-        backs: Backs::default(),
         standing: HashMap::new(),
         chunks: HashMap::new(),
         dirty,
@@ -945,7 +943,13 @@ fn reveal(
     }
 }
 
-type Seen<'a> = (Entity, &'a Sprite, &'a Glide, Option<&'a CitizenSprite>);
+type Seen<'a> = (
+    Entity,
+    &'a Sprite,
+    &'a Glide,
+    Option<&'a CitizenSprite>,
+    Option<&'a RaiderSprite>,
+);
 
 type Creature = Or<(
     With<CitizenSprite>,
@@ -960,6 +964,7 @@ fn creatures(
     sim: Res<Sim>,
     session: Option<ResMut<Session>>,
     mut stores: Stores,
+    mut looks: ResMut<Looks>,
     layouts: Res<Assets<TextureAtlasLayout>>,
     sprites: Query<Seen, Creature>,
     mut cards: Query<
@@ -983,7 +988,7 @@ fn creatures(
     let world = &sim.world;
     let now = sim_time(&sim);
     let mut gone = session.standing.clone();
-    for (entity, sprite, glide, citizen) in &sprites {
+    for (entity, sprite, glide, citizen, raider) in &sprites {
         let tile = glide.tile();
         let cell = session.grid.cell(tile);
         if cell.kind == scene::Kind::Hidden {
@@ -1007,26 +1012,33 @@ fn creatures(
             .custom_size
             .map_or(1.0, |s| s.x / crate::render::TILE as f32);
         let toward = at - Vec2::new(eye.x, eye.z);
-        let look: Option<CitizenLook> =
+        let colonist =
             citizen.and_then(|c| Some(citizen_look(world, c.0, world.citizens().get(c.0)?)));
-        let heading = if glide.moving(now) {
+        let foe = raider.and_then(|r| {
+            let p = world.people().get(world.raiders().get(r.0)?.person);
+            Some(raider_look(p.folk, p.sex))
+        });
+        // A person keeps facing a way when stood still; a beast does not.
+        let person = colonist.is_some() || foe.is_some();
+        let heading = if person {
+            Vec2::new(glide.way.0 as f32, glide.way.1 as f32)
+        } else if glide.moving(now) {
             glide.heading()
         } else {
             Vec2::ZERO
         };
         let turned = side(heading, toward);
-        let image = match (turned, look) {
-            (Side::Back, Some(look)) => session.backs.of(
-                &sprite.image,
-                look.folk,
-                look.stage == LifeStage::Elder,
-                &mut stores.images,
-            ),
+        let (facing_side, flip) = shows(turned, person, sprite.flip_x);
+        let image = match (colonist, foe) {
+            (Some(mut look), _) => {
+                look.facing = facing_side;
+                looks.people.citizen(look, &mut stores.images)
+            }
+            (_, Some(mut look)) => {
+                look.facing = facing_side;
+                looks.people.raider(look, &mut stores.images)
+            }
             _ => sprite.image.clone(),
-        };
-        let flip = match turned {
-            Side::Across { leftward } => leftward,
-            _ => sprite.flip_x,
         };
         let layer = if cell.sky {
             Layer::Outdoor

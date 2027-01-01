@@ -346,24 +346,97 @@ pub fn monster_index(f: MonsterFacts, step: Step, clock: Clock, who: Who) -> usi
     }
 }
 
-/// Which way a citizen on a chair faces: towards a table beside the chair
-/// on the left or right, else as they were. A table on both sides, or
-/// above or below, leaves them as they were.
-pub fn seat_facing(world: &World, at: sim::Pos, was_left: bool) -> bool {
-    let piece = |dx: i32| {
-        world.furniture().get(&sim::Pos { x: at.x + dx, ..at }) == Some(&Furniture::Table)
+/// The way (map steps, y south) a citizen standing at their business
+/// faces: the table by their chair, a foe or their work beside them, or
+/// someone near to talk with. Nothing leaves them as they were.
+pub fn toward(world: &World, id: CitizenId) -> Option<(i32, i32)> {
+    let c = world.citizens().get(id)?;
+    let at = c.pos;
+    if world.furniture().get(&at) == Some(&Furniture::Chair) {
+        let table = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+            .into_iter()
+            .find(|&(x, y)| {
+                let beside = sim::Pos {
+                    x: at.x + x,
+                    y: at.y + y,
+                    ..at
+                };
+                world.furniture().get(&beside) == Some(&Furniture::Table)
+            });
+        if table.is_some() {
+            return table;
+        }
+    }
+    let way = |p: sim::Pos| ((p.x - at.x).signum(), (p.y - at.y).signum());
+    // Work up to two tiles off is faced; farther is still being walked to.
+    let near = |p: &sim::Pos| {
+        let off = (p.x - at.x).abs().max((p.y - at.y).abs());
+        (1..=2).contains(&off) && (p.z - at.z).abs() <= 1
     };
-    let chair = world.furniture().get(&at) == Some(&Furniture::Chair);
-    face_table(chair, piece(-1), piece(1), was_left)
+    if let Some(foe) = foe_near(world, at) {
+        return Some(way(foe));
+    }
+    let work = [
+        c.job.and_then(|j| world.jobs().get(j)).map(|j| j.target),
+        c.build.map(|b| b.site),
+        c.craft.map(|k| k.shop),
+        c.fell.map(|f| f.tree),
+        c.clean.map(|k| k.at),
+        c.engrave.map(|e| e.at),
+        c.smooth.map(|s| s.at),
+        c.farm.map(|f| f.plot),
+        c.forage.map(|f| f.bush),
+        c.hunt
+            .and_then(|h| world.animals().get(h.animal))
+            .map(|a| a.pos),
+        c.pray.map(|p| p.at),
+        c.revel.map(|r| r.at),
+        c.reading.map(|r| r.at),
+        c.errand.map(|e| e.at),
+    ];
+    if let Some(at) = work.into_iter().flatten().find(near) {
+        return Some(way(at));
+    }
+    if !c.idle() || world.asleep(id) {
+        return None;
+    }
+    world
+        .citizens()
+        .iter()
+        .filter(|&(other, o)| other != id && o.idle() && !world.asleep(other))
+        .map(|(_, o)| o.pos)
+        .filter(|p| p.z == at.z && *p != at)
+        .map(|p| ((p.x - at.x).abs().max((p.y - at.y).abs()), p))
+        .filter(|&(off, _)| off <= TALK_RANGE)
+        .min_by_key(|&(off, p)| (off, p))
+        .map(|(_, p)| way(p))
 }
 
-/// [`seat_facing`] from what is beside the seat.
-fn face_table(on_chair: bool, left: bool, right: bool, was_left: bool) -> bool {
-    match (on_chair, left, right) {
-        (true, true, false) => true,
-        (true, false, true) => false,
-        _ => was_left,
-    }
+/// How near two idle people stand to be talking, as the sim's bonds take
+/// it.
+const TALK_RANGE: i32 = 4;
+
+/// The way a raider faces: a colonist beside them.
+pub fn raider_toward(world: &World, at: sim::Pos) -> Option<(i32, i32)> {
+    world
+        .citizens()
+        .iter()
+        .map(|(_, c)| c.pos)
+        .find(|p| p.z == at.z && *p != at && (p.x - at.x).abs() <= 1 && (p.y - at.y).abs() <= 1)
+        .map(|p| ((p.x - at.x).signum(), (p.y - at.y).signum()))
+}
+
+/// A raider or monster in reach, if any.
+fn foe_near(world: &World, at: sim::Pos) -> Option<sim::Pos> {
+    let near = |p: &sim::Pos| {
+        p.z == at.z && *p != at && (p.x - at.x).abs() <= 1 && (p.y - at.y).abs() <= 1
+    };
+    world
+        .raiders()
+        .iter()
+        .map(|(_, r)| r.pos)
+        .chain(world.monsters().iter().map(|m| m.pos))
+        .find(near)
 }
 
 /// A colonist in reach of `at`: the eight neighbours on one level.
@@ -650,26 +723,48 @@ mod tests {
         );
     }
 
+    fn people(at: &[(i32, i32)]) -> World {
+        let map = sim::Map::layered(1, 1, 1, 10, &mut sim::Rng::new(1));
+        let mut w = World::new(map);
+        w.set_migration(false);
+        for &(x, y) in at {
+            w.submit(sim::Command::SpawnCitizen {
+                at: sim::Pos::new(x, y, 10),
+            });
+        }
+        w.apply_pending();
+        w
+    }
+
+    fn first(w: &World) -> CitizenId {
+        w.citizens().iter().next().expect("spawned").0
+    }
+
     #[test]
     fn a_sitter_faces_the_table_beside_the_chair() {
-        // (on a chair, table left, table right, was left) -> faces left
-        let table = [
-            (true, true, false, false, true),
-            (true, false, true, true, false),
-            (true, false, false, true, true),
-            (true, false, false, false, false),
-            (true, true, true, true, true),
-            (true, true, true, false, false),
-            (false, true, false, false, false),
-            (false, false, true, true, true),
-        ];
-        for (chair, left, right, was, faces) in table {
-            assert_eq!(
-                face_table(chair, left, right, was),
-                faces,
-                "{chair} {left} {right} {was}"
-            );
+        for way in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+            let mut w = people(&[(8, 8)]);
+            let put = |w: &mut World, (x, y): (i32, i32), furniture| {
+                w.submit(sim::Command::PlaceFurniture {
+                    area: sim::Area::single(sim::Pos::new(x, y, 10)),
+                    furniture,
+                });
+            };
+            put(&mut w, (8, 8), Furniture::Chair);
+            put(&mut w, (8 + way.0, 8 + way.1), Furniture::Table);
+            w.apply_pending();
+            assert_eq!(toward(&w, first(&w)), Some(way));
         }
+    }
+
+    #[test]
+    fn the_idle_face_whoever_is_near_enough_to_talk() {
+        let alone = people(&[(8, 8)]);
+        assert_eq!(toward(&alone, first(&alone)), None);
+        let pair = people(&[(8, 8), (8 + TALK_RANGE, 8)]);
+        assert_eq!(toward(&pair, first(&pair)), Some((1, 0)));
+        let apart = people(&[(8, 8), (9 + TALK_RANGE, 8)]);
+        assert_eq!(toward(&apart, first(&apart)), None);
     }
 
     #[test]

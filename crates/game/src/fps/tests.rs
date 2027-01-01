@@ -1,5 +1,5 @@
 use super::atlas::Atlas;
-use super::cards::{Side, facing, side, turn_round};
+use super::cards::{Side, facing, shows, side};
 use super::hands::{Choice, Offer, Ring, What, aim};
 use super::hud::{Gauge, News, gauges};
 use super::mesh::{self, ChunkMesh};
@@ -10,7 +10,7 @@ use super::slots::{Count, Slot};
 use super::view::{Door, Session, outdoor_colour, sky_step};
 use super::walk::Eye;
 use crate::action::{Action, dispatch};
-use crate::render::Decor;
+use crate::render::{Decor, Facing};
 use crate::shell_spawn::MainCamera;
 use crate::shell_spawn::UiButton;
 use crate::ui::theme;
@@ -235,6 +235,24 @@ fn a_walker_shows_the_side_the_eye_would_see() {
 }
 
 #[test]
+fn a_person_shows_the_drawing_of_the_side_turned_to_the_eye() {
+    // The walker stands north of the eye and faces each way in turn.
+    let north = Vec2::new(0.0, -1.0);
+    let seen = |heading| shows(side(heading, north), true, false);
+    assert_eq!(seen(north), (Facing::Back, false));
+    assert_eq!(seen(-north), (Facing::Front, false));
+    assert_eq!(seen(Vec2::X), (Facing::Side, false));
+    assert_eq!(seen(-Vec2::X), (Facing::Side, true));
+    // The eye walking round a walker who stands still sees every side.
+    let round =
+        [Vec2::Y, -Vec2::Y, Vec2::X, -Vec2::X].map(|eye| shows(side(Vec2::Y, eye), true, false).0);
+    assert_eq!(
+        round,
+        [Facing::Back, Facing::Front, Facing::Side, Facing::Side]
+    );
+}
+
+#[test]
 fn a_card_turns_to_face_the_eye() {
     for eye in [Vec3::new(5.0, 9.0, 0.0), Vec3::new(-2.0, 0.0, -3.0)] {
         let card = Vec3::new(1.0, 1.0, 1.0);
@@ -242,16 +260,6 @@ fn a_card_turns_to_face_the_eye() {
         let flat = Vec3::new(eye.x - card.x, 0.0, eye.z - card.z).normalize();
         assert!(face.distance(flat) < 1e-4, "{face:?} {flat:?}");
     }
-}
-
-#[test]
-fn the_back_of_a_head_has_no_face() {
-    let skin = [232, 186, 150, 255];
-    // Two pixels across, two down: skin above and below.
-    let mut rgba = [skin, [30, 24, 24, 255], skin, skin].concat();
-    assert_eq!(turn_round(&mut rgba, 2, Folk::Men, false), 2);
-    assert_eq!(&rgba[..8], [92, 58, 34, 255, 92, 58, 34, 255]);
-    assert_eq!(&rgba[8..12], skin);
 }
 
 /// The view alone on a colony, with the input it reads.
@@ -277,7 +285,14 @@ fn app() -> (App, Entity, Entity) {
     view.z = 9;
     view.zoom = 2.0;
     view.selected = Some(View::adults(&sim.world)[0]);
-    app.insert_resource(sim).insert_resource(view);
+    app.insert_resource(sim)
+        .insert_resource(view)
+        .insert_resource(crate::systems::Looks {
+            people: crate::people_art::PeopleArt::new(Box::new(crate::render::Baked::new())),
+            animals: Vec::new(),
+            monsters: Default::default(),
+            layouts: Default::default(),
+        });
     let camera = app
         .world_mut()
         .spawn((Camera2d, MainCamera, Transform::from_xyz(12.0, 34.0, 0.0)))

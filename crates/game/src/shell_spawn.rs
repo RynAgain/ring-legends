@@ -242,20 +242,6 @@ pub(crate) fn setup(
         OverlaySprite,
     ));
     commands.insert_resource(OverlayArt { tint, drawn: None });
-    let citizens = CitizenLook::colony_variants()
-        .map(|look| {
-            let frames = render::Pose::strip_len(look.stage);
-            (
-                look,
-                sprite_strip(
-                    &mut images,
-                    art.sprite_px(),
-                    frames,
-                    render::citizen_strip(&*art, look),
-                ),
-            )
-        })
-        .collect();
     let side = art.sprite_px() as u32;
     let stages = [
         LifeStage::Baby,
@@ -283,25 +269,6 @@ pub(crate) fn setup(
             render::CreaturePose::strip_len(true),
         )),
     };
-    let raiders = sim::Folk::ALL
-        .into_iter()
-        .flat_map(|folk| {
-            CitizenLook::SEXES
-                .into_iter()
-                .map(move |sex| raider_look(folk, sex))
-        })
-        .map(|look| {
-            (
-                look,
-                sprite_strip(
-                    &mut images,
-                    art.sprite_px(),
-                    render::raider_strip_len(),
-                    render::raider_strip(&*art, look),
-                ),
-            )
-        })
-        .collect();
     let animals = Species::EVERY
         .iter()
         .map(|&s| {
@@ -330,8 +297,7 @@ pub(crate) fn setup(
         })
         .collect();
     commands.insert_resource(Looks {
-        citizens,
-        raiders,
+        people: people_art::PeopleArt::new(Box::new(render::Baked::new())),
         animals,
         monsters,
         layouts,

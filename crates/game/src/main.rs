@@ -21,6 +21,7 @@ mod newworld;
 mod overlay;
 mod pages;
 mod panels;
+mod people_art;
 mod perf;
 mod planner;
 mod render;
@@ -2072,29 +2073,35 @@ mod tests {
 
         let mut view = test_view();
         view.z = p.z;
-        let images = Assets::<Image>::default();
-        let citizens: HashMap<_, _> = CitizenLook::colony_variants()
-            .map(|look| (look, images.reserve_handle()))
-            .collect();
         let look = citizen_look(&sim.world, baby, sim.world.citizens().get(baby).unwrap());
-        let baby_image = citizens[&look].clone();
-        let child_image = citizens[&CitizenLook {
-            stage: LifeStage::Child,
-            ..look
-        }]
-            .clone();
         let mut app = App::new();
         app.insert_resource(Looks {
-            citizens,
-            raiders: HashMap::new(),
+            people: people_art::PeopleArt::new(Box::new(render::Baked::new())),
             animals: Vec::new(),
             monsters: HashMap::new(),
             layouts: default(),
         })
+        .init_resource::<Assets<Image>>()
         .insert_resource(sim)
         .insert_resource(view)
         .add_systems(Update, sync_citizens);
         app.update();
+        // The strip of the baby's look at a stage, from the side its
+        // sprite is seen.
+        let strip = |app: &mut App, sprite: Entity, stage| {
+            let way = app.world().get::<Glide>(sprite).unwrap().way;
+            let look = CitizenLook {
+                stage,
+                facing: people_art::shown(way, false, 0).0,
+                ..look
+            };
+            app.world_mut()
+                .resource_scope(|world, mut looks: Mut<Looks>| {
+                    looks
+                        .people
+                        .citizen(look, &mut world.resource_mut::<Assets<Image>>())
+                })
+        };
 
         let world = app.world_mut();
         let mut sprites = world.query::<(Entity, &CitizenSprite, &Sprite, &Transform)>();
@@ -2108,7 +2115,10 @@ mod tests {
             .find(|(_, id, ..)| id.0 == baby)
             .unwrap()
             .0;
-        assert_eq!(world.get::<Sprite>(baby_entity).unwrap().image, baby_image);
+        let shown = world.get::<Sprite>(baby_entity).unwrap().image.clone();
+        // A carried baby faces the way its carrier does.
+        assert_eq!(shown, strip(&mut app, mother_entity, LifeStage::Baby));
+        let world = app.world_mut();
 
         let from = p.offset(1, 0, 0);
         let spot = |p: Pos| motion::spot(render::tile_center(size, p.x, p.y), Who::citizen(mother));
@@ -2133,8 +2143,13 @@ mod tests {
         people.year += 1;
         sim.world.set_people(people);
         app.update();
-        let world = app.world();
-        assert_eq!(world.get::<Sprite>(baby_entity).unwrap().image, child_image);
+        let shown = app
+            .world()
+            .get::<Sprite>(baby_entity)
+            .unwrap()
+            .image
+            .clone();
+        assert_eq!(shown, strip(&mut app, baby_entity, LifeStage::Child));
     }
 
     #[test]

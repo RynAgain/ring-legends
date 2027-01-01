@@ -1,11 +1,9 @@
-//! Citizen animation frames. Every frame is made from the one hand-drawn
-//! base sprite of a look, so folk, sex and outfit stay palette swaps on
-//! every pose: the body and legs are shifted a pixel at a time, and the
-//! tool arm of a work pose is drawn over the old arm.
+//! Citizen animation frames. One table of poses says where the limbs are,
+//! and [`super::body`] draws a figure of any look standing so.
 
-use super::pixel::{SPRITE, citizen_palette, citizen_sprite, folk_fit};
-use super::{CitizenLook, LifeStage, Rgb};
-use std::collections::BTreeMap;
+use super::body::{Build, Frame, Held, Part, Stance, Tool, colours, figure, head, rgba};
+use super::pixel::SPRITE;
+use super::{CitizenLook, Facing, LifeStage, Rgb};
 
 /// What a citizen is doing, as far as the art goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -113,711 +111,174 @@ pub fn citizen_strip(art: &dyn super::Art, look: CitizenLook) -> Vec<u8> {
 }
 
 const S: i32 = SPRITE as i32;
-const CLEAR: [u8; 4] = [0; 4];
+const ZED: [Rgb; 2] = [[200, 214, 244], [230, 238, 255]];
 
-#[derive(Clone)]
-struct Frame(Vec<u8>);
-
-type Region = (i32, i32, i32, i32);
-
-impl Frame {
-    fn get(&self, x: i32, y: i32) -> [u8; 4] {
-        if !(0..S).contains(&x) || !(0..S).contains(&y) {
-            return CLEAR;
-        }
-        let i = (y * S + x) as usize * 4;
-        [self.0[i], self.0[i + 1], self.0[i + 2], self.0[i + 3]]
-    }
-
-    fn set(&mut self, x: i32, y: i32, c: [u8; 4]) {
-        if (0..S).contains(&x) && (0..S).contains(&y) {
-            let i = (y * S + x) as usize * 4;
-            self.0[i..i + 4].copy_from_slice(&c);
-        }
-    }
-
-    fn clear(&mut self, (x0, x1, y0, y1): Region) {
-        for y in y0..=y1 {
-            for x in x0..=x1 {
-                self.set(x, y, CLEAR);
-            }
-        }
-    }
-
-    /// Moves a block of pixels. A gap left in the block repeats the edge
-    /// row it was cut from when `stretch` is on, so an arm stays whole.
-    fn shift(&mut self, r: Region, dx: i32, dy: i32, stretch: bool) {
-        let (x0, x1, y0, y1) = r;
-        let mut block = Vec::new();
-        for y in y0..=y1 {
-            for x in x0..=x1 {
-                block.push((x, y, self.get(x, y)));
-            }
-        }
-        self.clear(r);
-        for &(x, y, c) in &block {
-            self.set(x + dx, y + dy, c);
-        }
-        if stretch && dy != 0 {
-            let (edge, gap): (i32, Vec<i32>) = if dy > 0 {
-                (y0, (y0..y0 + dy).collect())
-            } else {
-                (y1, (y1 + dy + 1..=y1).collect())
-            };
-            for &(x, y, c) in &block {
-                if y == edge {
-                    for &g in &gap {
-                        self.set(x + dx, g, c);
-                    }
-                }
-            }
-        }
-    }
-
-    fn mirrored(&self) -> Frame {
-        let mut out = Frame(vec![0; self.0.len()]);
-        for y in 0..S {
-            for x in 0..S {
-                out.set(S - 1 - x, y, self.get(x, y));
-            }
-        }
-        out
-    }
-
-    /// The box the drawn pixels fill.
-    fn bounds(&self) -> Region {
-        let (mut x0, mut x1, mut y0, mut y1) = (S, -1, S, -1);
-        for y in 0..S {
-            for x in 0..S {
-                if self.get(x, y)[3] != 0 {
-                    (x0, x1, y0, y1) = (x0.min(x), x1.max(x), y0.min(y), y1.max(y));
-                }
-            }
-        }
-        (x0, x1, y0, y1)
-    }
-
-    /// Cuts rows out and lets what is above fall, so a figure sits lower.
-    fn remove_rows(&mut self, rows: &[i32]) {
-        let old = self.clone();
-        *self = Frame(vec![0; self.0.len()]);
-        let mut to = S - 1;
-        for y in (0..S).rev() {
-            if rows.contains(&y) {
-                continue;
-            }
-            for x in 0..S {
-                self.set(x, to, old.get(x, y));
-            }
-            to -= 1;
-        }
+/// A stance with both feet placed and both arms swung.
+fn step(bob: i32, legs: [(i32, i32); 2], arms: [i32; 2]) -> Stance {
+    Stance {
+        bob,
+        legs,
+        arms,
+        ..Stance::default()
     }
 }
 
-/// Where the base sprite's points land once a folk's body is stretched, so
-/// the parts of the drawn body can be found on any of them.
-#[derive(Clone, Copy)]
-struct Fit {
-    w: i32,
-    h: i32,
-}
-
-impl Fit {
-    fn of(folk: super::Folk) -> Fit {
-        let (w, h) = folk_fit(folk).unwrap_or((SPRITE, SPRITE));
-        Fit {
-            w: w as i32,
-            h: h as i32,
-        }
+/// Four beats: a stride with the trunk down and arms swung one way, one
+/// foot passing, then the stride the other way. Side on, the feet part
+/// along the way walked.
+fn walk(look: CitizenLook, beat: usize) -> Stance {
+    let child = look.stage == LifeStage::Child;
+    let (amp, pass) = if child { (1, 1) } else { (2, 2) };
+    if look.facing == Facing::Side {
+        let far = if child { 2 } else { 3 };
+        return match beat % 4 {
+            0 => step(1, [(-far, 0), (far, 0)], [1, -1]),
+            1 => step(0, [(0, pass), (0, 0)], [0, 0]),
+            2 => step(1, [(far, 0), (-far, 0)], [-1, 1]),
+            _ => step(0, [(0, 0), (0, pass)], [0, 0]),
+        };
     }
-
-    fn x(self, x: i32) -> i32 {
-        x * self.w / S + (S - self.w) / 2
-    }
-
-    fn y(self, y: i32) -> i32 {
-        y * self.h / S + S - self.h
-    }
-
-    fn point(self, (x, y): (i32, i32)) -> (i32, i32) {
-        (self.x(x), self.y(y))
-    }
-
-    /// The block a block of the base sprite covers.
-    fn region(self, (x0, x1, y0, y1): Region) -> Region {
-        (
-            self.x(x0),
-            self.x(x1 + 1) - 1,
-            self.y(y0),
-            self.y(y1 + 1) - 1,
-        )
-    }
-}
-
-/// Where the moving parts of a body are, for one stage.
-struct Rig {
-    fit: Fit,
-    /// Last row of the trunk; the legs run below it.
-    trunk: i32,
-    /// First row of the legs.
-    hip: i32,
-    /// The arms below the shoulder.
-    arms: Option<[Region; 2]>,
-    /// How far an arm swings, and how high a passing foot rises.
-    amp: i32,
-    pass: i32,
-}
-
-impl Rig {
-    fn adult(fit: Fit) -> Rig {
-        Rig {
-            fit,
-            trunk: fit.y(24) - 1,
-            hip: fit.y(25),
-            arms: Some([(3, 7, 19, 24), (24, 28, 19, 24)].map(|r| fit.region(r))),
-            amp: 2,
-            pass: 2,
-        }
-    }
-
-    fn child(fit: Fit) -> Rig {
-        Rig {
-            fit,
-            trunk: fit.y(26) - 1,
-            hip: fit.y(26),
-            arms: Some([(9, 11, 20, 23), (19, 21, 20, 23)].map(|r| fit.region(r))),
-            amp: 1,
-            pass: 1,
-        }
-    }
-}
-
-/// A body for one beat: the trunk dropped `down` pixels and the arms
-/// swung (each by its own rows, down is positive).
-fn stance(rig: &Rig, base: &Frame, down: i32, swing: [i32; 2]) -> Frame {
-    let mut f = base.clone();
-    if let Some(arms) = rig.arms {
-        for (side, &r) in arms.iter().enumerate() {
-            if swing[side] != 0 {
-                f.shift(r, 0, swing[side], true);
-            }
-        }
-    }
-    if down != 0 {
-        f.shift((0, S - 1, 0, rig.trunk), 0, down, false);
-    }
-    f
-}
-
-/// A stride: the legs from the hip down moved apart by `spread` (each its
-/// own way) and raised by `lift`, the arms swung, the trunk dropped.
-fn gait(
-    rig: &Rig,
-    base: &Frame,
-    down: i32,
-    spread: [i32; 2],
-    lift: [i32; 2],
-    swing: [i32; 2],
-) -> Frame {
-    let mut f = stance(rig, base, down, swing);
-    let split = rig.fit.x(16);
-    let sides = [(0, split - 1), (split, S - 1)];
-    for &(x0, x1) in &sides {
-        for y in rig.hip..S {
-            for x in x0..=x1 {
-                if base.get(x, y)[3] != 0 {
-                    f.set(x, y, CLEAR);
-                }
-            }
-        }
-    }
-    for (side, &(x0, x1)) in sides.iter().enumerate() {
-        for y in rig.hip..S {
-            for x in x0..=x1 {
-                let c = base.get(x, y);
-                if c[3] != 0 {
-                    f.set(x + spread[side], y - lift[side], c);
-                }
-            }
-        }
-    }
-    f
-}
-
-/// Four beats: a stride with the trunk down and arms swung one way, feet
-/// together with one foot passing, then the stride the other way.
-fn walk(rig: &Rig, base: &Frame, beat: usize, arms: bool) -> Frame {
-    let swing = |a: i32| if arms { [a, -a] } else { [0, 0] };
     match beat % 4 {
-        0 => gait(rig, base, 1, [-1, 1], [0, 1], swing(rig.amp)),
-        1 => gait(rig, base, 0, [0, 0], [0, rig.pass], [0, 0]),
-        2 => gait(rig, base, 1, [-1, 1], [1, 0], swing(-rig.amp)),
-        _ => gait(rig, base, 0, [0, 0], [rig.pass, 0], [0, 0]),
+        0 => step(1, [(-1, 0), (1, 1)], [amp, -amp]),
+        1 => step(0, [(0, 0), (0, pass)], [0, 0]),
+        2 => step(1, [(-1, 1), (1, 0)], [-amp, amp]),
+        _ => step(0, [(0, pass), (0, 0)], [0, 0]),
     }
 }
 
-/// Shuts the eyes: the upper pixel of each goes to skin and the lower
-/// widens into a lid line, so the blink shows at 1x.
-fn blink(f: &Frame, skin: [u8; 4], shade: [u8; 4], eye: [u8; 4]) -> Frame {
-    let mut out = f.clone();
-    for y in 0..S {
-        for x in 0..S {
-            if f.get(x, y) != eye {
-                continue;
-            }
-            if f.get(x, y + 1) == eye {
-                out.set(x, y, skin);
-            } else if f.get(x, y - 1) != eye {
-                out.set(x, y, shade);
-            } else {
-                for dx in [-1, 1] {
-                    if f.get(x + dx, y)[3] != 0 && f.get(x + dx, y) != eye {
-                        out.set(x + dx, y, eye);
-                    }
-                }
-            }
-        }
-    }
-    out
-}
+/// One beat of a tool's swing: the hand from the shoulder, the way the tool
+/// points, its length and how far the trunk drops.
+type Beat = ((i32, i32), f32, f32, i32);
 
-fn rgba(c: Rgb) -> [u8; 4] {
-    [c[0], c[1], c[2], 255]
-}
-
-const METAL: Rgb = [178, 186, 198];
-const METAL_DARK: Rgb = [108, 116, 130];
-const WOOD: Rgb = [156, 108, 62];
-const CRATE: Rgb = [182, 134, 78];
-const CRATE_DARK: Rgb = [122, 84, 48];
-const CRATE_LIGHT: Rgb = [220, 178, 112];
-
-/// Pixels to paint, by position.
-#[derive(Default)]
-struct Layer(BTreeMap<(i32, i32), [u8; 4]>);
-
-impl Layer {
-    fn put(&mut self, x: i32, y: i32, c: Rgb) {
-        self.0.insert((x, y), rgba(c));
-    }
-
-    fn line(&mut self, a: (i32, i32), b: (i32, i32), thick: i32, c: Rgb) {
-        let n = (b.0 - a.0).abs().max((b.1 - a.1).abs()).max(1);
-        let wide = (b.0 - a.0).abs() <= (b.1 - a.1).abs();
-        for i in 0..=n {
-            let x = a.0 + ((b.0 - a.0) * i + n / 2 * (b.0 - a.0).signum()) / n;
-            let y = a.1 + ((b.1 - a.1) * i + n / 2 * (b.1 - a.1).signum()) / n;
-            for k in 0..thick {
-                if wide {
-                    self.put(x + k, y, c);
-                } else {
-                    self.put(x, y + k, c);
-                }
-            }
-        }
-    }
-
-    /// An outline of one pixel round everything painted, for the base to
-    /// show through only past it.
-    fn outlined(&self, outline: Rgb) -> Layer {
-        let mut out = Layer::default();
-        for &(x, y) in self.0.keys() {
-            for (dx, dy) in [
-                (-1, 0),
-                (1, 0),
-                (0, -1),
-                (0, 1),
-                (-1, -1),
-                (1, 1),
-                (-1, 1),
-                (1, -1),
-            ] {
-                out.put(x + dx, y + dy, outline);
-            }
-        }
-        out.0.extend(self.0.iter().map(|(k, v)| (*k, *v)));
-        out
-    }
-
-    fn paint(&self, f: &mut Frame) {
-        for (&(x, y), &c) in &self.0 {
-            f.set(x, y, c);
-        }
-    }
-}
-
-struct Colours {
-    outline: Rgb,
-    sleeve: Rgb,
-    sleeve_dark: Rgb,
-    skin: Rgb,
-    skin_dark: Rgb,
-    trousers: Rgb,
-    boots: Rgb,
-}
-
-#[derive(Clone, Copy)]
-enum Tool {
-    Pick,
-    Axe,
-    Hammer,
-    Sword,
-}
-
-/// Where the right hand is and how the tool points: `angle` in degrees,
-/// zero to the right and positive down.
-struct Swing {
-    hand: (i32, i32),
-    angle: f32,
-    len: f32,
-    down: i32,
-}
-
-const fn swing(hand: (i32, i32), angle: f32, len: f32, down: i32) -> Swing {
-    Swing {
-        hand,
-        angle,
-        len,
-        down,
-    }
-}
-
-fn swings(tool: Tool) -> [Swing; 4] {
-    match tool {
-        Tool::Pick => [
-            swing((26, 13), -88.0, 7.0, 0),
-            swing((26, 10), -72.0, 6.0, 0),
-            swing((18, 21), 105.0, 9.0, 1),
-            swing((26, 14), -62.0, 6.0, 0),
+/// Seen from front or back the tool goes up beside the head and comes down
+/// across the body; side on it goes up behind the head and comes down in
+/// front.
+fn swings(tool: Tool, side: bool) -> [Beat; 4] {
+    match (tool, side) {
+        (Tool::Pick, false) => [
+            ((1, -5), -88.0, 7.0, 0),
+            ((1, -8), -72.0, 6.0, 0),
+            ((-7, 3), 105.0, 9.0, 1),
+            ((1, -4), -62.0, 6.0, 0),
         ],
-        Tool::Axe => [
-            swing((26, 13), -88.0, 7.0, 0),
-            swing((26, 10), -75.0, 6.0, 0),
-            swing((17, 21), 98.0, 8.0, 1),
-            swing((26, 14), -62.0, 6.0, 0),
+        (Tool::Axe, false) => [
+            ((1, -5), -88.0, 7.0, 0),
+            ((1, -8), -75.0, 6.0, 0),
+            ((-8, 3), 98.0, 8.0, 1),
+            ((1, -4), -62.0, 6.0, 0),
         ],
-        Tool::Hammer => [
-            swing((26, 15), -85.0, 5.0, 0),
-            swing((26, 12), -72.0, 5.0, 0),
-            swing((17, 22), 90.0, 6.0, 1),
-            swing((26, 16), -65.0, 5.0, 0),
+        (Tool::Hammer, false) => [
+            ((1, -3), -85.0, 5.0, 0),
+            ((1, -6), -72.0, 5.0, 0),
+            ((-8, 4), 90.0, 6.0, 1),
+            ((1, -2), -65.0, 5.0, 0),
         ],
-        Tool::Sword => [
-            swing((26, 17), -85.0, 9.0, 0),
-            swing((26, 12), -62.0, 9.0, 0),
-            swing((21, 20), 14.0, 8.0, 0),
-            swing((26, 17), -70.0, 9.0, 0),
+        (Tool::Sword, false) => [
+            ((1, -1), -85.0, 9.0, 0),
+            ((1, -6), -62.0, 9.0, 0),
+            ((-4, 2), 14.0, 8.0, 0),
+            ((1, -1), -70.0, 9.0, 0),
+        ],
+        (Tool::Sword, true) => [
+            ((5, 1), -75.0, 9.0, 0),
+            ((2, -4), -120.0, 9.0, 0),
+            ((8, 2), 5.0, 8.0, 1),
+            ((5, 0), -45.0, 9.0, 0),
+        ],
+        (Tool::Hammer, true) => [
+            ((5, -1), -80.0, 5.0, 0),
+            ((3, -5), -110.0, 5.0, 0),
+            ((7, 3), 45.0, 5.0, 1),
+            ((6, 0), -40.0, 5.0, 0),
+        ],
+        (Tool::Pick | Tool::Axe, true) => [
+            ((4, -3), -90.0, 7.0, 0),
+            ((1, -6), -135.0, 7.0, 0),
+            ((7, 3), 55.0, 7.0, 1),
+            ((6, -1), -35.0, 7.0, 0),
         ],
     }
 }
 
-fn at(from: (i32, i32), angle: f32, len: f32) -> (i32, i32) {
-    let a = angle.to_radians();
-    (
-        from.0 + (a.cos() * len).round() as i32,
-        from.1 + (a.sin() * len).round() as i32,
-    )
-}
-
-/// The tool arm raised, drawn over the base. Drawn on the right and then
-/// mirrored, so the tool is held on the side away from the braid.
-fn armed(rig: &Rig, base: &Frame, pal: &Colours, tool: Tool, s: &Swing) -> Frame {
-    armed_right(rig, &base.mirrored(), pal, tool, s).mirrored()
-}
-
-fn armed_right(rig: &Rig, base: &Frame, pal: &Colours, tool: Tool, s: &Swing) -> Frame {
-    let fit = rig.fit;
-    let mut f = stance(rig, base, s.down, [0, 0]);
-    let hand = fit.point(s.hand);
-    let across = hand.1 >= fit.y(20);
-    // Across the chest the arm leaves the sleeve's edge in place.
-    f.clear(fit.region((if across { 25 } else { 24 }, 28, 17, 24)));
-    let shoulder = {
-        let p = fit.point((if across { 24 } else { 25 }, 18));
-        (p.0, p.1 + s.down)
-    };
-    let out = if across { 0 } else { 2 };
-    let elbow = (
-        (shoulder.0 + hand.0) / 2 + out,
-        (shoulder.1 + hand.1) / 2 + 1,
-    );
-    let mut arm = Layer::default();
-    arm.line(shoulder, elbow, 2, pal.sleeve);
-    // Across the chest the forearm is shaded so it stands off the tunic.
-    let forearm = if out == 0 {
-        pal.sleeve_dark
-    } else {
-        pal.sleeve
-    };
-    arm.line(elbow, hand, 2, forearm);
-    for (x, y) in [(shoulder.0 + 1, shoulder.1 + 1), (elbow.0 + 1, elbow.1)] {
-        arm.put(x, y, pal.sleeve_dark);
-    }
-    arm.put(hand.0, hand.1, pal.skin);
-    arm.put(hand.0 + 1, hand.1, pal.skin);
-    arm.put(hand.0, hand.1 + 1, pal.skin_dark);
-    arm.put(hand.0 + 1, hand.1 + 1, pal.skin_dark);
-    if matches!(tool, Tool::Pick | Tool::Axe) {
-        // The other fist closes on the haft above the first.
-        let up = at(hand, s.angle, 3.0);
-        for (dx, dy, c) in [
-            (0, 0, pal.skin),
-            (1, 0, pal.skin),
-            (0, 1, pal.skin_dark),
-            (1, 1, pal.skin_dark),
-        ] {
-            arm.put(up.0 + dx, up.1 + dy, c);
-        }
-    }
-
-    let tip = at(hand, s.angle, s.len);
-    let across = at((0, 0), s.angle + 90.0, 1.0);
-    let mut head = Layer::default();
-    let mut handle = Layer::default();
-    match tool {
-        Tool::Sword => {
-            let guard = at(hand, s.angle, 2.0);
-            handle.line(hand, guard, 1, WOOD);
-            let root = at(hand, s.angle, 3.0);
-            head.line(root, tip, 1, METAL);
-            head.line(
-                (root.0 + across.0, root.1 + across.1),
-                (tip.0 + across.0, tip.1 + across.1),
-                1,
-                METAL_DARK,
-            );
-            for k in [-1, 1] {
-                head.put(guard.0 + across.0 * k, guard.1 + across.1 * k, CRATE_LIGHT);
-            }
-        }
-        Tool::Pick => {
-            handle.line(hand, tip, 1, WOOD);
-            for k in -3..=3 {
-                let (x, y) = (tip.0 + across.0 * k, tip.1 + across.1 * k);
-                head.put(x, y, if k.abs() == 3 { METAL_DARK } else { METAL });
-            }
-            head.put(tip.0, tip.1, METAL_DARK);
-        }
-        Tool::Axe => {
-            handle.line(hand, tip, 1, WOOD);
-            let back = at(tip, s.angle, -1.0);
-            let fore = at(tip, s.angle, 1.0);
-            // A blade that flares to one side, a poll on the other.
-            head.put(tip.0 - across.0, tip.1 - across.1, METAL_DARK);
-            for k in 0..=2 {
-                head.put(tip.0 + across.0 * k, tip.1 + across.1 * k, METAL);
-                head.put(back.0 + across.0 * k, back.1 + across.1 * k, METAL);
-                head.put(fore.0 + across.0 * k, fore.1 + across.1 * k, METAL);
-            }
-            head.put(
-                back.0 + across.0 * 3,
-                back.1 + across.1 * 3,
-                [236, 240, 248],
-            );
-            head.put(tip.0 + across.0 * 3, tip.1 + across.1 * 3, [236, 240, 248]);
-            head.put(
-                fore.0 + across.0 * 3,
-                fore.1 + across.1 * 3,
-                [236, 240, 248],
-            );
-        }
-        Tool::Hammer => {
-            handle.line(hand, tip, 1, WOOD);
-            for k in -2..=2 {
-                for j in 0..=2 {
-                    let c = at(tip, s.angle, j as f32);
-                    head.put(
-                        c.0 + across.0 * k,
-                        c.1 + across.1 * k,
-                        if j == 2 { METAL_DARK } else { METAL },
-                    );
-                }
-            }
-        }
-    }
-    let mut ink = Layer::default();
-    ink.0.extend(arm.0.iter().map(|(k, v)| (*k, *v)));
-    ink.0.extend(head.0.iter().map(|(k, v)| (*k, *v)));
-    ink.outlined(pal.outline).paint(&mut f);
-    handle.paint(&mut f);
-    // Hand, then the head on top of the handle's end.
-    arm.paint(&mut f);
-    head.paint(&mut f);
-    f
-}
-
-/// Both arms out front round a crate, hands under it.
-fn carrying(rig: &Rig, base: &Frame, pal: &Colours, beat: usize) -> Frame {
-    let fit = rig.fit;
-    let mut f = walk(rig, base, beat, false);
-    let down = i32::from(beat % 2 == 1);
-    f.clear(fit.region((3, 7, 17, 24)));
-    f.clear(fit.region((24, 28, 17, 24)));
-    let at = |x: i32, y: i32| {
-        let p = fit.point((x, y));
-        (p.0, p.1 + down)
-    };
-    let mut arms = Layer::default();
-    arms.line(at(6, 18), at(10, 21), 2, pal.sleeve);
-    arms.line(at(25, 18), at(21, 21), 2, pal.sleeve);
-    let mut cargo = Layer::default();
-    for y in 0..6 {
-        for x in 0..10 {
-            let c = if y == 0 {
-                CRATE_LIGHT
-            } else if y >= 4 || x == 0 || x == 9 || x == 5 {
-                CRATE_DARK
-            } else {
-                CRATE
-            };
-            let p = at(11, 17);
-            cargo.put(p.0 + x, p.1 + y, c);
-        }
-    }
-    arms.outlined(pal.outline).paint(&mut f);
-    arms.paint(&mut f);
-    cargo.outlined(pal.outline).paint(&mut f);
-    cargo.paint(&mut f);
-    for x in [9, 22] {
-        for y in [21, 22] {
-            let p = at(x, y);
-            f.set(p.0, p.1, rgba(pal.skin));
-        }
-    }
-    f
-}
-
-const CHAIR_TOP: Rgb = [168, 126, 82];
-const CHAIR_SIDE: Rgb = [128, 92, 58];
-const CHAIR_EDGE: Rgb = [58, 40, 28];
-
-/// Sat a little lower with a loaf: held out, then at the mouth.
-fn eating(rig: &Rig, base: &Frame, pal: &Colours, up: bool) -> Frame {
-    let fit = rig.fit;
-    let mut f = base.clone();
-    f.remove_rows(&[fit.y(24), fit.y(25), fit.y(26)]);
-    f.clear(fit.region((24, 28, 20, 27)));
-    let shoulder = fit.point((25, 21));
-    let hand = if up {
-        fit.point((17, 19))
-    } else {
-        fit.point((21, 25))
-    };
-    let mut arm = Layer::default();
-    arm.line(shoulder, (hand.0 + 1, hand.1), 2, pal.sleeve);
-    arm.put(shoulder.0 + 1, shoulder.1 + 1, pal.sleeve_dark);
-    arm.outlined(pal.outline).paint(&mut f);
-    arm.paint(&mut f);
-    let mut loaf = Layer::default();
-    for x in 0..4 {
-        loaf.put(hand.0 + x - 1, hand.1 - 2, [232, 192, 120]);
-        loaf.put(hand.0 + x - 1, hand.1 - 1, [172, 118, 64]);
-    }
-    loaf.outlined(pal.outline).paint(&mut f);
-    loaf.paint(&mut f);
-    for x in 0..2 {
-        f.set(hand.0 + x, hand.1, rgba(pal.skin));
-    }
-    f
-}
-
-/// The front of a chair drawn over a sitter: a seat plank across the thighs
-/// with a leg at each end, so the figure reads as sat on a chair at 1x.
-fn seated(rig: &Rig, mut f: Frame) -> Frame {
-    let fit = rig.fit;
-    let (x0, x1) = (fit.x(7), fit.x(24));
-    let (top, bottom) = (fit.y(26), fit.y(S - 1));
-    let mut chair = Layer::default();
-    for x in x0..=x1 {
-        chair.put(x, top, CHAIR_TOP);
-        chair.put(x, top + 1, CHAIR_SIDE);
-    }
-    for y in top + 2..=bottom {
-        for x in [x0, x0 + 1, x1 - 1, x1] {
-            chair.put(x, y, CHAIR_SIDE);
-        }
-    }
-    chair.outlined(CHAIR_EDGE).paint(&mut f);
-    chair.paint(&mut f);
-    f
+fn armed(look: CitizenLook, tool: Tool) -> Vec<Frame> {
+    swings(tool, look.facing == Facing::Side)
+        .iter()
+        .map(|&(hand, angle, len, bob)| {
+            figure(
+                look,
+                &Stance {
+                    bob,
+                    held: Some(Held {
+                        tool,
+                        hand,
+                        angle,
+                        len,
+                    }),
+                    ..Stance::default()
+                },
+            )
+        })
+        .collect()
 }
 
 /// The head on a pillow, the body flat to its right, under a blanket or in
 /// its own clothes. `up` lifts the chest a row: a breath.
-fn lying(shut: &Frame, fit: Fit, child: bool, pal: &Colours, blanket: bool, up: i32) -> Frame {
-    let (x0, x1, y0, y1) = fit.region(if child {
-        (8, 23, 10, 17)
-    } else {
-        (6, 25, 2, 12)
-    });
+fn lying(look: CitizenLook, up: i32) -> Frame {
+    let child = look.stage == LifeStage::Child;
+    let head = head(look);
+    let (x0, x1, _, y1) = head.bounds();
+    let y1 = y1.min(Build::of(look.folk, look.stage).torso_top() + 2);
     let end = if child { 25 } else { 29 };
     let (dx, dy) = (3 - x0, 26 - y1);
-    let mut body = Layer::default();
+    let c = colours(look);
     let (top, ground) = (19 - up, 27);
-    if blanket {
-        for y in top..=ground {
-            for x in 15..=end {
-                let round = y == top && !(19..=end - 3).contains(&x)
-                    || y == top + 1 && !(17..=end - 1).contains(&x);
-                if round {
-                    continue;
-                }
-                let c = if y == top {
-                    [204, 112, 112]
-                } else if y >= ground - 1 {
-                    [118, 50, 60]
-                } else if x == 22 || x == 23 {
-                    [138, 62, 70]
-                } else {
-                    [168, 74, 80]
-                };
-                body.put(x, y, c);
+    let mut body = Part::default();
+    for y in top..=ground {
+        for x in 15..=end {
+            let round = y == top && !(19..=end - 3).contains(&x)
+                || y == top + 1 && !(17..=end - 1).contains(&x);
+            if round {
+                continue;
             }
+            let colour = if y == top {
+                [204, 112, 112]
+            } else if y >= ground - 1 {
+                [118, 50, 60]
+            } else if x == 22 || x == 23 {
+                [138, 62, 70]
+            } else {
+                [168, 74, 80]
+            };
+            body.put(x, y, colour);
         }
-    } else {
-        for y in 19..=ground {
-            for x in 19..=end + 1 {
-                let c = if x >= end {
-                    pal.boots
-                } else if x >= end - 3 {
-                    pal.trousers
-                } else if y >= ground - 1 {
-                    pal.sleeve_dark
-                } else {
-                    pal.sleeve
-                };
-                body.put(x, y, c);
-            }
-        }
-        body.put(end - 4, 23, [196, 164, 80]);
     }
-    let mut f = Frame(vec![0; shut.0.len()]);
-    if blanket {
-        let mut pillow = Layer::default();
-        for y in 25..=ground + 1 {
-            for x in 1..=x1 + dx + 1 {
-                pillow.put(
-                    x,
-                    y,
-                    if y == ground + 1 {
-                        [190, 194, 208]
-                    } else {
-                        [232, 234, 242]
-                    },
-                );
-            }
-        }
-        pillow.outlined(pal.outline).paint(&mut f);
-    }
-    body.outlined(pal.outline).paint(&mut f);
-    for y in y0..=y1 {
-        for x in x0..=x1 {
-            let c = shut.get(x, y);
-            if c[3] != 0 {
-                f.set(x + dx, y + dy, c);
+    let mut f = Frame::empty();
+    let mut pillow = Part::default();
+    pillow.rect(1, (x1 + dx + 1).min(S - 2), 25, ground, [232, 234, 242]);
+    pillow.rect(
+        1,
+        (x1 + dx + 1).min(S - 2),
+        ground + 1,
+        ground + 1,
+        [190, 194, 208],
+    );
+    pillow.stamp(&mut f, c.tunic_dark);
+    body.stamp(&mut f, c.tunic_dark);
+    for y in 0..=y1 {
+        for x in 0..S {
+            let p = head.get(x, y);
+            if p[3] != 0 {
+                f.set(x + dx, y + dy, p);
             }
         }
     }
+    let mut z = Part::default();
+    let (at, size): ((i32, i32), i32) = if up == 0 { ((22, 8), 3) } else { ((24, 3), 4) };
+    let colour = ZED[up as usize];
+    z.line(at, (at.0 + size, at.1), 1, colour);
+    z.line((at.0 + size, at.1), (at.0, at.1 + size), 1, colour);
+    z.line((at.0, at.1 + size), (at.0 + size, at.1 + size), 1, colour);
+    z.paint(&mut f);
     f
 }
 
@@ -848,7 +309,7 @@ fn fallen(standing: &Frame, child: bool) -> Frame {
         let drop = (2..rows.len() - 3).min_by_key(|&i| cost(i)).unwrap();
         rows.remove(drop);
     }
-    let mut f = Frame(vec![0; standing.0.len()]);
+    let mut f = Frame::empty();
     let left = (S - h) / 2;
     let top = 28 - rows.len() as i32 + 1;
     for (y, row) in rows.iter().enumerate() {
@@ -874,83 +335,73 @@ fn fallen(standing: &Frame, child: bool) -> Frame {
     f
 }
 
-fn zed(f: &mut Frame, at: (i32, i32), size: i32, c: Rgb) {
-    let mut z = Layer::default();
-    z.line(at, (at.0 + size, at.1), 1, c);
-    z.line((at.0 + size, at.1), (at.0, at.1 + size), 1, c);
-    z.line((at.0, at.1 + size), (at.0 + size, at.1 + size), 1, c);
-    z.paint(f);
-}
-
-/// The frames of one pose of one look, each `SPRITE` square RGBA.
+/// The frames of one pose of one look, each `SPRITE` square RGBA. Nobody
+/// asleep or down is seen from any side but above.
 pub fn citizen_frames(look: CitizenLook, pose: Pose) -> Vec<Vec<u8>> {
     let pose = pose.for_stage(look.stage);
-    let base = Frame(citizen_sprite(look));
-    let (palette, tunic) = citizen_palette(look);
-    let pick = |k: char| palette.iter().find(|p| p.0 == k).map_or(tunic, |p| p.1);
-    let pal = Colours {
-        outline: pick('o'),
-        sleeve: pick('t'),
-        sleeve_dark: pick('d'),
-        skin: pick('s'),
-        skin_dark: pick('S'),
-        trousers: pick('p'),
-        boots: pick('b'),
+    if look.stage == LifeStage::Baby {
+        return baby_frames(look, pose);
+    }
+    let still = |stance: Stance| figure(look, &stance);
+    let shut = Stance {
+        shut: true,
+        ..Stance::default()
     };
-    let eye = rgba(pick('e'));
-    let child = look.stage == LifeStage::Child;
-    let shut = |f: &Frame| blink(f, rgba(pal.skin), rgba(pal.skin_dark), eye);
-    let fit = Fit::of(look.folk);
-    let rig = &match look.stage {
-        LifeStage::Baby => return baby_frames(&base, pose),
-        LifeStage::Child => Rig::child(fit),
-        LifeStage::Adult | LifeStage::Elder => Rig::adult(fit),
+    let flat = CitizenLook {
+        facing: Facing::Front,
+        ..look
     };
     let frames: Vec<Frame> = match pose {
-        Pose::Idle => vec![base.clone(), stance(rig, &base, 1, [0, 0]), shut(&base)],
-        Pose::Walk => (0..4).map(|i| walk(rig, &base, i, true)).collect(),
-        Pose::Dig => swings(Tool::Pick)
-            .iter()
-            .map(|s| armed(rig, &base, &pal, Tool::Pick, s))
-            .collect(),
-        Pose::Chop => swings(Tool::Axe)
-            .iter()
-            .map(|s| armed(rig, &base, &pal, Tool::Axe, s))
-            .collect(),
-        Pose::Craft => swings(Tool::Hammer)
-            .iter()
-            .map(|s| armed(rig, &base, &pal, Tool::Hammer, s))
-            .collect(),
-        Pose::Carry => (0..4).map(|i| carrying(rig, &base, &pal, i)).collect(),
-        Pose::Fight => swings(Tool::Sword)
-            .iter()
-            .map(|s| armed(rig, &base, &pal, Tool::Sword, s))
-            .collect(),
-        Pose::Sleep => {
-            let shut = shut(&base);
-            let mut a = lying(&shut, fit, child, &pal, true, 0);
-            let mut b = lying(&shut, fit, child, &pal, true, 1);
-            zed(&mut a, (22, 8), 3, [200, 214, 244]);
-            zed(&mut b, (24, 3), 4, [230, 238, 255]);
-            vec![a, b]
-        }
-        Pose::Sit => vec![
-            seated(rig, eating(rig, &base, &pal, false)),
-            seated(rig, eating(rig, &base, &pal, true)),
+        Pose::Idle => vec![
+            still(Stance::default()),
+            still(Stance {
+                bob: 1,
+                ..Stance::default()
+            }),
+            still(shut),
         ],
+        Pose::Walk => (0..4).map(|i| still(walk(look, i))).collect(),
+        Pose::Dig => armed(look, Tool::Pick),
+        Pose::Chop => armed(look, Tool::Axe),
+        Pose::Craft => armed(look, Tool::Hammer),
+        Pose::Fight => armed(look, Tool::Sword),
+        Pose::Carry => (0..4)
+            .map(|i| {
+                still(Stance {
+                    crate_load: true,
+                    ..walk(look, i)
+                })
+            })
+            .collect(),
+        Pose::Sleep => vec![lying(flat, 0), lying(flat, 1)],
+        Pose::Sit => [false, true]
+            .into_iter()
+            .map(|up| {
+                still(Stance {
+                    sit: true,
+                    loaf: Some(up),
+                    ..Stance::default()
+                })
+            })
+            .collect(),
         Pose::Down => {
-            vec![fallen(&shut(&base), child)]
+            let child = look.stage == LifeStage::Child;
+            vec![fallen(&figure(flat, &shut), child)]
         }
     };
     debug_assert_eq!(frames.len(), pose.frames());
     frames.into_iter().map(|f| f.0).collect()
 }
 
-fn baby_frames(base: &Frame, pose: Pose) -> Vec<Vec<u8>> {
-    let whole = (0, S - 1, 0, S - 1);
+fn baby_frames(look: CitizenLook, pose: Pose) -> Vec<Vec<u8>> {
+    let base = figure(look, &Stance::default());
     let moved = |dx: i32, dy: i32| {
-        let mut f = base.clone();
-        f.shift(whole, dx, dy, false);
+        let mut f = Frame::empty();
+        for y in 0..S {
+            for x in 0..S {
+                f.set(x + dx, y + dy, base.get(x, y));
+            }
+        }
         f.0
     };
     match pose {
@@ -966,6 +417,7 @@ mod tests {
     use super::super::{Art, Baked, Folk, Outfit};
     use super::*;
     use sim::Sex;
+    use std::collections::BTreeMap;
 
     fn look(folk: Folk, stage: LifeStage, sex: Sex, outfit: Outfit) -> CitizenLook {
         CitizenLook {
@@ -973,6 +425,7 @@ mod tests {
             folk,
             sex,
             outfit,
+            facing: Facing::Front,
         }
     }
 
@@ -1135,6 +588,46 @@ mod tests {
                     "{look:?}: walk beats {a} and {b} differ by only {} pixels",
                     differ(a, b)
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn each_folk_has_its_own_outline_from_every_side() {
+        let art = Baked::new();
+        for facing in Facing::ALL {
+            let outlines: Vec<(Folk, Vec<bool>)> = Folk::ALL
+                .into_iter()
+                .map(|folk| {
+                    let look = CitizenLook {
+                        facing,
+                        ..look(folk, LifeStage::Adult, Sex::Male, Outfit::Tunic)
+                    };
+                    let frame = art.citizen_frames(look, Pose::Idle).remove(0);
+                    (folk, frame.chunks(4).map(|p| p[3] != 0).collect())
+                })
+                .collect();
+            for (i, (a, outline)) in outlines.iter().enumerate() {
+                for (b, other) in &outlines[i + 1..] {
+                    let apart = outline.iter().zip(other).filter(|(x, y)| x != y).count();
+                    assert!(apart >= 12, "{a:?} and {b:?} from the {facing:?}: {apart}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_three_sides_are_three_drawings() {
+        let art = Baked::new();
+        for look in CitizenLook::colony_variants() {
+            let [front, back, side] = Facing::ALL.map(|facing| {
+                art.citizen_frames(CitizenLook { facing, ..look }, Pose::Idle)
+                    .remove(0)
+            });
+            if look.stage != LifeStage::Baby {
+                assert_ne!(front, back, "{look:?}");
+                assert_ne!(front, side, "{look:?}");
+                assert_ne!(back, side, "{look:?}");
             }
         }
     }
