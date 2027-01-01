@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::arms::ArmsCategory;
 use super::mechanism::Mech;
+use super::needs::Stage;
 use super::squads::MAX_MEMBERS;
 use super::{Burrow, BurrowId, Citizen, CitizenId, World};
 use crate::{DAY_TICKS, Happened, Labors, LifeStage, Pos, Priority};
@@ -205,11 +206,10 @@ impl World {
     }
 
     /// The tile whose burrow rule a puller of the lever at `lever` is held
-    /// to. The lever of an auto alert's gate lies on the open side of the
-    /// hatch, outside the shelter, so those held may still go and pull it:
-    /// against a great monster, and to open the way for one held who is
-    /// pressed for food or drink the shelter lacks, or a gate shut by a
-    /// lesser threat would keep them in until they died.
+    /// to. A lever of an auto alert's gate may lie outside the shelter (the
+    /// player's, or one from before the shelter moved), so those held may
+    /// still go and pull it: against a great monster, and to open the way
+    /// for one pressed for food or drink the shelter lacks.
     pub(super) fn pull_spot(&self, lever: Pos) -> Pos {
         let shelter = self
             .alert
@@ -298,23 +298,29 @@ impl World {
         })
     }
 
-    /// Whether one held inside is pressed for food or drink the shelter
-    /// does not have: the way out stays open for them.
+    /// The need at which a shut way opens for someone.
+    pub(super) fn opening_stage(&self) -> Stage {
+        if self.monsters.great_here() {
+            Stage::Critical
+        } else {
+            Stage::Urgent
+        }
+    }
+
+    /// Whether one held, or anyone else still on a level of the shelter, is
+    /// pressed for food or drink the shelter does not have: the way out
+    /// stays open for them.
     fn held_in_need(&self, shelter: BurrowId) -> bool {
         let tiles = &self.burrows[&shelter].tiles;
-        let from = if self.monsters.great_here() {
-            super::needs::Stage::Critical
-        } else {
-            super::needs::Stage::Urgent
-        };
-        self.alert.held.iter().any(|&id| {
-            self.citizens.get(id).is_some_and(|c| {
-                c.needs.pressing().any(|(need, stage)| {
+        let levels: BTreeSet<i32> = tiles.iter().map(|p| p.z).collect();
+        let from = self.opening_stage();
+        self.citizens.iter().any(|(id, c)| {
+            (self.alert.held.contains(&id) || c.jail.is_none() && levels.contains(&c.pos.z))
+                && c.needs.pressing().any(|(need, stage)| {
                     stage >= from
                         && !need.relief().is_empty()
                         && !tiles.iter().any(|&p| self.relief_at(need, p))
                 })
-            })
         })
     }
 
@@ -495,6 +501,7 @@ impl World {
 mod tests {
     use super::*;
     use crate::world::squads::Worn;
+    use crate::world::testkit::cellar;
     use crate::{Area, Command, ItemKind, Map, MechKind, Shape, Species, Tile, material};
 
     const Z: i32 = 5;
@@ -691,8 +698,31 @@ mod tests {
         assert!(w.may_work(c, spot), "the held may not go to pull it");
     }
 
-    /// A gated room with its lever on the open side of the hatch, off the
-    /// shelter, as the auto fort builds it, and a megabeast `far` tiles
+    #[test]
+    fn a_held_citizen_in_need_opens_the_hatch_with_its_lever_outside_the_shelter() {
+        let (mut w, stair, burrow) = gated();
+        let lever = Pos::new(1, 1, Z);
+        w.submit(Command::PaintBurrow {
+            burrow,
+            area: Area::single(lever),
+            on: false,
+        });
+        w.apply_pending();
+        w.pull_lever(lever);
+        assert!(shut(&w, stair));
+        w.raise_alert(burrow, true);
+        let c = w.citizens.iter().next().expect("someone").0;
+        let need = crate::world::needs::Need::Thirst;
+        w.citizens
+            .get_mut(c)
+            .unwrap()
+            .needs
+            .set(need, need.def().urgent + 1);
+        run_until(&mut w, 1500, |w| !shut(w, stair));
+        assert!(!shut(&w, stair), "no one inside opened it");
+    }
+
+    /// A gated room with its lever off the shelter, and a megabeast `far` tiles
     /// beyond the shelter's east edge, walled in so it stays put.
     fn beast_at_the_gate(far: i32, split: bool) -> (World, Pos, BurrowId) {
         let (mut w, stair, burrow) = gated_with(split);
@@ -924,5 +954,86 @@ mod tests {
         w.update_alert();
         assert!(!w.alert.raised);
         assert_eq!(w.alert.level, AlertLevel::Off);
+    }
+
+    /// The cellar as the shelter, its lever inside, with two below and no
+    /// work for either.
+    fn shelter_below() -> (World, Pos, BurrowId, [CitizenId; 2]) {
+        let (mut w, hatch) = cellar(Pos::new(1, 3, Z));
+        let ids = [3, 4].map(|x| {
+            let id = w.add_citizen(Pos::new(x, 3, Z), None);
+            w.citizens.get_mut(id).unwrap().labors = Labors::NONE;
+            id
+        });
+        w.submit(Command::AddBurrow);
+        w.apply_pending();
+        let burrow = *w.burrows.keys().next().expect("added");
+        w.submit(Command::PaintBurrow {
+            burrow,
+            area: Area::new(Pos::new(0, 0, Z), Pos::new(7, 4, Z)),
+            on: true,
+        });
+        w.apply_pending();
+        (w, hatch, burrow, ids)
+    }
+
+    fn thirst(w: &mut World, id: CitizenId) {
+        let need = crate::world::needs::Need::Thirst;
+        w.citizens
+            .get_mut(id)
+            .unwrap()
+            .needs
+            .set(need, need.def().urgent + 1);
+    }
+
+    fn turns(w: &mut World, hatch: Pos, ticks: u64) -> Vec<bool> {
+        let mut seen = vec![shut(w, hatch)];
+        for _ in 0..ticks {
+            w.step();
+            w.check_invariants().unwrap();
+            if seen.last() != Some(&shut(w, hatch)) {
+                seen.push(shut(w, hatch));
+            }
+        }
+        seen
+    }
+
+    #[test]
+    fn a_thirsty_one_in_a_raid_opens_the_gate_once_and_it_shuts_once_behind_them() {
+        let (mut w, hatch, burrow, ids) = shelter_below();
+        w.raise_alert(burrow, true);
+        assert_eq!(turns(&mut w, hatch, 600), [false, true]);
+        thirst(&mut w, ids[0]);
+        assert_eq!(turns(&mut w, hatch, 1500), [true, false, true]);
+    }
+
+    #[test]
+    fn a_pull_still_waiting_when_the_alert_lifts_is_done_and_those_inside_can_undo_it() {
+        let (mut w, hatch, burrow, ids) = shelter_below();
+        w.raise_alert(burrow, true);
+        w.update_alert();
+        w.release_alert();
+        assert_eq!(turns(&mut w, hatch, 600), [false, true], "the late pull");
+        thirst(&mut w, ids[0]);
+        assert_eq!(turns(&mut w, hatch, 600), [true, false]);
+    }
+
+    #[test]
+    fn an_unheld_one_still_inside_keeps_the_way_open_and_one_outside_does_not() {
+        let (mut w, _, burrow, ids) = shelter_below();
+        w.raise_alert(burrow, true);
+        w.alert.held = [ids[1]].into();
+        assert!(!w.held_in_need(burrow));
+        thirst(&mut w, ids[0]);
+        assert!(w.held_in_need(burrow), "inside");
+        w.citizens.get_mut(ids[0]).unwrap().pos = Pos::new(3, 3, Z + 1);
+        assert!(!w.held_in_need(burrow), "outside");
+        w.citizens.get_mut(ids[0]).unwrap().pos = Pos::new(3, 3, Z);
+        w.citizens.get_mut(ids[0]).unwrap().jail = Some(crate::world::Jail {
+            cell: Pos::new(3, 3, Z),
+            until: u64::MAX,
+            crime: 0,
+        });
+        assert!(!w.held_in_need(burrow), "jailed");
     }
 }

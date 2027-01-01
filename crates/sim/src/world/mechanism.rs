@@ -312,7 +312,7 @@ impl Mech {
         self.needs_hand() && self.puller().is_none()
     }
 
-    fn puller(&self) -> Option<CitizenId> {
+    pub(super) fn puller(&self) -> Option<CitizenId> {
         match self {
             Mech::Lever(l) => l.puller,
             Mech::Trap(t) => t.puller,
@@ -658,15 +658,42 @@ impl World {
 
     /// Whether throwing the lever at `p` would open a shut door or hatch,
     /// that is, one it holds shut and no other source does.
-    fn lever_opens_barrier(&self, p: Pos) -> bool {
-        let Some(Mech::Lever(l)) = self.mechs.get(&p) else {
-            return false;
+    pub(super) fn lever_opens_barrier(&self, p: Pos) -> bool {
+        self.barriers_opened_by(p).next().is_some()
+    }
+
+    /// The shut doors and hatches throwing the lever at `p` would open.
+    fn barriers_opened_by(&self, p: Pos) -> impl Iterator<Item = Pos> {
+        let lever = match self.mechs.get(&p) {
+            Some(Mech::Lever(l)) if l.thrown => Some(l),
+            _ => None,
         };
-        l.thrown
-            && l.links.iter().any(|t| {
-                matches!(self.mechs.get(t), Some(Mech::Door(g) | Mech::Hatch(g)) if g.shut)
-                    && self.sources_of(*t).iter().all(|&(at, on)| at == p || !on)
+        lever
+            .into_iter()
+            .flat_map(|l| &l.links)
+            .copied()
+            .filter(move |&t| {
+                matches!(self.mechs.get(&t), Some(Mech::Door(g) | Mech::Hatch(g)) if g.shut)
+                    && self.sources_of(t).iter().all(|&(at, on)| at == p || !on)
             })
+    }
+
+    /// Whether the lever at `p` would open a way from `region` into another
+    /// region that `marked` holds.
+    pub(super) fn lever_leads_to(&self, p: Pos, region: u32, marked: &[bool]) -> bool {
+        let stair = |q: Pos| self.map.get(q).is_some_and(|t| t.shape() == Shape::Stair);
+        self.barriers_opened_by(p).any(|t| {
+            SIDES
+                .iter()
+                .map(|&(dx, dy)| t.offset(dx, dy, 0))
+                .chain(
+                    [t.up(), t.down()]
+                        .into_iter()
+                        .filter(|&q| stair(t) && stair(q)),
+                )
+                .filter_map(|q| self.reach.region(&self.map, q))
+                .any(|r| r != region && marked[r as usize])
+        })
     }
 
     /// A siege raider with nothing it can walk to: pulls the lever it stands
@@ -1945,5 +1972,30 @@ mod tests {
         assert!(!w.barred(at), "as an old save held it");
         let loaded = World::load_bytes(&w.save_bytes()).expect("loads");
         assert!(loaded.barred(at), "loads shut");
+    }
+
+    #[test]
+    fn a_hatch_leads_up_its_stair_but_not_to_a_floor_over_it() {
+        use crate::world::testkit::{Z, cellar};
+        let lever = Pos::new(1, 3, Z);
+        for (shape, leads) in [(Shape::Stair, true), (Shape::Floor, false)] {
+            let (mut w, hatch) = cellar(lever);
+            for &(dx, dy) in &SIDES {
+                w.map.set(
+                    hatch.offset(dx, dy, 0),
+                    Tile::new(material::STONE, Shape::Wall),
+                );
+            }
+            let above = hatch.up();
+            w.map.set(above, Tile::new(material::STONE, shape));
+            w.map.reveal_from([above]);
+            w.reach.rebuild(&w.map);
+            w.pull_lever(lever);
+            let region = |w: &World, p| w.reach.region(&w.map, p).expect("open");
+            let mut marked = vec![false; w.reach.labels()];
+            marked[region(&w, above) as usize] = true;
+            let inside = region(&w, lever);
+            assert_eq!(w.lever_leads_to(lever, inside, &marked), leads, "{shape:?}");
+        }
     }
 }

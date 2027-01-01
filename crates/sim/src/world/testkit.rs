@@ -2,8 +2,8 @@
 
 use super::{CitizenId, World};
 use crate::{
-    ATLAS_SIZES, Atlas, CHUNK, Command, Home, Map, PersonId, Pos, Register, Rng, Shape, Tile,
-    WorldMap, material,
+    ATLAS_SIZES, Area, Atlas, CHUNK, Command, Home, Map, MechKind, PersonId, Pos, Register, Rng,
+    Shape, Tile, WorldMap, material,
 };
 
 /// Z of the floor in [`hall`].
@@ -75,4 +75,37 @@ pub fn hostile_colony(standing: i8, folk: usize) -> World {
     }
     w.step();
     w
+}
+
+/// Two walled rooms one above the other at z 5 and z 6, joined by a stair
+/// at (6, 2) with a hatch on top of it, worked by a lever at `lever`. The
+/// hatch is open, and both kinds of stores lie upstairs.
+pub fn cellar(lever: Pos) -> (World, Pos) {
+    let mut map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
+    for z in [Z, Z + 1] {
+        for y in 0..5 {
+            for x in 0..8 {
+                map.set(Pos::new(x, y, z), Tile::new(material::STONE, Shape::Floor));
+            }
+        }
+        map.set(Pos::new(6, 2, z), Tile::new(material::STONE, Shape::Stair));
+    }
+    map.reveal_from([Pos::new(0, 0, Z), Pos::new(0, 0, Z + 1)]);
+    let mut w = World::new(map);
+    let hatch = Pos::new(6, 2, Z + 1);
+    for (p, kind) in [(hatch, MechKind::Hatch), (lever, MechKind::Lever)] {
+        w.submit(Command::PlaceMechanism {
+            area: Area::single(p),
+            kind,
+        });
+    }
+    w.submit(Command::LinkSignal {
+        source: lever,
+        target: hatch,
+        on: true,
+    });
+    w.apply_pending();
+    w.add_goods(Pos::new(1, 1, Z + 1), material::DRINK, 20);
+    w.add_goods(Pos::new(2, 1, Z + 1), material::FOOD, 20);
+    (w, hatch)
 }

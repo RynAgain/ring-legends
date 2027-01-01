@@ -150,7 +150,8 @@ fn far(w: &World) -> Vec<Pos> {
 #[test]
 fn defence_level_three_in_fortify_walls_the_other_stair_gates_the_main_one_and_lays_traps() {
     let mut w = fortify(3);
-    run(&mut w, DAY_TICKS * 2);
+    // The gate waits for the shelter its lever goes in.
+    run(&mut w, DAY_TICKS * 3);
     let hatch = pieces(&w, Piece::Mechanism(MechKind::Hatch));
     assert_eq!(hatch.len(), 1);
     let main = hatch[0];
@@ -178,7 +179,7 @@ fn walled_in(w: &World, stair: Pos) -> bool {
 #[test]
 fn defence_level_three_does_not_repeat_itself() {
     let mut w = fortify(3);
-    run(&mut w, DAY_TICKS * 2);
+    run(&mut w, DAY_TICKS * 3);
     let before = w.sites().len();
     run(&mut w, DAY_TICKS * 4);
     assert_eq!(w.sites().len(), before);
@@ -206,7 +207,7 @@ fn from_settle_on_defence_gates_the_main_stair_and_lays_traps_but_walls_nothing(
         let mut w = dug_colony(7);
         defence(&mut w, 3);
         // The test colony has no beds, so Settle would fall back to Found.
-        for _ in 0..DAY_TICKS * 2 {
+        for _ in 0..DAY_TICKS * 3 {
             w.set_auto_phase_for_tests(phase);
             w.step();
         }

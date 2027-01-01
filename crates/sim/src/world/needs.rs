@@ -6,6 +6,7 @@
 //! sleepiness makes them sleep where they stand. Citizens sleep on the
 //! spot until beds exist.
 
+use super::autoplan::distance;
 use super::{CitizenId, ItemId, World, items, water};
 use crate::{Death, DeathCause, Event, Happened, LifeStage, MaterialId, Pos, material};
 
@@ -416,10 +417,55 @@ impl World {
                 self.dig_way_out(start, table);
             }
         }
+        self.pull_way_out(&stranded, &food, &drink);
         self.cut_off = stranded
             .into_iter()
             .map(|(cid, need, ..)| (cid, need))
             .collect();
+    }
+
+    /// Those shut off from food or drink send for a lever they can walk to
+    /// that opens a door or hatch onto it: one adult, the one stranded if
+    /// nobody there is free.
+    fn pull_way_out(
+        &mut self,
+        stranded: &[(CitizenId, Need, Pos, bool)],
+        food: &[bool],
+        drink: &[bool],
+    ) {
+        let from = self.opening_stage();
+        for &(cid, need, start, _) in stranded {
+            let c = self.citizens.get(cid).expect("live");
+            if c.jail.is_some() || c.needs.stage(need) < from {
+                continue;
+            }
+            let Some(region) = self.reach.region(&self.map, start) else {
+                continue;
+            };
+            let table = if need == Need::Hunger { food } else { drink };
+            let best = self
+                .mechs
+                .iter()
+                .filter(|&(&p, _)| {
+                    self.reach.region(&self.map, p) == Some(region)
+                        && self.lever_leads_to(p, region, table)
+                })
+                .map(|(&p, m)| (m.puller().is_none(), distance(p, start), p))
+                .min();
+            let Some((true, _, lever)) = best else {
+                continue;
+            };
+            self.queue_pull(lever);
+            self.assign_pulls();
+            let spot = self.pull_spot(lever);
+            if self.mechs.get(&lever).is_some_and(|m| m.puller().is_none())
+                && self.stage_of(cid) == LifeStage::Adult
+                && self.may_work(cid, spot)
+            {
+                self.abandon(cid);
+                self.assign_pulls();
+            }
+        }
     }
 
     /// Whether `p` holds food (for hunger) or drink (for thirst) free to take.
@@ -584,8 +630,8 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::testkit::{Z, citizen, folk, hall};
-    use crate::{ItemKind, Shape, Tile};
+    use crate::world::testkit::{Z, cellar, citizen, folk, hall};
+    use crate::{Area, Command, ItemKind, Shape, Tile};
 
     fn at(x: i32, y: i32) -> Pos {
         Pos::new(x, y, Z)
@@ -1121,5 +1167,230 @@ mod tests {
             assert!(EDIBLE.contains(&m), "{m}");
             assert_eq!(Need::Hunger.left_after(m), 0, "{m}");
         }
+    }
+
+    const INSIDE: Pos = Pos::new(1, 3, Z);
+    const OUTSIDE: Pos = Pos::new(1, 3, Z + 1);
+
+    fn shut_in(lever: Pos) -> (World, Pos, CitizenId) {
+        let (mut w, hatch) = cellar(lever);
+        let c = idler(&mut w, 3, 3);
+        w.pull_lever(lever);
+        assert!(w.barred(hatch));
+        (w, hatch, c)
+    }
+
+    /// A citizen on the lower floor who does no work, so nobody digs out.
+    fn idler(w: &mut World, x: i32, y: i32) -> CitizenId {
+        let c = citizen(w, x, y);
+        w.citizens.get_mut(c).expect("live").labors = crate::Labors::NONE;
+        c
+    }
+
+    fn parched(w: &mut World, c: CitizenId, need: Need, stage_from: u16) {
+        w.citizens
+            .get_mut(c)
+            .expect("live")
+            .needs
+            .set(need, stage_from + 1);
+    }
+
+    fn pulling(w: &World, c: CitizenId) -> Option<Pos> {
+        w.citizens.get(c).expect("live").pull
+    }
+
+    #[test]
+    fn the_shut_in_get_out_by_the_lever_inside_when_thirsty_or_hungry() {
+        for need in [Need::Thirst, Need::Hunger] {
+            let (mut w, hatch, c) = shut_in(INSIDE);
+            parched(&mut w, c, need, need.def().urgent);
+            for _ in 0..600 {
+                w.step();
+                w.check_invariants().unwrap();
+            }
+            assert!(!w.barred(hatch), "{need:?}: still shut in");
+            let left = w.citizens.get(c).expect("alive").needs.get(need);
+            assert!(left < need.def().seek, "{need:?}: not met");
+        }
+    }
+
+    #[test]
+    fn a_lever_outside_keeps_them_locked_in() {
+        let (mut w, hatch, c) = shut_in(OUTSIDE);
+        parched(&mut w, c, Need::Thirst, Need::Thirst.def().urgent);
+        for _ in 0..600 {
+            w.step();
+        }
+        assert!(w.barred(hatch));
+        assert_eq!(pulling(&w, c), None);
+    }
+
+    #[test]
+    fn a_shut_hatch_stays_shut_while_those_inside_have_food_and_drink() {
+        let (mut w, hatch, c) = shut_in(INSIDE);
+        w.add_goods(Pos::new(2, 2, Z), material::DRINK, 20);
+        w.add_goods(Pos::new(3, 2, Z), material::FOOD, 20);
+        parched(&mut w, c, Need::Thirst, Need::Thirst.def().critical);
+        parched(&mut w, c, Need::Hunger, Need::Hunger.def().critical);
+        for _ in 0..600 {
+            w.step();
+            assert!(w.barred(hatch));
+        }
+    }
+
+    #[test]
+    fn a_lever_is_only_pulled_from_urgent_need_and_critical_with_a_great_monster_about() {
+        let def = Need::Thirst.def();
+        for (beast, at, pulled) in [
+            (false, def.seek, false),
+            (false, def.urgent, true),
+            (true, def.urgent, false),
+            (true, def.critical, true),
+        ] {
+            let (mut w, _, c) = shut_in(INSIDE);
+            if beast {
+                w.place_beast(Pos::new(1, 1, Z + 1));
+            }
+            parched(&mut w, c, Need::Thirst, at);
+            w.assign_errands();
+            assert_eq!(pulling(&w, c), pulled.then_some(INSIDE), "{beast} {at}");
+        }
+    }
+
+    #[test]
+    fn a_busy_citizen_drops_their_work_to_pull_and_an_idle_one_goes_instead() {
+        for spare in [false, true] {
+            let (mut w, _, c) = shut_in(INSIDE);
+            w.citizens.get_mut(c).expect("live").labors = crate::Labors::ALL;
+            w.submit(Command::Designate {
+                area: Area::single(Pos::new(8, 0, Z)),
+                order: crate::DigOrder::new(crate::DigKind::Floor),
+            });
+            w.apply_pending();
+            let job = w.job_at[&Pos::new(8, 0, Z)];
+            w.jobs.get_mut(job).expect("live").worker = Some(c);
+            w.citizens.get_mut(c).expect("live").job = Some(job);
+            let other = spare.then(|| idler(&mut w, 4, 3));
+            parched(&mut w, c, Need::Thirst, Need::Thirst.def().urgent);
+            w.assign_errands();
+            let puller = other.unwrap_or(c);
+            assert_eq!(pulling(&w, puller), Some(INSIDE), "{spare}");
+            assert_eq!(w.citizens.get(c).expect("live").job.is_some(), spare);
+        }
+    }
+
+    #[test]
+    fn one_person_goes_for_a_pocket_of_the_thirsty() {
+        let (mut w, _, c) = shut_in(INSIDE);
+        let d = idler(&mut w, 4, 3);
+        for id in [c, d] {
+            parched(&mut w, id, Need::Thirst, Need::Thirst.def().urgent);
+        }
+        w.assign_errands();
+        w.assign_errands();
+        let pulls = [c, d]
+            .iter()
+            .filter(|&&id| pulling(&w, id).is_some())
+            .count();
+        assert_eq!(pulls, 1);
+    }
+
+    #[test]
+    fn no_one_is_sent_to_the_lever_for_a_prisoners_thirst() {
+        let (mut w, _, c) = shut_in(INSIDE);
+        w.citizens.get_mut(c).expect("live").jail = Some(crate::world::Jail {
+            cell: Pos::new(3, 3, Z),
+            until: u64::MAX,
+            crime: 0,
+        });
+        let d = idler(&mut w, 4, 3);
+        parched(&mut w, c, Need::Thirst, Need::Thirst.def().urgent);
+        w.assign_errands();
+        assert_eq!(pulling(&w, d), None);
+    }
+
+    #[test]
+    fn a_lever_already_being_pulled_takes_no_one_else_off_their_work() {
+        let (mut w, _, c) = shut_in(INSIDE);
+        w.citizens.get_mut(c).expect("live").labors = crate::Labors::ALL;
+        w.submit(Command::Designate {
+            area: Area::single(Pos::new(8, 0, Z)),
+            order: crate::DigOrder::new(crate::DigKind::Floor),
+        });
+        w.apply_pending();
+        let job = w.job_at[&Pos::new(8, 0, Z)];
+        w.jobs.get_mut(job).expect("live").worker = Some(c);
+        w.citizens.get_mut(c).expect("live").job = Some(job);
+        let d = idler(&mut w, 4, 3);
+        w.queue_pull(INSIDE);
+        w.assign_pulls();
+        assert_eq!(pulling(&w, d), Some(INSIDE));
+        parched(&mut w, c, Need::Thirst, Need::Thirst.def().urgent);
+        w.assign_errands();
+        assert!(w.citizens.get(c).expect("live").job.is_some());
+    }
+
+    #[test]
+    fn a_jailed_citizen_or_a_child_never_goes_to_the_lever() {
+        let (mut w, _, c) = shut_in(INSIDE);
+        w.citizens.get_mut(c).expect("live").jail = Some(crate::world::Jail {
+            cell: Pos::new(3, 3, Z),
+            until: u64::MAX,
+            crime: 0,
+        });
+        parched(&mut w, c, Need::Thirst, Need::Thirst.def().urgent);
+        w.assign_errands();
+        assert_eq!(pulling(&w, c), None, "jailed");
+
+        let (mut w, _) = cellar(INSIDE);
+        w.set_people(crate::Register::lineage(3, 6));
+        let reg = w.people();
+        let person = reg
+            .living()
+            .into_iter()
+            .find(|&p| reg.get(p).stage(reg.year) == LifeStage::Child)
+            .expect("a child");
+        let child = w.add_citizen(Pos::new(3, 3, Z), Some(person));
+        w.pull_lever(INSIDE);
+        parched(&mut w, child, Need::Thirst, Need::Thirst.def().urgent);
+        w.assign_errands();
+        assert_eq!(pulling(&w, child), None, "a child");
+        let grown = idler(&mut w, 4, 3);
+        w.assign_errands();
+        assert_eq!(pulling(&w, grown), Some(INSIDE), "an adult goes for them");
+    }
+
+    #[test]
+    fn a_lever_that_opens_onto_nothing_wanted_is_left_alone() {
+        let (mut w, hatch, c) = shut_in(OUTSIDE);
+        let (door, closet, lever) = (Pos::new(8, 2, Z), Pos::new(9, 2, Z), Pos::new(2, 2, Z));
+        for p in [door, closet] {
+            w.map.set(p, Tile::new(material::STONE, Shape::Floor));
+        }
+        w.map.reveal_from([closet]);
+        w.reach.rebuild(&w.map);
+        for (p, kind) in [
+            (door, crate::MechKind::Door),
+            (lever, crate::MechKind::Lever),
+        ] {
+            w.submit(Command::PlaceMechanism {
+                area: Area::single(p),
+                kind,
+            });
+        }
+        w.submit(Command::LinkSignal {
+            source: lever,
+            target: door,
+            on: true,
+        });
+        w.apply_pending();
+        w.pull_lever(lever);
+        assert!(w.barred(door) && w.barred(hatch) && w.lever_opens_barrier(lever));
+        parched(&mut w, c, Need::Thirst, Need::Thirst.def().urgent);
+        w.assign_errands();
+        assert_eq!(pulling(&w, c), None);
+        w.add_goods(closet, material::DRINK, 5);
+        w.assign_errands();
+        assert_eq!(pulling(&w, c), Some(lever), "drink behind the door");
     }
 }
