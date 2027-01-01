@@ -103,6 +103,7 @@ mod squads;
 mod stamp_plan;
 pub use stamp_plan::{FLOOD_WARNING, NEAR_MAGMA, StampPlan, StepCounts};
 mod stamps;
+mod statues;
 mod stores;
 #[cfg(test)]
 mod stores_tests;
@@ -275,6 +276,7 @@ pub use squads::{
     Arms, Duty, MAX_MEMBERS, MAX_SQUADS, Order, SLOTS, SQUAD_FLEE_AT, Schedule, Squad, Want, Worn,
     kinds_for, slot_name,
 };
+pub use statues::{Likeness, Pose, STATUE_REACH, Statue, statue_points};
 pub use tavern::{NOTABLE_SCORE, REVEL_EVERY, REVEL_TICKS, Revel, Revelry, Show};
 pub use tombs::{LastTrip, Remains};
 pub use tools::{Skipped, Tool};
@@ -962,6 +964,8 @@ pub struct World {
     store_wants: BTreeMap<Pos, StoreBin>,
     /// The boxes and barrels standing on them.
     store_bins: BTreeMap<Pos, ItemId>,
+    /// What each statue shows; see [`statues`].
+    statues: BTreeMap<ItemId, statues::Statue>,
 }
 
 impl World {
@@ -1030,6 +1034,7 @@ impl World {
             coinage: Default::default(),
             store_wants: BTreeMap::new(),
             store_bins: BTreeMap::new(),
+            statues: BTreeMap::new(),
             housing: Housing::default(),
             roles: roles::starter_roles(),
             next_role: roles::starter_roles().len() as RoleId,
@@ -1250,6 +1255,7 @@ impl World {
         }
         if self.tick.is_multiple_of(ROT_PERIOD) {
             self.rot();
+            self.forget_statues();
         }
         if self.tick.is_multiple_of(overlay::TRAFFIC_PERIOD) {
             self.fade_traffic();
@@ -3097,6 +3103,7 @@ impl World {
             h.pos(p);
             h.write(u64::from(item.index()));
         }
+        self.hash_statues(&mut h);
         h.write(self.rank as u64);
         if let Some(realm) = self.capital_of {
             h.write(u64::from(realm));

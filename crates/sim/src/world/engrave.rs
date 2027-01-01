@@ -170,17 +170,22 @@ impl World {
         self.engravings.insert(at, Engraving { subject, quality });
     }
 
-    /// A short line about a record the colony knows.
-    fn engraved_subject(&self, rng: &mut Rng) -> String {
+    /// The names the records are told with.
+    pub(super) fn record_names(&self) -> Names<'_> {
         let map = &self.world_map;
-        let names = Names {
+        Names {
             people: &self.people,
             settlements: &map.settlements,
             factions: &map.factions,
             first_king: map.first_elven_king,
             length: map.history_years,
             history_seed: map.history_seed,
-        };
+        }
+    }
+
+    /// A short line about a record the colony knows.
+    fn engraved_subject(&self, rng: &mut Rng) -> String {
+        let names = self.record_names();
         let known = Known::of(&names, true);
         let told: Vec<_> = self
             .people

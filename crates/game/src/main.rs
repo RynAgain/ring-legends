@@ -2488,6 +2488,38 @@ mod tests {
     }
 
     #[test]
+    fn a_statue_says_what_it_shows_standing_and_lying() {
+        let hall = || {
+            let map = Map::layered(1, 1, FLAT_DEPTH, SURFACE, &mut sim::Rng::new(1));
+            Sim::running(World::new(map))
+        };
+        let mut sim = hall();
+        let at = bare_tile(&sim.world);
+        let shows = sim::Likeness::Person(sim::Folk::Dwarf, sim::Pose::Ruling);
+        let mut view = test_view();
+        view.hover = Some(at);
+        let item = (sim.world).lay_statue_for_tests(at, material::MARBLE, shows, 0);
+        let line = sim.world.statue(item).expect("carved").line.clone();
+        let told = |sim: &Sim| hud::hover_text(sim, &view);
+        let lying = told(&sim);
+        assert!(
+            lying.contains(&format!("marble statue ({line})")),
+            "{lying}"
+        );
+        let mut sim = hall();
+        sim.world
+            .put_statue_for_tests(at, material::MARBLE, shows, 0);
+        let line = sim.world.statue_at(at).expect("set up").line.clone();
+        let text = told(&sim);
+        let row = text.lines().find(|l| l.contains(&line));
+        let row = row.unwrap_or_else(|| panic!("{text}"));
+        assert!(
+            row.starts_with("Statue (") && row.contains("marble"),
+            "{row}"
+        );
+    }
+
+    #[test]
     fn the_stock_panel_lists_each_metals_bars() {
         let mut sim = new_sim(1, AREA);
         let at = bare_tile(&sim.world);

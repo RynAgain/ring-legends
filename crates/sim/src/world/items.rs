@@ -369,6 +369,9 @@ impl World {
             at,
             carrier: None,
         });
+        if kind == ItemKind::Statue {
+            self.carve_statue(item);
+        }
         if let (Quality::Masterwork, Some(maker)) = (quality, maker) {
             self.chronicle(Happened::MasterworkMade { maker, kind });
         }

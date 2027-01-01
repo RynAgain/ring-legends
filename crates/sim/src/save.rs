@@ -17,7 +17,9 @@ pub(crate) const MAGIC: &[u8; 4] = b"RLSV";
 /// 92: the fort's name and who struck which coins, last in the world.
 /// 93: bones, no change of shape: an older game has no name for them.
 /// 94: boxes and barrels in the stores.
-pub const SAVE_VERSION: u32 = 94;
+/// 95: kept for jewels.
+/// 96: what each statue shows, last in the world.
+pub const SAVE_VERSION: u32 = 96;
 /// The oldest save still read; its labor experience counts on the old
 /// curve.
 pub(crate) const OLD_CURVE_VERSION: u32 = 74;
@@ -53,6 +55,8 @@ const RULER_VERSION: u32 = 91;
 const COINS_VERSION: u32 = 92;
 /// The first version that saves the boxes and barrels in the stores.
 const STORES_VERSION: u32 = 94;
+/// The first version that saves what statues show.
+const STATUES_VERSION: u32 = 96;
 pub(crate) const HEADER: usize = MAGIC.len() + 4;
 const ATLAS_MAGIC: &[u8; 4] = b"RLWD";
 pub const ATLAS_VERSION: u32 = 25;
@@ -106,6 +110,11 @@ impl World {
     pub(crate) fn save_bytes_as(&self, version: u32) -> Vec<u8> {
         let mut bytes = self.save_bytes();
         bytes[MAGIC.len()..HEADER].copy_from_slice(&version.to_le_bytes());
+        if version < STATUES_VERSION {
+            let mark = bytes.pop().expect("the debug mark");
+            assert_eq!(bytes.pop(), Some(0), "no statue was made");
+            bytes.push(mark);
+        }
         if version < STORES_VERSION {
             let mark = bytes.pop();
             assert_eq!(bytes.pop(), Some(0), "no store has a box");
@@ -243,6 +252,10 @@ impl World {
             // No store wants or has a box or barrel.
             body.to_mut().extend_from_slice(&[0, 0]);
         }
+        if version < STATUES_VERSION {
+            // No statues.
+            body.to_mut().push(0);
+        }
         let (mut world, rest): (World, _) =
             postcard::take_from_bytes(&body).map_err(|e| LoadError::Corrupt(e.to_string()))?;
         if !rest.is_empty() {
@@ -294,7 +307,14 @@ mod tests {
     #[test]
     fn saves_of_the_last_versions_before_bones_load_unchanged() {
         let w = World::new(Map::layered(1, 1, 1, 5, &mut Rng::new(3)));
-        for version in [DEBUG_VERSION, REMAINS_VERSION, RULER_VERSION, COINS_VERSION] {
+        for version in [
+            DEBUG_VERSION,
+            REMAINS_VERSION,
+            RULER_VERSION,
+            COINS_VERSION,
+            STORES_VERSION,
+            STATUES_VERSION - 1,
+        ] {
             let old = World::load_bytes(&w.save_bytes_as(version)).expect("an old save loads");
             assert_eq!(old.state_hash(), w.state_hash(), "version {version}");
         }

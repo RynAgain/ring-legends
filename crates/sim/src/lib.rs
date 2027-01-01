@@ -218,6 +218,7 @@ pub use world::{
     Revelry, Show,
 };
 pub use world::{LastTrip, Remains};
+pub use world::{Likeness, Pose, STATUE_REACH, Statue, statue_points};
 pub use world::{MAX_ROLES, Role, RoleId};
 pub use world::{MOST_PULL, Post, UNMANAGED_ORDERS, blurred};
 pub use world::{ManEdit, Posting, SHIFT_TICKS, engine_posts};

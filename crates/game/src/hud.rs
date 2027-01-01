@@ -870,8 +870,8 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
     let items: Vec<String> = world
         .items_at(p)
         .iter()
-        .filter_map(|&id| world.items().get(id))
-        .map(|i| match i.book {
+        .filter_map(|&id| Some((id, world.items().get(id)?)))
+        .map(|(id, i)| match i.book {
             Some(book) => book_text(world, book),
             None if i.kind == ItemKind::Ring => "The One".to_string(),
             None => format!(
@@ -881,12 +881,10 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
                 item_name(i.kind),
                 i.magic
                     .map_or(String::new(), |m| format!(" ({})", m.describe())),
-                world
-                    .items()
-                    .iter()
-                    .find(|(_, j)| std::ptr::eq(*j, i))
-                    .and_then(|(id, _)| world.artifact_text(id))
-                    .map_or(String::new(), |t| format!(" [{t}]"))
+                match world.statue(id) {
+                    Some(statue) => format!(" ({})", statue.line),
+                    None => (world.artifact_text(id)).map_or(String::new(), |t| format!(" [{t}]")),
+                }
             ),
         })
         .collect();
@@ -920,6 +918,9 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
                     )
                 });
             s += &format!(", {}{made}", piece_name(Piece::Furniture(piece)));
+            if let Some(statue) = world.statue_at(p) {
+                s += &format!(" ({})", statue.line);
+            }
             match world.seat_free(p) {
                 Some(true) => s += ", Seat (free)",
                 Some(false) => s += ", Seat (taken)",
