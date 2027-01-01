@@ -357,15 +357,15 @@ pub(crate) fn draw_iso(
     camera: Query<(&Transform, &Projection), With<MainCamera>>,
     meshes: Option<ResMut<Assets<Mesh>>>,
     materials: Option<ResMut<Assets<ColorMaterial>>>,
-    mut top: Query<&mut Visibility, With<TopDown>>,
+    mut top: Query<(&mut Visibility, Has<water_draw::Under>), With<TopDown>>,
     mut water: Pools,
 ) {
-    let shown = if view.iso {
-        Visibility::Hidden
-    } else {
-        Visibility::Inherited
-    };
-    for mut v in &mut top {
+    for (mut v, under) in &mut top {
+        let shown = if view.iso || under {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        };
         if *v != shown {
             *v = shown;
         }

@@ -17,6 +17,8 @@ import ring_legends::water::{water_at, lift, from_above, slopes, hills, edge, fo
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var picture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var smoothly: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var<storage, read> secs: f32;
+@group(constants::MATERIAL_BIND_GROUP) @binding(104) var noise: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(105) var around: sampler;
 
 @vertex
 fn vertex(packed: Vertex) -> VertexOutput {
@@ -26,7 +28,7 @@ fn vertex(packed: Vertex) -> VertexOutput {
     var at = mesh_functions::mesh_position_local_to_world(
         world_from_local, vec4<f32>(vertex.position, 1.0));
     if vertex.uv_b.x < 0.0 {
-        at.y += lift(at.xz, water_at(picture, smoothly, at.xz), secs);
+        at.y += lift(noise, around, at.xz, water_at(picture, smoothly, at.xz), secs);
     }
     out.world_position = at;
     out.position = position_world_to_clip(at.xyz);
@@ -65,23 +67,23 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     var cover: f32;
     if in.uv.x > 0.5 {
         let across = at.x + at.y;
-        let thread = hills(vec2(across * 7.0, spot.y * 1.1 + secs * 2.6)) * 0.6
-            + hills(vec2(across * 15.0 + 9.0, spot.y * 2.3 + secs * 3.4)) * 0.4;
+        let thread = hills(noise, around, vec2(across * 7.0, spot.y * 1.1 + secs * 2.6)) * 0.6
+            + hills(noise, around, vec2(across * 15.0 + 9.0, spot.y * 2.3 + secs * 3.4)) * 0.4;
         c = mix(CLEAR * 0.85, vec3(0.86, 0.94, 0.97), smoothstep(0.42, 0.7, thread) * 0.7);
         c = linear(c);
         cover = 0.9;
     } else if open {
-        c = linear(from_above(at, w, wide, secs));
+        c = linear(from_above(noise, around, at, w, wide, secs));
         // The bed, shifted a little by the water over it.
         let bed = at - v.xz / max(abs(v.y), 0.35) * 0.1 + tilt * 0.05;
         let grain = roll(vec2<i32>(floor(bed * 16.0)));
         let sand = mix(vec3(0.30, 0.25, 0.14), vec3(0.47, 0.40, 0.25),
-            0.5 * hills(bed.yx * 2.3) + 0.5 * mix(0.5, grain, fine));
+            0.5 * hills(noise, around, bed.yx * 2.3) + 0.5 * mix(0.5, grain, fine));
         let clear = (1.0 - smoothstep(0.2, 2.6, w.off)) * smoothstep(0.15, 0.7, down);
         c = mix(c, sand * vec3(0.75, 1.0, 0.95), clear * 0.55);
         // Where a wave has drawn back, its bed lies wet and bare.
-        let dry = 1.0 - smoothstep(-0.08, 0.08, w.off - edge(at, secs));
-        let foams = floor(clamp(foam(at, w, secs), 0.0, 1.0) * 4.0 + 0.5) / 4.0;
+        let dry = 1.0 - smoothstep(-0.08, 0.08, w.off - edge(noise, around, at, secs));
+        let foams = floor(clamp(foam(noise, around, at, w, secs), 0.0, 1.0) * 4.0 + 0.5) / 4.0;
         let bare = mix(sand * 0.72, vec3(0.85, 0.92, 0.94), foams * 0.9);
         c = mix(c, bare, dry * smoothstep(0.3, 0.9, w.swell) * 0.9);
         cover = 1.0;

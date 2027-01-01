@@ -307,6 +307,7 @@ fn frame_times_over_water() {
             ((top, top.offset(5, 0, 0)), top)
         };
         let mut walk = fort(sim, at, false);
+        reshade(&mut walk);
         let timed = |walk: &mut Walk, view: &str| {
             let mut sim = walk.app.world_mut().resource_mut::<Sim>();
             (sim.paused, sim.speed) = (false, 0);

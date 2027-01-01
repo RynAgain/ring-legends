@@ -23,6 +23,9 @@ pub(crate) struct Above {
     picture: Handle<Image>,
     #[storage(5, read_only)]
     clock: Handle<ShaderBuffer>,
+    #[texture(6)]
+    #[sampler(7)]
+    noise: Handle<Image>,
 }
 
 #[derive(ShaderType, Clone, Copy)]
@@ -97,6 +100,7 @@ impl Pools<'_> {
             art,
             picture: survey.picture.clone(),
             clock: survey.clock.clone(),
+            noise: survey.noise.clone(),
         }))
     }
 
@@ -122,12 +126,13 @@ pub(crate) fn resurvey(
     }
 }
 
-/// The water of one chunk seen from straight above, over its sprite.
+/// A chunk with water in it seen from straight above.
 #[derive(Component)]
 pub(crate) struct Pool(pub(crate) usize);
 
-/// Just over the chunk's sprite, which it hides.
-pub(crate) const POOL_Z: f32 = 0.01;
+/// The sprite of a chunk that is drawn by a [`Pool`] in its place.
+#[derive(Component)]
+pub(crate) struct Under;
 
 #[cfg(test)]
 #[path = "water_draw_tests.rs"]

@@ -26,6 +26,8 @@ struct Layer {
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var picture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(4) var smoothly: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(5) var<storage, read> secs: f32;
+@group(constants::MATERIAL_BIND_GROUP) @binding(6) var noise: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(7) var around: sampler;
 
 fn bright(c: vec3<f32>) -> vec3<f32> {
     return select(1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3(0.0031308));
@@ -48,7 +50,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if baked.a < 0.998 {
         let w = water_at(picture, smoothly, at);
         let share = (1.0 - baked.a) * 255.0 / 254.0;
-        let water = clamp(from_above(at, w, wide, secs), vec3(0.0), vec3(1.0));
+        let water = clamp(from_above(noise, around, at, w, wide, secs), vec3(0.0), vec3(1.0));
         c = linear(bright(c) + share * water);
     }
     var out = vec4(c * layer.light, 1.0);

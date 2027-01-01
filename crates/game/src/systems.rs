@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::people_art::{self, PeopleArt};
-use crate::water_draw::{POOL_Z, Pool, Pools};
+use crate::water_draw::{Pool, Pools, Under};
 
 /// Wheel notches in one frame's scroll. A mouse wheel reports lines (one
 /// per notch); a macOS trackpad reports pixels, many per frame.
@@ -1233,6 +1233,7 @@ pub(crate) fn draw_map(
     meshes: Option<ResMut<Assets<Mesh>>>,
     mut water: Pools,
     pools: Query<(Entity, &Pool)>,
+    sprites: Query<(Entity, &Sprite), With<TopDown>>,
 ) {
     if view.iso {
         return;
@@ -1259,9 +1260,13 @@ pub(crate) fn draw_map(
                 && render::part_chunk_water(&*art.art, map, &marks, level, (cx, cy), data);
         }
         let pool = pools.iter().find(|(_, pool)| pool.0 == chunk);
+        let sprite = sprites.iter().find(|(_, s)| s.image == *handle);
         let Some(meshes) = meshes.as_mut().filter(|_| wet) else {
             if let Some((pool, _)) = pool {
                 commands.entity(pool).despawn();
+                if let Some((sprite, _)) = sprite {
+                    commands.entity(sprite).remove::<Under>();
+                }
             }
             continue;
         };
@@ -1274,10 +1279,13 @@ pub(crate) fn draw_map(
                 Pool(chunk),
                 Mesh2d(meshes.add(Rectangle::from_length((CHUNK * TILE) as f32))),
                 MeshMaterial2d(sheet),
-                Transform::from_xyz(x, y, POOL_Z),
+                Transform::from_xyz(x, y, 0.0),
                 TopDown,
                 DespawnOnExit(Screen::Playing),
             ));
+            if let Some((sprite, _)) = sprite {
+                commands.entity(sprite).insert(Under);
+            }
         }
     }
     art.drawn = Some(key);

@@ -1,7 +1,7 @@
 //! Water round the eye. The graphics card moves it, so no mesh is ever
 //! built again for a wave.
 
-use crate::water::{Survey, Waters};
+use crate::water::{Survey, Waters, roll};
 use bevy::asset::embedded_asset;
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
@@ -21,6 +21,9 @@ pub struct Waves {
     picture: Handle<Image>,
     #[storage(103, read_only)]
     clock: Handle<ShaderBuffer>,
+    #[texture(104)]
+    #[sampler(105)]
+    noise: Handle<Image>,
 }
 
 impl MaterialExtension for Waves {
@@ -58,6 +61,7 @@ pub fn material(survey: &Survey) -> Waving {
             day: Vec4::ONE,
             picture: survey.picture.clone(),
             clock: survey.clock.clone(),
+            noise: survey.noise.clone(),
         },
     }
 }
@@ -79,12 +83,6 @@ const APART: f32 = 2.6;
 const BEAT: f32 = 7.0;
 /// The highest waves lift water, in tiles.
 pub const HIGHEST: f32 = 0.17;
-
-fn roll(x: i32, y: i32) -> f32 {
-    let h = (x as u32).wrapping_mul(0x9e37_79b1) ^ (y as u32).wrapping_mul(0x85eb_ca77);
-    let h = (h ^ h >> 15).wrapping_mul(0xc2b2_ae3d);
-    ((h ^ h >> 13) & 0xffff) as f32 / 65535.0
-}
 
 fn hills(p: Vec2) -> f32 {
     let (cell, f) = (p.floor().as_ivec2(), p - p.floor());

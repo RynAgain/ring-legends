@@ -11,6 +11,7 @@
 //! the nearest sea or lake lies.
 
 use super::*;
+use bevy::image::{ImageAddressMode, ImageSamplerDescriptor};
 use bevy::render::storage::ShaderBuffer;
 use sim::{Biome, WorldMap};
 use std::collections::VecDeque;
@@ -515,6 +516,8 @@ pub(crate) struct Survey {
     pub(crate) waters: Waters,
     /// [`Waters::picture`] as the shaders read it.
     pub(crate) picture: Handle<Image>,
+    /// Chance, which the shaders make ripples and foam of.
+    pub(crate) noise: Handle<Image>,
     /// Seconds of play, which the shaders move the water by: it stands
     /// still when the game does.
     pub(crate) clock: Handle<ShaderBuffer>,
@@ -579,7 +582,39 @@ pub(crate) fn survey(
     survey.waters = waters;
     if let Some(mut images) = images {
         survey.picture = images.add(image(&survey.waters));
+        if survey.noise == Handle::default() {
+            survey.noise = images.add(noise());
+        }
     }
+}
+
+/// The chance of a cell of noise, 0 to 1, which starts over every 256.
+pub(crate) fn roll(x: i32, y: i32) -> f32 {
+    let h =
+        ((x & 255) as u32).wrapping_mul(0x9e37_79b1) ^ ((y & 255) as u32).wrapping_mul(0x85eb_ca77);
+    let h = (h ^ h >> 15).wrapping_mul(0xc2b2_ae3d);
+    ((h ^ h >> 13) & 0xffff) as f32 / 65535.0
+}
+
+fn noise() -> Image {
+    let cells = (0..256).flat_map(|y| (0..256).map(move |x| roll(x, y)));
+    let mut image = Image::new(
+        Extent3d {
+            width: 256,
+            height: 256,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        cells.map(|v| (v * 255.0).round() as u8).collect(),
+        TextureFormat::R8Unorm,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        ..ImageSamplerDescriptor::linear()
+    });
+    image
 }
 
 fn image(waters: &Waters) -> Image {
