@@ -8,6 +8,7 @@ use sim::{
 };
 
 use crate::alerts::FixKind;
+use crate::pages::title_of;
 use crate::{Action, PanelRow, View};
 
 /// Ticks between two reads of the world while the panel is open.
@@ -283,7 +284,10 @@ fn workshop_lines(snap: &Snapshot) -> Vec<Line> {
                 .map(|b| b.1);
             let bay = if w.needs_bay { "needs bay" } else { "" };
             let mut cells = vec![
-                (None, format!("{:?} x{} q{}", w.kind, w.benches, w.queue)),
+                (
+                    None,
+                    format!("{} x{} q{}", title_of(w.kind), w.benches, w.queue),
+                ),
                 (None, format!("idle {}%", w.idle_percent)),
                 (None, bay.to_string()),
             ];

@@ -156,6 +156,12 @@ impl Tool {
             Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::Jeweler))) => {
                 "Build: jeweler"
             }
+            Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::MagmaForge))) => {
+                "Build: magma forge"
+            }
+            Tool::Build(Piece::Furniture(Furniture::Workshop(WorkshopKind::MagmaSmelter))) => {
+                "Build: magma smelter"
+            }
             Tool::Build(Piece::Furniture(Furniture::Bellows)) => "Build: bellows",
             Tool::Build(Piece::Furniture(Furniture::Belt(0))) => "Build: belt (east)",
             Tool::Build(Piece::Furniture(Furniture::Belt(1))) => "Build: belt (west)",
@@ -439,6 +445,8 @@ pub(crate) const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (shop(WorkshopKind::Saw), "Saw"),
             (shop(WorkshopKind::TripHammer), "Trip-hammer"),
             (shop(WorkshopKind::Jeweler), "Jeweler"),
+            (shop(WorkshopKind::MagmaForge), "Magma forge"),
+            (shop(WorkshopKind::MagmaSmelter), "Magma smelter"),
             (
                 Tool::Build(Piece::Furniture(Furniture::Bookcase)),
                 "Bookcase",
@@ -756,7 +764,7 @@ pub(crate) fn tool_groups(tools: ToolButtons) -> Vec<(&'static str, Vec<(Tool, &
     groups
 }
 
-pub(crate) const PIECES: [Piece; 68] = [
+pub(crate) const PIECES: [Piece; 70] = [
     BED,
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter)),
@@ -775,6 +783,8 @@ pub(crate) const PIECES: [Piece; 68] = [
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Saw)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::TripHammer)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Jeweler)),
+    Piece::Furniture(Furniture::Workshop(WorkshopKind::MagmaForge)),
+    Piece::Furniture(Furniture::Workshop(WorkshopKind::MagmaSmelter)),
     Piece::Furniture(Furniture::Bookcase),
     Piece::Furniture(Furniture::WeaponRack),
     Piece::Furniture(Furniture::ArmorStand),

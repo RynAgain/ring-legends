@@ -3838,6 +3838,11 @@ mod tests {
         let start = sim.world.citizens().iter().next().unwrap().1.pos;
         for (dx, dy) in (-6..=6).flat_map(|dx| (-6..=6).map(move |dy| (dx, dy))) {
             let at = start.offset(dx, dy, 0);
+            let area = Area::single(at.offset(2, 0, 0));
+            let magma = |on| Command::Debug(sim::DebugAction::Magma { area, on });
+            if kind.needs_magma() {
+                sim.world.submit(magma(true));
+            }
             sim.world.submit(Command::PlaceFurniture {
                 area: Area::single(at),
                 furniture: Furniture::Workshop(kind),
@@ -3845,6 +3850,9 @@ mod tests {
             sim.world.apply_pending();
             if sim.world.workshops().contains_key(&at) {
                 return at;
+            }
+            if kind.needs_magma() {
+                sim.world.submit(magma(false));
             }
         }
         panic!("no room for a workshop");
@@ -6247,7 +6255,7 @@ mod tests {
             view.act(Action::Pick(tool));
             assert_eq!(view.tool, tool);
         }
-        assert_eq!(PIECES.len(), 68);
+        assert_eq!(PIECES.len(), 70);
     }
 
     #[test]

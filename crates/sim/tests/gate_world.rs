@@ -426,6 +426,8 @@ fn every_furniture_code_is_unique() {
         WorkshopKind::Saw,
         WorkshopKind::TripHammer,
         WorkshopKind::Jeweler,
+        WorkshopKind::MagmaForge,
+        WorkshopKind::MagmaSmelter,
     ] {
         all.push(Furniture::Workshop(kind));
     }

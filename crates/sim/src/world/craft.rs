@@ -55,6 +55,10 @@ pub enum WorkshopKind {
     TripHammer,
     /// Cuts gems. See [`super::jewels`].
     Jeweler,
+    /// A forge that works only while magma is in reach. See [`super::heat`].
+    MagmaForge,
+    /// A smelter of the same kind.
+    MagmaSmelter,
 }
 
 /// What an order makes.
@@ -586,7 +590,15 @@ const BREWERY: &[Recipe] = &[
 
 impl WorkshopKind {
     fn forges(self) -> bool {
-        matches!(self, WorkshopKind::Forge | WorkshopKind::TripHammer)
+        matches!(
+            self,
+            WorkshopKind::Forge | WorkshopKind::TripHammer | WorkshopKind::MagmaForge
+        )
+    }
+
+    /// Whether it stands and works only where magma is in reach.
+    pub fn needs_magma(self) -> bool {
+        matches!(self, WorkshopKind::MagmaForge | WorkshopKind::MagmaSmelter)
     }
 
     /// Where the recipes that are not another one in a named metal are in
@@ -627,7 +639,7 @@ impl WorkshopKind {
             .unwrap_or(index)
     }
 
-    pub const ALL: [WorkshopKind; 17] = [
+    pub const ALL: [WorkshopKind; 19] = [
         WorkshopKind::Stonecutter,
         WorkshopKind::Smelter,
         WorkshopKind::Carpenter,
@@ -645,15 +657,19 @@ impl WorkshopKind {
         WorkshopKind::Saw,
         WorkshopKind::TripHammer,
         WorkshopKind::Jeweler,
+        WorkshopKind::MagmaForge,
+        WorkshopKind::MagmaSmelter,
     ];
 
     /// The labor working here needs and trains: smithing at the metal
     /// shops, crafting elsewhere.
     pub fn labor(self) -> Labors {
         match self {
-            WorkshopKind::Smelter | WorkshopKind::Forge | WorkshopKind::TripHammer => {
-                Labors::SMITHING
-            }
+            WorkshopKind::Smelter
+            | WorkshopKind::Forge
+            | WorkshopKind::TripHammer
+            | WorkshopKind::MagmaForge
+            | WorkshopKind::MagmaSmelter => Labors::SMITHING,
             _ => Labors::CRAFTING,
         }
     }
@@ -662,9 +678,9 @@ impl WorkshopKind {
     pub fn recipes(self) -> &'static [Recipe] {
         match self {
             WorkshopKind::Stonecutter => STONECUTTER,
-            WorkshopKind::Smelter => SMELTER,
+            WorkshopKind::Smelter | WorkshopKind::MagmaSmelter => SMELTER,
             WorkshopKind::Carpenter => CARPENTER,
-            WorkshopKind::Forge => FORGE,
+            WorkshopKind::Forge | WorkshopKind::MagmaForge => FORGE,
             WorkshopKind::Butcher => BUTCHER,
             WorkshopKind::Smokehouse => SMOKEHOUSE,
             WorkshopKind::Kitchen => KITCHEN,
@@ -1496,6 +1512,7 @@ impl World {
             .footprint(at)
             .into_iter()
             .find_map(|q| self.bench_tile_misfit(at, q))
+            .or_else(|| (!self.magma_fits(at, piece)).then_some("Needs magma in reach"))
     }
 
     fn bench_tile_misfit(&self, at: Pos, q: Pos) -> Option<&'static str> {
@@ -3162,7 +3179,8 @@ mod tests {
             [
                 WorkshopKind::Stonecutter,
                 WorkshopKind::Forge,
-                WorkshopKind::TripHammer
+                WorkshopKind::TripHammer,
+                WorkshopKind::MagmaForge
             ]
         );
         let stone = WorkshopKind::Stonecutter.recipes();

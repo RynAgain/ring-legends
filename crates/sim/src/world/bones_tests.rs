@@ -232,7 +232,9 @@ fn no_order_and_no_time_makes_goods_of_a_citizen() {
     w.kill(dead, Death::Bled);
     w.update_mood();
     assert_eq!(w.remains()[&person].pos, grave);
-    for (i, kind) in WorkshopKind::ALL.into_iter().enumerate() {
+    // A magma shop takes the same orders as the ordinary one.
+    let kinds = WorkshopKind::ALL.into_iter().filter(|k| !k.needs_magma());
+    for (i, kind) in kinds.enumerate() {
         let i = i as i32;
         let p = at(2 + 4 * (i % 9), 9 + 4 * (i / 9));
         shop(&mut w, p, kind);

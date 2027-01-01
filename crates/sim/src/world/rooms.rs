@@ -369,7 +369,9 @@ impl World {
                 .map
                 .get(at)
                 .is_some_and(|t| t.revealed() && t.shape() == Shape::Floor);
-            let fits = fits && (piece != Furniture::Well || self.well_fits(at));
+            let fits = fits
+                && (piece != Furniture::Well || self.well_fits(at))
+                && self.magma_fits(at, piece);
             let room = match piece {
                 Furniture::Workshop(_) | Furniture::Ballista => self.room_around(at, piece),
                 _ => true,

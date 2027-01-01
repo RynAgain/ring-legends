@@ -376,6 +376,10 @@ impl World {
             plan.refuse(p, why);
             return;
         }
+        if cell.variants.is_empty() && cell.furniture.is_some_and(|f| !self.magma_fits(p, f)) {
+            plan.refuse(p, "Needs magma in reach");
+            return;
+        }
         plan.steps.push((p, cell));
     }
 

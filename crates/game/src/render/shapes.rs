@@ -775,7 +775,7 @@ fn bench(k: &mut Kit, kind: WorkshopKind) {
                 k.cube(PaleStone, (x, x + 5.0), (y, y + 4.0), (1.0, 3.5));
             }
         }
-        WorkshopKind::Smelter => {
+        WorkshopKind::Smelter | WorkshopKind::MagmaSmelter => {
             k.cube(Stone, all, all, (0.0, 1.0));
             k.cube(Brick, (18.0, 78.0), (4.0, 32.0), (1.0, 17.0))
                 .cube(Brick, (28.0, 68.0), (6.0, 26.0), (17.0, 21.0))
@@ -832,7 +832,7 @@ fn bench(k: &mut Kit, kind: WorkshopKind) {
                 );
             }
         }
-        WorkshopKind::Forge => {
+        WorkshopKind::Forge | WorkshopKind::MagmaForge => {
             k.cube(Stone, all, all, (0.0, 1.0));
             // The hearth under its hood.
             k.cube(Brick, (5.0, 47.0), (4.0, 32.0), (1.0, 13.0))

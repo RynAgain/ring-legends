@@ -10,8 +10,8 @@
 //! smelter beside magma works twice as fast, and a forge beside magma and
 //! water casts obsidian.
 
-use super::World;
 use super::craft::WorkshopKind;
+use super::{Furniture, World};
 use crate::{Pos, Season};
 
 /// Tiles to a side of one chunk.
@@ -200,18 +200,24 @@ impl World {
             .find(|q| layer.contains_key(q))
     }
 
+    /// Whether a bench with its work tile at `at` has magma in reach.
+    fn magma_near(&self, at: Pos) -> bool {
+        self.fluid_near(&self.fluid.magma, at).is_some()
+    }
+
     /// Whether the bench at `at` is a forge or smelter fired by magma.
     pub fn magma_forge(&self, at: Pos) -> bool {
-        self.workshops
-            .get(&at)
-            .is_some_and(|w| matches!(w.kind, WorkshopKind::Forge | WorkshopKind::Smelter))
-            && self.fluid_near(&self.fluid.magma, at).is_some()
+        self.workshops.get(&at).is_some_and(|w| w.kind.blown()) && self.magma_near(at)
+    }
+
+    /// Whether `piece` has the magma it needs to be put at `at`.
+    pub(super) fn magma_fits(&self, at: Pos, piece: Furniture) -> bool {
+        !matches!(piece, Furniture::Workshop(k) if k.needs_magma()) || self.magma_near(at)
     }
 
     /// Whether the forge at `at` has magma and water close enough to cast.
     pub(super) fn can_cast(&self, at: Pos) -> bool {
-        self.fluid_near(&self.fluid.magma, at).is_some()
-            && self.fluid_near(&self.fluid.depth, at).is_some()
+        self.magma_near(at) && self.fluid_near(&self.fluid.depth, at).is_some()
     }
 
     /// Takes the unit of magma and of water one casting uses.
@@ -224,3 +230,7 @@ impl World {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "magma_tests.rs"]
+mod magma_tests;

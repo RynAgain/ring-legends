@@ -35,9 +35,15 @@ impl WorkshopKind {
         }
     }
 
-    /// Whether a bellows speeds the bench up.
-    fn blown(self) -> bool {
-        matches!(self, WorkshopKind::Forge | WorkshopKind::Smelter)
+    /// Whether a bellows speeds the bench up, and magma.
+    pub(super) fn blown(self) -> bool {
+        matches!(
+            self,
+            WorkshopKind::Forge
+                | WorkshopKind::Smelter
+                | WorkshopKind::MagmaForge
+                | WorkshopKind::MagmaSmelter
+        )
     }
 }
 

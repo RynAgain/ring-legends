@@ -162,6 +162,27 @@ impl Piece {
                     amount: 2,
                 },
             ],
+            // Nothing that burns stands over magma.
+            Piece::Furniture(Furniture::Workshop(WorkshopKind::MagmaForge)) => &[
+                Part {
+                    materials: ROUGH,
+                    amount: 3,
+                },
+                Part {
+                    materials: &[material::METAL],
+                    amount: 3,
+                },
+            ],
+            Piece::Furniture(Furniture::Workshop(WorkshopKind::MagmaSmelter)) => &[
+                Part {
+                    materials: ROUGH,
+                    amount: 4,
+                },
+                Part {
+                    materials: &[material::METAL],
+                    amount: 1,
+                },
+            ],
             // A butcher's block needs a metal knife, a smokehouse a stone
             // hearth under a wooden rack.
             Piece::Furniture(Furniture::Workshop(WorkshopKind::Butcher)) => &[
@@ -851,9 +872,11 @@ impl World {
         }
     }
 
-    /// A well needs water under it, and a floor something to hold it.
+    /// A well needs water under it, a magma forge magma in reach, and a
+    /// floor something to hold it.
     fn site_wet_and_held(&self, p: Pos, piece: Piece) -> bool {
         (piece != Piece::Furniture(Furniture::Well) || self.well_fits(p))
+            && !matches!(piece, Piece::Furniture(f) if !self.magma_fits(p, f))
             && (piece != Piece::Floor || self.floor_held(p) || self.replacing.contains(&p))
     }
 

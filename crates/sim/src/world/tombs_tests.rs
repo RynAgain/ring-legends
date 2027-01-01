@@ -523,8 +523,11 @@ fn a_coffin_is_made_where_beds_are_and_planned_from_the_item() {
         .into_iter()
         .filter(|shop| shop.recipes().iter().any(makes))
         .collect();
-    use crate::WorkshopKind::{Carpenter, Forge, Stonecutter, TripHammer};
-    assert_eq!(shops, [Stonecutter, Carpenter, Forge, TripHammer]);
+    use crate::WorkshopKind::{Carpenter, Forge, MagmaForge, Stonecutter, TripHammer};
+    assert_eq!(
+        shops,
+        [Stonecutter, Carpenter, Forge, TripHammer, MagmaForge]
+    );
     let boxes = |r: &crate::Recipe| r.product == crate::Product::Item(ItemKind::Box);
     let statues = |r: &crate::Recipe| r.product == crate::Product::Item(ItemKind::Statue);
     for shop in [Stonecutter, Carpenter, Forge] {

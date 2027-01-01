@@ -19,7 +19,9 @@ pub(crate) const MAGIC: &[u8; 4] = b"RLSV";
 /// 94: boxes and barrels in the stores.
 /// 95: jewellery worn and gems set in things.
 /// 96: what each statue shows, last in the world.
-pub const SAVE_VERSION: u32 = 96;
+/// 98: magma forges and smelters, no change of shape: an older game has no
+/// name for them.
+pub const SAVE_VERSION: u32 = 98;
 /// The oldest save still read; its labor experience counts on the old
 /// curve.
 pub(crate) const OLD_CURVE_VERSION: u32 = 74;
