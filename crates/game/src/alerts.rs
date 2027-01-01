@@ -929,11 +929,6 @@ fn news(world: &World, e: &Event) -> Option<(Kind, String, Option<Pos>)> {
             format!("The colony rose to a {}", rank.name().to_lowercase()),
             None,
         ),
-        Event::MonarchArrived => (
-            Kind::Noble,
-            "The monarch has come to the realm".to_owned(),
-            None,
-        ),
         Event::NobleArrived { .. } => (
             Kind::Noble,
             format!(

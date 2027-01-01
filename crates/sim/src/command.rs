@@ -1463,8 +1463,6 @@ pub enum Event {
     RankRose {
         rank: crate::Rank,
     },
-    /// At the top rank the monarch comes to the realm.
-    MonarchArrived,
     /// A noble reached the colony and took the noble post.
     NobleArrived {
         citizen: CitizenId,

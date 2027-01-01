@@ -271,7 +271,7 @@ mod tests {
         };
         w.people.history.push(3, founded);
         let rose = crate::Happened::ColonyRose {
-            rank: crate::Rank::Barony,
+            rank: crate::Rank::Village,
             realm: 0,
         };
         w.people.history.push(5, rose);

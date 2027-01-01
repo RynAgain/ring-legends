@@ -238,7 +238,8 @@ pub use needs_report::{
     StoreRow, StoreTier, Trend, WaterRow, WorkshopRow,
 };
 pub use nobles::{
-    Ask, DEMAND_DAYS, DEMAND_FAILED_STANDING, DEMAND_MET_STANDING, Demand, Place, Rank,
+    Ask, DEMAND_DAYS, DEMAND_FAILED_STANDING, DEMAND_MET_STANDING, Demand, Place, Rank, RankStage,
+    STAGES,
 };
 pub use perch::{CLIMB_TICKS, FLEE_TREE_STEPS, Perch, TREE_LEVELS, TREE_TOP};
 pub use plants::{
@@ -555,7 +556,7 @@ pub enum Violation {
     PostMismatch {
         citizen: CitizenId,
     },
-    /// A noble is seated in a colony that has not risen to a barony.
+    /// A noble is seated in a colony that has not risen to a village.
     NobleMismatch,
     GuildMismatch,
     /// A party is not walking a region it can cross, or a member's home
@@ -641,7 +642,7 @@ impl fmt::Display for Violation {
             Violation::GuildMismatch => {
                 write!(f, "guilds out of order or holding a demand with a hall")
             }
-            Violation::NobleMismatch => write!(f, "a noble sits in a colony below a barony"),
+            Violation::NobleMismatch => write!(f, "a noble sits in a colony below a village"),
             Violation::FireMismatch { at } => write!(f, "fire is out of place at {at:?}"),
             Violation::WaterMismatch { at } => write!(f, "water is out of place at {at:?}"),
             Violation::RoomsMismatch { at } => {
@@ -1066,7 +1067,7 @@ impl World {
             fort: fortrun::FortRun::default(),
             director: director::Director::default(),
             tombs: BTreeMap::new(),
-            rank: nobles::Rank::Outpost,
+            rank: nobles::Rank::Settlement,
             demand: None,
             guilds: Vec::new(),
             allow_bans: true,

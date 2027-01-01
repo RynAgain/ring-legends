@@ -5,7 +5,7 @@
 //! leaves it falls empty again and what it unlocks falls back.
 //!
 //! The noble post is not appointed: a noble arrives from the realm once
-//! the colony is a barony (see `nobles.rs`), and the post falls empty
+//! the colony is a village (see `nobles.rs`), and the post falls empty
 //! the same way when the noble is gone.
 
 use super::{CitizenId, World};

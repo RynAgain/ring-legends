@@ -1526,12 +1526,20 @@ pub(crate) fn rank_line(world: &World) -> String {
     };
     let (wealth, people) = next.needs();
     let now = world.wealth_log().last().copied().unwrap_or(0);
-    format!(
+    let mut line = format!(
         "Rank: {}. {} needs wealth {wealth} and {people} citizens (now {now}, {})",
         rank.name(),
         next.name(),
         world.citizens().len()
-    )
+    );
+    let missing: Vec<&str> = (next.places())
+        .filter(|&p| !world.place_works(p))
+        .map(sim::Place::name)
+        .collect();
+    if !missing.is_empty() {
+        line += &format!(". Missing: {}", missing.join(", "));
+    }
+    line
 }
 
 pub(crate) fn room_word(kind: sim::ZoneKind) -> &'static str {

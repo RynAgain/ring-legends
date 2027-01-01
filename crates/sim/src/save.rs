@@ -9,7 +9,9 @@ use crate::{Atlas, World};
 pub(crate) const MAGIC: &[u8; 4] = b"RLSV";
 /// Bump whenever a saved type changes shape, so old saves are refused
 /// instead of misread.
-pub const SAVE_VERSION: u32 = 87;
+/// 88: five ranks, saved by position, so the four old ones load as
+/// Settlement, Village, Town and City.
+pub const SAVE_VERSION: u32 = 88;
 /// The oldest save still read; its labor experience counts on the old
 /// curve.
 pub(crate) const OLD_CURVE_VERSION: u32 = 74;

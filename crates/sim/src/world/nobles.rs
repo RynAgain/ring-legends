@@ -1,5 +1,5 @@
 //! Rank and nobles (see 10 and 15). The colony's rank rises with its
-//! wealth and people. From a barony on, the realm nearest the colony
+//! wealth, people and working places. From a village on, the realm nearest the colony
 //! sends a noble, who takes the noble post. A noble makes one demand at a
 //! time, with a deadline; the colony is told up front what failing costs:
 //! the noble's mood and the colony's standing with the realm. Never jail
@@ -21,10 +21,6 @@ pub const DEMAND_DAYS: u64 = 10;
 /// when it is met.
 pub const DEMAND_FAILED_STANDING: i8 = 4;
 pub const DEMAND_MET_STANDING: i8 = 2;
-/// Wealth that earns each rank, as multiples of the migrant wave step.
-const BARONY_WEALTH: u64 = super::wealth::WAVE_WEALTH;
-const COUNTY_WEALTH: u64 = 3 * super::wealth::WAVE_WEALTH;
-const DUCHY_WEALTH: u64 = 6 * super::wealth::WAVE_WEALTH;
 /// Goods a noble may ban the export of.
 const BANNABLE: [MaterialId; 5] = [m::WOOD, m::STONE, m::METAL, m::CLOTH, m::LEATHER];
 
@@ -44,54 +40,110 @@ const MAKEABLE: [ItemKind; 5] = [
 /// Rooms a noble may ask for.
 const ROOMS: [ZoneKind; 3] = [ZoneKind::Bedroom, ZoneKind::Dormitory, ZoneKind::Hospital];
 
+/// Stages of the colony, saved by position.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
 pub enum Rank {
-    Outpost,
-    Barony,
-    County,
-    Duchy,
+    Settlement,
+    Village,
+    Town,
+    City,
+    Capital,
 }
 
+/// What a stage takes and brings.
+pub struct RankStage {
+    pub rank: Rank,
+    pub name: &'static str,
+    /// What the noble is called at this stage.
+    pub title: &'static str,
+    pub wealth: u64,
+    pub people: usize,
+    /// Places this stage adds to those that must work.
+    pub places: &'static [Place],
+    /// Families a season who ask to join. Not read yet.
+    pub newcomers: u8,
+}
+
+/// The ladder, lowest first.
+pub const STAGES: [RankStage; 5] = [
+    RankStage {
+        rank: Rank::Settlement,
+        name: "Settlement",
+        title: "Noble",
+        wealth: 0,
+        people: 0,
+        places: &[],
+        newcomers: 1,
+    },
+    RankStage {
+        rank: Rank::Village,
+        name: "Village",
+        title: "Baron",
+        wealth: 6_000,
+        people: 20,
+        places: &[Place::Tavern, Place::Temple],
+        newcomers: 1,
+    },
+    RankStage {
+        rank: Rank::Town,
+        name: "Town",
+        title: "Count",
+        wealth: 14_000,
+        people: 45,
+        places: &[Place::Depot, Place::GuildHall],
+        newcomers: 2,
+    },
+    RankStage {
+        rank: Rank::City,
+        name: "City",
+        title: "Duke",
+        wealth: 30_000,
+        people: 75,
+        places: &[Place::Library, Place::Hospital],
+        newcomers: 2,
+    },
+    RankStage {
+        rank: Rank::Capital,
+        name: "Capital",
+        title: "Duke",
+        wealth: 60_000,
+        people: 110,
+        places: &[Place::Barracks, Place::Vault],
+        newcomers: 3,
+    },
+];
+
 impl Rank {
+    pub fn stage(self) -> &'static RankStage {
+        &STAGES[self as usize]
+    }
+
     pub fn name(self) -> &'static str {
-        match self {
-            Rank::Outpost => "Outpost",
-            Rank::Barony => "Barony",
-            Rank::County => "County",
-            Rank::Duchy => "Duchy",
-        }
+        self.stage().name
     }
 
     /// What the noble of this rank is called.
     pub fn title(self) -> &'static str {
-        match self {
-            Rank::Outpost => "Noble",
-            Rank::Barony => "Baron",
-            Rank::County => "Count",
-            Rank::Duchy => "Duke",
-        }
+        self.stage().title
     }
 
     /// The rank after this one.
     pub fn next(self) -> Option<Rank> {
-        match self {
-            Rank::Outpost => Some(Rank::Barony),
-            Rank::Barony => Some(Rank::County),
-            Rank::County => Some(Rank::Duchy),
-            Rank::Duchy => None,
-        }
+        STAGES.get(self as usize + 1).map(|s| s.rank)
     }
 
     /// Wealth and citizens needed to reach this rank.
     pub fn needs(self) -> (u64, usize) {
-        match self {
-            Rank::Outpost => (0, 0),
-            Rank::Barony => (BARONY_WEALTH, 10),
-            Rank::County => (COUNTY_WEALTH, 20),
-            Rank::Duchy => (DUCHY_WEALTH, 30),
-        }
+        (self.stage().wealth, self.stage().people)
+    }
+
+    /// Every place that must work to reach this rank.
+    pub fn places(self) -> impl Iterator<Item = Place> {
+        STAGES[..=self as usize]
+            .iter()
+            .flat_map(|s| s.places.iter().copied())
     }
 }
 
@@ -240,7 +292,10 @@ impl World {
         };
         let (wealth, people) = next.needs();
         let now = self.wealth_log.last().copied().unwrap_or(0);
-        if now < wealth || self.citizens.len() < people {
+        if now < wealth
+            || self.citizens.len() < people
+            || !next.places().all(|p| self.place_works(p))
+        {
             return;
         }
         self.rank = next;
@@ -248,9 +303,6 @@ impl World {
             self.chronicle(Happened::ColonyRose { rank: next, realm });
         }
         self.events.push(Event::RankRose { rank: next });
-        if next == Rank::Duchy {
-            self.events.push(Event::MonarchArrived);
-        }
     }
 
     /// The nearest town of a realm of Men, and its realm: the one that
@@ -265,9 +317,9 @@ impl World {
     }
 
     /// With no noble, the ruling realm sends one once the colony is a
-    /// barony.
+    /// village.
     pub(super) fn send_noble(&mut self) {
-        if self.rank < Rank::Barony
+        if self.rank < Rank::Village
             || self.has_post(Post::Noble)
             || self.lost
             || self.citizens.is_empty()
@@ -405,9 +457,9 @@ impl World {
         }
     }
 
-    /// The noble post needs a barony.
+    /// The noble post needs a village.
     pub(super) fn nobles_consistent(&self) -> bool {
-        !self.has_post(Post::Noble) || self.rank >= Rank::Barony
+        !self.has_post(Post::Noble) || self.rank >= Rank::Village
     }
 }
 
@@ -416,14 +468,77 @@ const _: () = assert!(DEMAND_DAYS * crate::DAY_TICKS < SEASON_TICKS);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::testkit::hall;
-    use crate::{Area, Command, Pos};
+    use crate::world::guilds::Guild;
+    use crate::world::testkit::{Z, citizen, hall};
+    use crate::{ATLAS_SIZES, Area, Atlas, Command, Furniture, Pos};
+
+    fn zoned(w: &mut World, kind: ZoneKind, x: i32) {
+        let at = Pos::new(x, 4, Z);
+        w.submit(Command::SetZone {
+            area: Area::new(at, at),
+            zone: Some(kind),
+        });
+        w.apply_pending();
+    }
+
+    #[test]
+    fn each_stage_waits_for_its_places() {
+        let mut w = hall();
+        let atlas = Atlas::generate(3, ATLAS_SIZES[0]);
+        w.set_people(atlas.people.clone());
+        let ids: Vec<_> = (0..110).map(|i| citizen(&mut w, i % 40, i / 40)).collect();
+        w.wealth_log.push(u64::MAX);
+        let rise = |w: &mut World, to: Rank| {
+            w.rise_rank();
+            assert_eq!(w.rank(), to);
+        };
+        rise(&mut w, Rank::Settlement);
+        zoned(&mut w, ZoneKind::Tavern, 1);
+        rise(&mut w, Rank::Settlement);
+        zoned(&mut w, ZoneKind::Temple, 3);
+        rise(&mut w, Rank::Village);
+
+        w.furniture.insert(Pos::new(5, 6, Z), Furniture::Depot);
+        w.guilds.push(Guild {
+            labor: 0,
+            members: Vec::new(),
+            tiles: 1,
+            deadline: None,
+            rest_until: 0,
+            hall: true,
+        });
+        rise(&mut w, Rank::Village);
+        w.posts[Post::Broker.code()] = Some(ids[0]);
+        rise(&mut w, Rank::Town);
+
+        zoned(&mut w, ZoneKind::Library, 7);
+        zoned(&mut w, ZoneKind::Hospital, 9);
+        rise(&mut w, Rank::Town);
+        w.book_item(Pos::new(7, 4, Z), 0);
+        rise(&mut w, Rank::City);
+
+        zoned(&mut w, ZoneKind::Barracks, 11);
+        rise(&mut w, Rank::City);
+        zoned(&mut w, ZoneKind::Vault, 13);
+        rise(&mut w, Rank::Capital);
+        assert_eq!(Rank::Capital.next(), None);
+    }
+
+    #[test]
+    fn a_rank_saved_before_the_five_keeps_its_step() {
+        let mut w = hall();
+        // The third of the old four, Duchy, is City, not Capital.
+        w.rank = Rank::City;
+        assert_eq!(w.rank as u8, 3);
+        let old = World::load_bytes(&w.save_bytes_as(87)).expect("loads");
+        assert_eq!(old.rank(), Rank::City);
+    }
 
     #[test]
     fn a_place_works_once_it_is_zoned() {
         let mut w = hall();
         assert!(Place::ALL.iter().all(|&p| !w.place_works(p)));
-        let at = Pos::new(2, 2, crate::world::testkit::Z);
+        let at = Pos::new(2, 2, Z);
         w.submit(Command::SetZone {
             area: Area::new(at, at),
             zone: Some(ZoneKind::Tavern),

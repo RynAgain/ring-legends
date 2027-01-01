@@ -3,7 +3,7 @@
 use sim::{
     ATLAS_SIZES, Atlas, CARAVAN_LOAD, CHUNK, Command, DAY_TICKS, DEMAND_FAILED_STANDING, Event,
     Furniture, Home, Map, Pos, Post, Rank, Rng, SEASON_TICKS, TradeSide, Treaty, TreatyKind, World,
-    WorldMap, material,
+    WorldMap, ZoneKind, material,
 };
 
 const SURFACE: i32 = 10;
@@ -338,9 +338,9 @@ fn every_biome_has_goods_and_the_broker_edge_is_a_ceiling_discount() {
 
 // nobles
 
-/// A colony rich and big enough to be a barony, run until the noble is in.
+/// A colony rich and big enough to be a village, run until the noble is in.
 fn with_noble(a: &Atlas) -> World {
-    let mut w = colony(a, 60, vec![], 9);
+    let mut w = village(a);
     for i in 0..4 {
         w.submit(Command::AddGoods {
             at: Pos::new(CHUNK / 2 + 5, CHUNK / 2 - 3 + i, SURFACE),
@@ -366,17 +366,35 @@ fn with_noble(a: &Atlas) -> World {
     panic!("no noble came; rank {:?}", w.rank());
 }
 
+/// Twenty citizens with a tavern and a temple, rich in food and drink.
+fn village(a: &Atlas) -> World {
+    let mut w = colony(a, 60, vec![], 18);
+    for (x, zone) in [(3, ZoneKind::Tavern), (5, ZoneKind::Temple)] {
+        let at = Pos::new(x, 3, SURFACE);
+        w.submit(Command::SetZone {
+            area: sim::Area::new(at, at),
+            zone: Some(zone),
+        });
+    }
+    w
+}
+
 #[test]
 fn rank_needs_both_wealth_and_people_and_never_falls() {
     let a = atlas();
-    let mut big = colony(&a, 60, vec![], 9);
+    let mut big = village(&a);
     let mut rose = false;
     for _ in 0..SEASON_TICKS * 2 {
-        rose |= step(&mut big)
-            .iter()
-            .any(|e| matches!(e, Event::RankRose { rank: Rank::Barony }));
+        rose |= step(&mut big).iter().any(|e| {
+            matches!(
+                e,
+                Event::RankRose {
+                    rank: Rank::Village
+                }
+            )
+        });
     }
-    assert!(rose && big.rank() == Rank::Barony);
+    assert!(rose && big.rank() == Rank::Village);
     let mut few = colony(&a, 60, vec![], 0);
     few.submit(Command::AddGoods {
         at: Pos::new(5, 5, SURFACE),
@@ -386,17 +404,17 @@ fn rank_needs_both_wealth_and_people_and_never_falls() {
     for _ in 0..SEASON_TICKS * 2 {
         step(&mut few);
     }
-    assert_eq!(few.rank(), Rank::Outpost);
-    assert_eq!(Rank::Outpost.next(), Some(Rank::Barony));
-    assert_eq!(Rank::Duchy.next(), None);
-    assert!(Rank::Barony.needs().0 > 0 && Rank::County.needs().1 == 20);
+    assert_eq!(few.rank(), Rank::Settlement);
+    assert_eq!(Rank::Settlement.next(), Some(Rank::Village));
+    assert_eq!(Rank::Capital.next(), None);
+    assert!(Rank::Village.needs().0 > 0 && Rank::Town.needs().1 == 45);
 }
 
 #[test]
 fn a_noble_walks_in_takes_the_post_and_cannot_be_moved() {
     let a = atlas();
     let mut w = with_noble(&a);
-    assert!(w.rank() >= Rank::Barony);
+    assert!(w.rank() >= Rank::Village);
     let noble = w.noble().expect("noble seated");
     assert_eq!(w.post_of(noble), Some(Post::Noble));
     let person = w.citizens().get(noble).and_then(|c| c.person);
@@ -512,7 +530,7 @@ fn an_export_ban_breaks_only_for_the_banned_good() {
 }
 
 #[test]
-fn no_noble_below_barony() {
+fn no_noble_below_village() {
     let a = atlas();
     let mut w = colony(&a, 60, vec![], 2);
     for _ in 0..SEASON_TICKS * 6 {
