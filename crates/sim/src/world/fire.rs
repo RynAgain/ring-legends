@@ -175,7 +175,7 @@ impl World {
     /// What a burning tile does to what it holds. A tree or a piece of
     /// furniture is spent on the last step, a pile of wood loses a unit
     /// on each.
-    fn consume(&mut self, p: Pos) {
+    pub(super) fn consume(&mut self, p: Pos) {
         let last = self.fires.left.get(&p) == Some(&1);
         if let Some(pile) = self.piles.get_mut(&p)
             && material::class(pile.material) == material::WOOD
@@ -194,6 +194,7 @@ impl World {
                 .get(&p)
                 .is_some_and(|f| *f != Furniture::Well)
             {
+                self.chest_wrecked(p);
                 self.drop_furniture(p);
             }
             if self.wooden_bin(p) {

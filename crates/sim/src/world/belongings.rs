@@ -8,7 +8,7 @@
 //! nothing that could be lost or counted twice.
 
 use super::wealth::unit_value;
-use super::{CitizenId, Furniture, World, ZoneId};
+use super::{CitizenId, Furniture, ThoughtKind, World, ZoneId};
 use crate::{Allegiance, MaterialId, PersonId, Pos, Rng, material as m};
 
 const KEEPSAKE_SALT: u64 = 0x5be0_cd19_137e_2179;
@@ -119,6 +119,18 @@ impl World {
             return;
         }
         self.maybe_take_a_thing(cid);
+        // So small a joy never crowds out another thought.
+        let full = |c: &super::Citizen| c.feelings.thoughts.len() >= super::mood::MAX_THOUGHTS;
+        if !self.things_of(cid).is_empty() && !self.citizens.get(cid).is_some_and(full) {
+            self.feel(cid, ThoughtKind::OwnThings);
+        }
+    }
+
+    fn feel(&mut self, cid: CitizenId, kind: ThoughtKind) {
+        let now = self.tick;
+        if let Some(c) = self.citizens.get_mut(cid) {
+            c.feelings.think(kind, now);
+        }
     }
 
     fn maybe_take_a_thing(&mut self, cid: CitizenId) {
@@ -138,6 +150,7 @@ impl World {
         self.prune(p);
         self.goods_version += 1;
         self.belongings.entry(person).or_default().push(thing);
+        self.feel(cid, ThoughtKind::NewThing);
     }
 
     /// The pile the finest small thing `cid` has none of yet can be taken
@@ -282,6 +295,56 @@ impl World {
         if let Some(at) = store.or_else(someone) {
             self.pass_things_on(person, at);
         }
+    }
+
+    /// A chest at `at` was smashed or burnt. What was in it is saved, but
+    /// its owners feel it.
+    pub(super) fn chest_wrecked(&mut self, at: Pos) {
+        if self.furniture.get(&at) != Some(&Furniture::Chest) {
+            return;
+        }
+        for cid in self.piece_owners(at) {
+            if !self.things_of(cid).is_empty() {
+                self.feel(cid, ThoughtKind::LostThing);
+            }
+        }
+    }
+
+    /// Who keeps something in the chest at `at` a thief could take.
+    fn thing_to_rob(&self, at: Pos) -> Option<CitizenId> {
+        if self.furniture.get(&at) != Some(&Furniture::Chest) {
+            return None;
+        }
+        let owners = self.piece_owners(at).into_iter();
+        owners
+            .filter(|&c| !self.things_of(c).is_empty())
+            .max_by_key(|&c| self.things_of(c).len())
+    }
+
+    /// The chests with something in them.
+    pub(super) fn chests_to_rob(&self) -> Vec<Pos> {
+        let chests = self
+            .furniture
+            .iter()
+            .filter(|(_, f)| **f == Furniture::Chest);
+        chests
+            .map(|(&p, _)| p)
+            .filter(|&p| self.thing_to_rob(p).is_some())
+            .collect()
+    }
+
+    /// Takes the finest thing out of the chest at `at`.
+    pub(super) fn rob_chest(&mut self, at: Pos) -> Option<MaterialId> {
+        let cid = self.thing_to_rob(at)?;
+        let person = self.citizens.get(cid)?.person?;
+        let own = self.belongings.get_mut(&person)?;
+        let best = (0..own.len()).max_by_key(|&i| unit_value(own[i]))?;
+        let thing = own.remove(best);
+        if own.is_empty() {
+            self.belongings.remove(&person);
+        }
+        self.feel(cid, ThoughtKind::LostThing);
+        Some(thing)
     }
 
     pub(super) fn hash_belongings(&self, h: &mut super::Fnv) {

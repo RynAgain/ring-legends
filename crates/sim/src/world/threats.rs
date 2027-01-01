@@ -407,6 +407,11 @@ impl World {
                 material: i.material,
                 quality: i.quality,
             }
+        } else if let Some(material) = self.rob_chest(pos) {
+            Loot::Goods {
+                material,
+                amount: 1,
+            }
         } else {
             return false;
         };
@@ -430,6 +435,11 @@ impl World {
                 .iter()
                 .map(|(_, it)| it.at)
                 .filter(|&p| !self.in_vault(p) && self.thief_item_at(p).is_some()),
+        );
+        spots.extend(
+            self.chests_to_rob()
+                .into_iter()
+                .filter(|&p| !self.in_vault(p)),
         );
         let mut path = Vec::new();
         self.search.best(&self.map, pos, &mut path, 0, |p| {

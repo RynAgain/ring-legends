@@ -17,7 +17,7 @@ const MOOD_SALT: u64 = 0x2d99_787a_6c3f_41b5;
 /// Ticks between looks at each citizen's state.
 const MOOD_PERIOD: u64 = 25;
 /// Most thoughts a citizen keeps; the oldest go first.
-const MAX_THOUGHTS: usize = 12;
+pub(super) const MAX_THOUGHTS: usize = 12;
 /// How far from a death a citizen sees it.
 pub(super) const WITNESS_RANGE: i32 = 12;
 /// How far a tantrum reaches for something to break.
@@ -152,6 +152,12 @@ pub enum ThoughtKind {
     GrandPlace,
     /// Glad of the jewellery they wear; the number is the lift.
     Adorned(i8),
+    /// Woke beside a chest with things of their own in it.
+    OwnThings,
+    /// Took a small thing for their own.
+    NewThing,
+    /// Something of their own was stolen, or its chest burnt or smashed.
+    LostThing,
 }
 
 impl ThoughtKind {
@@ -179,6 +185,9 @@ impl ThoughtKind {
             ThoughtKind::KinBuried => -6,
             ThoughtKind::FriendCoffined => -3,
             ThoughtKind::KinCoffined => -5,
+            ThoughtKind::OwnThings => 1,
+            ThoughtKind::NewThing => 2,
+            ThoughtKind::LostThing => -3,
             ThoughtKind::FinePlace => FINE_PLACE_MOOD,
             ThoughtKind::GrandPlace => GRAND_PLACE_MOOD,
             ThoughtKind::NoOffice => -2,
@@ -240,6 +249,8 @@ impl ThoughtKind {
             ThoughtKind::KinDied | ThoughtKind::KinBuried | ThoughtKind::KinCoffined => {
                 10 * DAY_TICKS
             }
+            ThoughtKind::OwnThings | ThoughtKind::NewThing => 2 * DAY_TICKS,
+            ThoughtKind::LostThing => 4 * DAY_TICKS,
             ThoughtKind::DemandMet => 4 * DAY_TICKS,
             ThoughtKind::DemandFailed => 6 * DAY_TICKS,
             ThoughtKind::Inspired => 8 * DAY_TICKS,
@@ -282,6 +293,9 @@ impl ThoughtKind {
             ThoughtKind::KinCoffined => "mourning family, at peace with the coffin",
             ThoughtKind::FinePlace => "glad of a fine place",
             ThoughtKind::GrandPlace => "glad of a grand place",
+            ThoughtKind::OwnThings => "glad of their own things",
+            ThoughtKind::NewThing => "pleased with something new of their own",
+            ThoughtKind::LostThing => "upset about their own things",
             ThoughtKind::NoOffice => "has no office for the post",
             ThoughtKind::SoakedInRain => "soaked by the rain",
             ThoughtKind::Cold => "cold in the snow",
@@ -789,6 +803,7 @@ impl World {
             .min_by_key(|(p, _)| far(p))
             .map(|(&p, &f)| (p, f));
         if let Some((p, f)) = target {
+            self.chest_wrecked(p);
             self.drop_furniture(p);
             self.add_site(p, super::Piece::Furniture(f));
         } else if let Some(p) = {

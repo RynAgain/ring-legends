@@ -1,6 +1,6 @@
-use super::super::Ask;
 use super::super::clothes::{ARRIVAL_SPARES, CLOTHES_DAYS, REPLACE_AT, TATTERED_AT};
 use super::super::testkit::{Z, folk, hall};
+use super::super::{Ask, Mood, Thought};
 use super::*;
 use crate::{Area, Command, Death, Event, Need, WorkshopKind, ZoneKind};
 
@@ -43,6 +43,11 @@ fn wakes(w: &mut World, cid: CitizenId, p: Pos) {
     });
     w.update_mood();
     w.events.clear();
+}
+
+fn thinks(w: &World, cid: CitizenId, kind: ThoughtKind) -> bool {
+    let c = w.citizens.get(cid).unwrap();
+    c.feelings.thoughts.iter().any(|t| t.kind == kind)
 }
 
 /// Steps nights until `cid` takes something, or `most` have passed.
@@ -181,6 +186,7 @@ fn someone_with_a_chest_takes_the_finest_spare_thing_now_and_then() {
     assert_eq!(w.things_of(a), [m::BEAST_CARVING]);
     assert_eq!(w.piles[&at(4, 3)].amount, 8);
     assert!(w.goods_version > goods);
+    assert!(thinks(&w, a, ThoughtKind::NewThing));
     nights(&mut w, a, at(10, 10), 400);
     assert_eq!(w.things_of(a), [m::BEAST_CARVING, m::BONE_CARVING]);
     nights(&mut w, a, at(10, 10), 400);
@@ -375,7 +381,7 @@ fn the_returned_still_own_their_things_and_the_exiled_take_them_along() {
 
 #[test]
 fn a_chest_or_room_that_goes_loses_and_doubles_nothing() {
-    for how in ["taken apart", "given away"] {
+    for how in ["taken apart", "burnt", "smashed", "given away"] {
         let mut w = hall();
         let who = folk(&mut w, 2);
         let (a, p) = who[0];
@@ -385,13 +391,79 @@ fn a_chest_or_room_that_goes_loses_and_doubles_nothing() {
         assert_eq!(w.own_piece(a, Furniture::Chest), Some(chest));
         match how {
             "taken apart" => w.drop_furniture(chest),
+            "burnt" => {
+                w.fires.left.insert(chest, 1);
+                w.consume(chest);
+            }
+            "smashed" => {
+                w.citizens.get_mut(who[1].0).unwrap().pos = chest;
+                w.tantrum(who[1].0, w.tick);
+            }
             _ => w.zones.get_mut(room).unwrap().owner = Some(who[1].0),
         }
         assert_eq!(w.own_piece(a, Furniture::Chest), None, "{how}");
         assert_eq!(w.things_of(a), [m::BONE_CARVING, m::GOLD_COINS], "{how}");
         assert_eq!(all_things(&w), 2, "{how}");
+        let grieved = matches!(how, "burnt" | "smashed");
+        assert_eq!(thinks(&w, a, ThoughtKind::LostThing), grieved, "{how}");
         assert_eq!(w.check_invariants(), Ok(()), "{how}");
     }
+}
+
+#[test]
+fn a_thief_robs_a_chest_of_its_finest_thing_once() {
+    let mut w = hall();
+    let who = folk(&mut w, 2);
+    bedroom(&mut w, 10, &[who[0].0, who[1].0], &[Furniture::Chest]);
+    let chest = at(10, 11);
+    assert!(w.chests_to_rob().is_empty(), "an empty chest");
+    give(&mut w, who[1].1, &[m::BONE_CARVING, m::BEAST_CARVING]);
+    assert_eq!(w.chests_to_rob(), [chest]);
+    assert_eq!(w.rob_chest(chest), Some(m::BEAST_CARVING));
+    assert_eq!(w.things_of(who[1].0), [m::BONE_CARVING]);
+    assert!(thinks(&w, who[1].0, ThoughtKind::LostThing));
+    assert!(!thinks(&w, who[0].0, ThoughtKind::LostThing));
+    assert_eq!(w.rob_chest(chest), Some(m::BONE_CARVING));
+    assert_eq!(w.rob_chest(chest), None);
+    assert!(w.belongings.is_empty());
+}
+
+#[test]
+fn own_things_gladden_a_little_and_do_not_outweigh_hunger_and_pain() {
+    let (own, new, lost) = (
+        ThoughtKind::OwnThings.weight(),
+        ThoughtKind::NewThing.weight(),
+        ThoughtKind::LostThing.weight(),
+    );
+    assert_eq!((own, new, lost), (1, 2, -3));
+    assert!(own + new <= ThoughtKind::SleptInOwnRoom.weight());
+    let mut w = hall();
+    let (a, p) = folk(&mut w, 1)[0];
+    bedroom(&mut w, 10, &[a], &[Furniture::Chest]);
+    give(
+        &mut w,
+        p,
+        &[m::BONE_CARVING, m::GOLD_COINS, m::BEAST_CARVING],
+    );
+    for _ in 0..5 {
+        wakes(&mut w, a, at(10, 10));
+    }
+    let c = w.citizens.get_mut(a).unwrap();
+    let times = |k| c.feelings.thoughts.iter().filter(|t| t.kind == k).count();
+    assert_eq!(
+        times(ThoughtKind::OwnThings),
+        1,
+        "three things are no gladder"
+    );
+    c.feelings.thoughts = [
+        ThoughtKind::OwnThings,
+        ThoughtKind::Hungry,
+        ThoughtKind::Hurt,
+    ]
+    .into_iter()
+    .map(|kind| Thought { kind, until: 9999 })
+    .collect();
+    assert_eq!(c.mood(), Mood::Unhappy, "hungry and in pain all the same");
 }
 
 #[test]
