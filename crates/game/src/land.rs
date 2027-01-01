@@ -122,9 +122,10 @@ impl Lands {
         let all = (0..h).flat_map(|y| (0..w).map(move |x| (x, y)));
         let corners: Vec<Turf> = all
             .clone()
-            .map(|(x, y)| Turf {
-                land: key.land(x, y, seed),
-                patch: patch(x, y, seed),
+            .map(|(x, y)| {
+                let land = key.land(x, y, seed);
+                let patch = patch(land, x, y, seed);
+                Turf { land, patch }
             })
             .collect();
         // Two kinds of ground meet in a tile, never three: round the edge of
@@ -160,7 +161,7 @@ impl Key {
     fn land(&self, x: i32, y: i32, seed: i32) -> Land {
         let (w, h) = self.size;
         let reach = FRINGE.min(w.min(h) as f32 * MOST);
-        let ragged = drift(x, y, seed ^ 1, 13) * 0.65 + drift(x, y, seed ^ 2, 4) * 0.35;
+        let ragged = drift(x, y, seed ^ 1, 13) * 0.6 + drift(x, y, seed ^ 2, 3) * 0.4;
         let reach = reach * (0.1 + 1.8 * ragged);
         [y, w - x, h - y, x]
             .into_iter()
@@ -171,11 +172,13 @@ impl Key {
     }
 }
 
-fn patch(x: i32, y: i32, seed: i32) -> u8 {
+fn patch(land: Land, x: i32, y: i32, seed: i32) -> u8 {
     let t = drift(x, y, seed ^ 3, 11) * 0.6 + drift(x, y, seed ^ 4, 5) * 0.4;
+    // Snow lies in fewer places than another patch.
+    let first = if land == Land::Tundra { 0.31 } else { 0.37 };
     match t {
-        ..0.4 => 1,
-        0.6.. => 2,
+        _ if t < first => 1,
+        0.63.. => 2,
         _ => 0,
     }
 }

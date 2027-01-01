@@ -961,7 +961,7 @@ const VIEW: (u32, u32) = (480, 300);
 
 impl Stage {
     pub(super) fn new(grid: &Grid) -> Stage {
-        let art = &crate::render::Baked::new();
+        let art = &crate::render::Baked::even();
         let mut atlas = Atlas::default();
         let mut app = headless();
         let (sx, sy, sz) = grid.size;

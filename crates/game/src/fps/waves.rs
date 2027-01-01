@@ -1,8 +1,10 @@
 //! Water round the eye. The graphics card moves it, so no mesh is ever
 //! built again for a wave.
 
+use crate::land::Land;
 use crate::water::{Survey, Waters, roll};
 use bevy::asset::embedded_asset;
+use bevy::math::vec3;
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
 use bevy::render::render_resource::AsBindGroup;
@@ -24,6 +26,9 @@ pub struct Waves {
     #[texture(104)]
     #[sampler(105)]
     noise: Handle<Image>,
+    /// The bed near the shore.
+    #[uniform(106)]
+    bed: Vec4,
 }
 
 impl MaterialExtension for Waves {
@@ -49,7 +54,18 @@ pub fn plugin(app: &mut App) {
     app.add_plugins(MaterialPlugin::<Waving>::default());
 }
 
-pub fn material(survey: &Survey) -> Waving {
+/// What the bed near the shore of a land is made of, in linear light.
+fn bed(land: Land) -> Vec3 {
+    match land {
+        Land::Meadow | Land::Forest | Land::Steppe => vec3(0.47, 0.40, 0.25),
+        Land::Wetland => vec3(0.17, 0.12, 0.075),
+        Land::Desert => vec3(0.72, 0.56, 0.31),
+        Land::Tundra => vec3(0.38, 0.40, 0.38),
+        Land::Hills | Land::Mountains => vec3(0.32, 0.32, 0.31),
+    }
+}
+
+pub fn material(survey: &Survey, land: Land) -> Waving {
     Waving {
         base: StandardMaterial {
             unlit: true,
@@ -62,6 +78,7 @@ pub fn material(survey: &Survey) -> Waving {
             picture: survey.picture.clone(),
             clock: survey.clock.clone(),
             noise: survey.noise.clone(),
+            bed: bed(land).extend(1.0),
         },
     }
 }

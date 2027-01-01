@@ -6,6 +6,7 @@ use crate::fps::shots::{Walk, shoot};
 use crate::rain::tests::{fort, look, pace};
 use crate::render::{Baked, iso};
 use sim::Biome;
+use std::cell::Cell;
 
 const CHUNKS: i32 = 8;
 
@@ -170,6 +171,54 @@ fn pictures_of_a_border() {
         });
         let side = CHUNKS * sim::CHUNK;
         shots(sim, (side - 20, side / 2), &name);
+    }
+}
+
+/// The shore nearest the middle of the map, and which way the water lies.
+fn shore(sim: &Sim) -> Option<(Pos, (i32, i32))> {
+    let map = sim.world.map();
+    let (sx, sy, sz) = map.size();
+    let wet = |x: i32, y: i32| {
+        let tiles = (0..sz).filter_map(|z| map.get(Pos::new(x, y, z)));
+        let mut tiles = tiles.filter(|t| t.revealed() && t.shape() != Shape::Open);
+        (tiles.next_back()).is_some_and(|t| t.shape() == Shape::Liquid)
+    };
+    (12..sy - 12)
+        .flat_map(|y| (12..sx - 12).map(move |x| (x, y)))
+        .filter(|&(x, y)| !wet(x, y))
+        .flat_map(|(x, y)| [(1, 0), (0, 1), (-1, 0), (0, -1)].map(|to| (x, y, to)))
+        .filter(|&(x, y, (dx, dy))| (2..6).all(|d| wet(x + dx * d, y + dy * d)))
+        .min_by_key(|&(x, y, _)| (x - sx / 2).abs() + (y - sy / 2).abs())
+        .and_then(|(x, y, to)| Some((map.top(x, y)?, to)))
+}
+
+/// The shores of the two lands with their own, and grass by the water.
+#[test]
+#[ignore = "draws with the GPU"]
+fn pictures_of_a_coast() {
+    let atlas = atlas();
+    for here in [Biome::Wetland, Biome::Desert] {
+        let found = (1..=12).find_map(|wanted| {
+            let seen = Cell::new(0);
+            let sim = place(&atlas, here, |round| {
+                let beside = [1, 3, 5, 7].iter().any(|&i| round[i].is_water());
+                seen.set(seen.get() + i32::from(beside));
+                i32::from(beside && seen.get() == wanted)
+            });
+            let (at, to) = shore(&sim)?;
+            Some((sim, at, to))
+        });
+        let Some((sim, at, to)) = found else {
+            println!("no shore in {here:?}");
+            continue;
+        };
+        let name = format!("coast-{}", here.name()).to_lowercase();
+        let mut walk = fort(later(&sim, 1), at, true);
+        views(&mut walk, at, &name);
+        walk.enter();
+        let toward = Vec2::new(at.x as f32, at.y as f32);
+        let toward = toward + Vec2::new(to.0 as f32, to.1 as f32) * 6.0 + 2.5;
+        walk.picture(at, toward, -0.3, &file(&format!("{name}-fps")));
     }
 }
 

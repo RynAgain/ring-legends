@@ -5,6 +5,8 @@ use super::Rgb;
 use super::baked::{SHEET, SHEET_TILES, patches};
 use super::pixel::{PX, mix, noise, scale};
 use crate::land::{Corners, Land, Turf};
+use std::f32::consts::TAU;
+use std::sync::OnceLock;
 
 /// Something small on the ground, a few pixels wide.
 #[derive(Clone, Copy)]
@@ -27,8 +29,9 @@ enum Lie {
     Even,
     /// Blown into ripples.
     Ripples,
-    /// Split by drought, or a slab of rock with cracks.
-    Cracks(f32),
+    /// Split by drought, or slabs of rock: how dark the cracks are, and how
+    /// many pixels lie between them.
+    Cracks(f32, i32),
 }
 
 struct Look {
@@ -102,7 +105,7 @@ fn look(turf: Turf) -> Look {
         ),
         // Fallen leaves.
         (Land::Forest, _) => of(
-            [[62, 50, 34], [76, 60, 38], [90, 72, 44]],
+            [[56, 54, 34], [69, 65, 39], [83, 77, 45]],
             Lie::Even,
             &[
                 (Leaf([134, 90, 44]), 45),
@@ -134,7 +137,7 @@ fn look(turf: Turf) -> Look {
         ),
         // Bog moss.
         (Land::Wetland, _) => of(
-            [[50, 74, 58], [60, 86, 64], [72, 98, 72]],
+            [[54, 76, 52], [64, 88, 58], [76, 100, 66]],
             Lie::Even,
             &[
                 (Tuft([98, 122, 78], 7), 60),
@@ -154,7 +157,7 @@ fn look(turf: Turf) -> Look {
         // Worn to the earth.
         (Land::Steppe, 1) => of(
             [[146, 114, 74], [161, 128, 84], [175, 142, 97]],
-            Lie::Cracks(0.84),
+            Lie::Cracks(0.84, 32),
             &[
                 (Tuft([198, 174, 106], 5), 28),
                 (Stone([150, 138, 118], 2), 4),
@@ -189,7 +192,7 @@ fn look(turf: Turf) -> Look {
         // Baked hard.
         (Land::Desert, _) => of(
             [[206, 166, 112], [216, 178, 122], [224, 189, 134]],
-            Lie::Cracks(0.76),
+            Lie::Cracks(0.8, 32),
             &[(Spot([230, 204, 156], 5), 10)],
         ),
         (Land::Tundra, 0) => of(
@@ -204,7 +207,7 @@ fn look(turf: Turf) -> Look {
         ),
         // Snow that stays.
         (Land::Tundra, 1) => of(
-            [[212, 221, 230], [224, 231, 239], [236, 241, 247]],
+            [[196, 206, 212], [210, 218, 224], [224, 231, 236]],
             Lie::Even,
             &[
                 (Spot([198, 210, 224], 5), 22),
@@ -214,7 +217,7 @@ fn look(turf: Turf) -> Look {
         ),
         // Red lichen.
         (Land::Tundra, _) => of(
-            [[136, 118, 98], [150, 130, 108], [162, 144, 122]],
+            [[130, 124, 104], [145, 137, 116], [158, 151, 130]],
             Lie::Even,
             &[
                 (Spot([170, 112, 82], 3), 34),
@@ -236,7 +239,7 @@ fn look(turf: Turf) -> Look {
         // Worn through to the stone.
         (Land::Hills, 1) => of(
             [[126, 122, 112], [141, 137, 126], [156, 152, 141]],
-            Lie::Cracks(0.74),
+            Lie::Cracks(0.74, 32),
             &[
                 (Spot([112, 124, 70], 4), 34),
                 (Tuft([130, 142, 82], 3), 30),
@@ -245,7 +248,7 @@ fn look(turf: Turf) -> Look {
         ),
         // Heather.
         (Land::Hills, _) => of(
-            [[96, 92, 74], [110, 102, 84], [122, 114, 94]],
+            [[98, 102, 66], [112, 114, 76], [125, 127, 87]],
             Lie::Even,
             &[
                 (Tuft([158, 108, 156], 4), 62),
@@ -267,7 +270,7 @@ fn look(turf: Turf) -> Look {
         // Bare rock.
         (Land::Mountains, 1) => of(
             [[104, 107, 114], [118, 121, 128], [132, 135, 142]],
-            Lie::Cracks(0.62),
+            Lie::Cracks(0.66, 64),
             &[
                 (Spot([142, 146, 130], 3), 10),
                 (Stone([152, 152, 154], 2), 8),
@@ -286,12 +289,25 @@ fn look(turf: Turf) -> Look {
     }
 }
 
-pub(super) fn sheet(turf: Turf) -> Vec<Rgb> {
+/// The ground at the edge of open water: wet, and dry.
+pub(super) fn bank(land: Land) -> [Rgb; 2] {
+    match land {
+        Land::Meadow | Land::Forest => [[75, 93, 84], [145, 157, 123]],
+        Land::Wetland => [[48, 42, 34], [82, 68, 50]],
+        Land::Steppe => [[112, 98, 68], [176, 158, 110]],
+        Land::Desert => [[168, 140, 94], [222, 196, 144]],
+        Land::Tundra => [[92, 104, 104], [178, 186, 182]],
+        Land::Hills | Land::Mountains => [[84, 88, 90], [150, 149, 144]],
+    }
+}
+
+/// With `even`, no broad light or dark runs from one tile into the next.
+pub(super) fn sheet(turf: Turf, even: bool) -> Vec<Rgb> {
     let Look { hues, lie, bits } = look(turf);
     let seed = turf.land as i32 * 8 + i32::from(turf.patch);
     let mut out: Vec<Rgb> = (0..SHEET)
         .flat_map(|y| (0..SHEET).map(move |x| (x, y)))
-        .map(|(x, y)| lie.lay(hues, seed, x, y))
+        .map(|(x, y)| lie.lay(hues, seed, even, x, y))
         .collect();
     for (kind, &(bit, often)) in bits.iter().enumerate() {
         let salt = seed * 16 + kind as i32;
@@ -307,12 +323,40 @@ pub(super) fn sheet(turf: Turf) -> Vec<Rgb> {
     out
 }
 
+/// Whether a crack runs through a pixel: as far from two of the points
+/// strewn over the ground, one in each `cell`. Some of them close up.
+fn split(x: i32, y: i32, seed: i32, cell: i32) -> bool {
+    let many = SHEET / cell;
+    let (mut first, mut second) = (f32::MAX, f32::MAX);
+    for dy in -1..=1 {
+        for dx in -1..=1 {
+            let (gx, gy) = (x / cell + dx, y / cell + dy);
+            let roll = noise(gx.rem_euclid(many), gy.rem_euclid(many), seed ^ 11);
+            let (px, py) = ((roll & 0xff) as i32, (roll >> 8 & 0xff) as i32);
+            let at = (gx * cell + px * cell / 256, gy * cell + py * cell / 256);
+            let far = ((x - at.0) as f32).hypot((y - at.1) as f32);
+            if far < first {
+                (first, second) = (far, first);
+            } else {
+                second = second.min(far);
+            }
+        }
+    }
+    second - first < patches(x, y, seed ^ 13, 64) * 4.0 - 0.9
+}
+
 impl Lie {
-    fn lay(self, hues: [Rgb; 3], seed: i32, x: i32, y: i32) -> Rgb {
-        let broad = patches(x, y, seed, 64) * 0.6 + patches(x, y, seed ^ 7, 16) * 0.4;
+    fn lay(self, hues: [Rgb; 3], seed: i32, even: bool, x: i32, y: i32) -> Rgb {
+        let wide = if even { 0.5 } else { patches(x, y, seed, 64) };
+        let broad = wide * 0.6 + patches(x, y, seed ^ 7, 16) * 0.4;
         let t = match self {
             Lie::Ripples => {
-                let bent = y as f32 + patches(x, y, seed ^ 9, 64) * 22.0 + x as f32 * 0.25;
+                let bend = if even {
+                    (x as f32 * TAU / PX as f32).sin() * 4.0
+                } else {
+                    patches(x, y, seed ^ 9, 64) * 22.0 + x as f32 * 0.25
+                };
+                let bent = y as f32 + bend;
                 let wave = (bent / 16.0).rem_euclid(1.0);
                 // A long slope to windward and a short one in the lee.
                 let wave = if wave < 0.7 {
@@ -330,12 +374,7 @@ impl Lie {
             mix(hues[1], hues[2], t * 2.0 - 1.0)
         };
         let cracked = match self {
-            Lie::Cracks(dark)
-                if (patches(x, y, seed ^ 11, 32) - 0.5).abs() < 0.02
-                    || (patches(x, y, seed ^ 13, 32) - 0.5).abs() < 0.016 =>
-            {
-                dark
-            }
+            Lie::Cracks(dark, cell) if split(x, y, seed, cell) => dark,
             _ => 1.0,
         };
         let grain = 0.96 + (noise(x, y, seed) % 9) as f32 / 100.0;
@@ -419,35 +458,66 @@ impl Bit {
     }
 }
 
+/// Which pixels of a sheet a turf has that holds some corners of each tile:
+/// a bit for each pixel of a row of a tile, the rows of the sheet in turn,
+/// for each set of corners. Worked out once, as every tile asks for it.
+pub(super) fn edges() -> &'static [Vec<u32>; 16] {
+    static EDGES: OnceLock<[Vec<u32>; 16]> = OnceLock::new();
+    EDGES.get_or_init(|| {
+        let strays = strays();
+        std::array::from_fn(|held| {
+            let corners = [0, 1, 2, 3].map(|i| (held >> i & 1) as f32);
+            let shares: Vec<f32> = (0..PX * PX)
+                .map(|i| share(corners, i % PX, i / PX) - 0.5)
+                .collect();
+            let row = |(i, strays): (usize, &[f32; PX as usize])| {
+                let y = i / SHEET_TILES as usize % PX as usize;
+                let shares = &shares[y * PX as usize..];
+                let pixels = strays.iter().zip(shares).enumerate();
+                pixels.fold(0, |bits, (x, (stray, share))| {
+                    bits | u32::from(share > stray) << x
+                })
+            };
+            strays
+                .as_chunks::<{ PX as usize }>()
+                .0
+                .iter()
+                .enumerate()
+                .map(row)
+                .collect()
+        })
+    })
+}
+
 /// How far the edge of a turf strays at each pixel of a sheet.
-pub(super) fn strays() -> Vec<f32> {
+fn strays() -> Vec<f32> {
     (0..SHEET)
         .flat_map(|y| (0..SHEET).map(move |x| (x, y)))
         .map(|(x, y)| {
             let broad = patches(x, y, 31, 16) * 0.6 + patches(x, y, 37, 8) * 0.4 - 0.5;
-            let fine = (noise(x, y, 41) % 64) as f32 / 63.0 - 0.5;
-            broad * 0.8 + fine * 0.16
+            let fine = (noise(x / 2, y / 2, 41) % 64) as f32 / 63.0 - 0.5;
+            broad * 0.8 + fine * 0.5
         })
         .collect()
 }
 
-/// The kinds in a tile beyond its first, lowest first, each with the share
-/// of a pixel it has from the corners it holds.
-pub(super) fn others(corners: Corners) -> (Turf, impl Iterator<Item = (Turf, [f32; 4])>) {
+/// The kinds in a tile beyond its first, lowest first, each with a bit for
+/// each corner it holds.
+pub(super) fn others(corners: Corners) -> (Turf, impl Iterator<Item = (Turf, usize)>) {
     let mut kinds = corners;
-    kinds.sort();
+    kinds.sort_unstable();
     let rest = (1..4).filter(move |&i| kinds[i] != kinds[i - 1]);
     (
         kinds[0],
         rest.map(move |i| {
-            let held = corners.map(|c| if c == kinds[i] { 1.0 } else { 0.0 });
-            (kinds[i], held)
+            let held = (0..4).filter(|&k| corners[k] == kinds[i]);
+            (kinds[i], held.fold(0, |bits, k| bits | 1 << k))
         }),
     )
 }
 
 /// How much of pixel (`x`, `y`) of a tile belongs to the corners `held`.
-pub(super) fn share([nw, ne, sw, se]: [f32; 4], x: i32, y: i32) -> f32 {
+fn share([nw, ne, sw, se]: [f32; 4], x: i32, y: i32) -> f32 {
     let (fx, fy) = ((x as f32 + 0.5) / PX as f32, (y as f32 + 0.5) / PX as f32);
     (nw * (1.0 - fx) + ne * fx) * (1.0 - fy) + (sw * (1.0 - fx) + se * fx) * fy
 }
@@ -455,9 +525,64 @@ pub(super) fn share([nw, ne, sw, se]: [f32; 4], x: i32, y: i32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::{Art, Baked, Decor};
+    use sim::{Map, Pos, Shape, Tile, material};
+
+    /// A tile of soil as it is drawn, under the sky or a roof.
+    fn tile(art: &Baked, decor: Decor, sky: bool) -> Vec<Rgb> {
+        let p = Pos::new(8, 8, 8);
+        let of = |m, shape| Tile::new(m, shape).with_revealed(true);
+        let mut map = Map::new(1, 1, 1, of(material::AIR, Shape::Open));
+        map.set(p, of(material::SOIL, Shape::Floor));
+        if !sky {
+            map.set(p.offset(0, 0, 4), of(material::STONE, Shape::Floor));
+        }
+        let mut out = vec![[0; 3]; (PX * PX) as usize];
+        art.paint(&map, decor, p, &mut out);
+        out
+    }
+
+    fn on(land: Land, patch: u8) -> Decor {
+        Decor {
+            turf: [Turf { land, patch }; 4],
+            ..Decor::default()
+        }
+    }
+
+    #[test]
+    fn tiles_of_even_ground_are_of_one_tone_wherever_they_lie() {
+        for land in Land::ALL {
+            for patch in 0..3 {
+                let sheet = sheet(Turf { land, patch }, true);
+                let tones: Vec<u32> = (0..4)
+                    .map(|i| {
+                        let (x0, y0) = (i % 2 * PX, i / 2 * PX);
+                        let tile = (0..PX * PX).map(|i| (x0 + i % PX, y0 + i / PX));
+                        let sum = |c: Rgb| c.iter().map(|&v| u32::from(v)).sum::<u32>();
+                        let all: u32 = tile
+                            .map(|(x, y)| sum(sheet[(y * SHEET + x) as usize]))
+                            .sum();
+                        all / (PX * PX * 3) as u32
+                    })
+                    .collect();
+                let spread = tones.iter().max().unwrap() - tones.iter().min().unwrap();
+                assert!(spread <= 12, "{land:?} {patch}: {tones:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_roof_over_soil_leaves_the_same_earth_in_every_land() {
+        let art = Baked::new();
+        let roofed = tile(&art, Decor::default(), false);
+        for land in Land::ALL {
+            assert_eq!(tile(&art, on(land, 0), false), roofed, "{land:?}");
+            assert_ne!(tile(&art, on(land, 0), true), roofed, "{land:?}");
+        }
+    }
 
     fn mean(turf: Turf) -> [f32; 3] {
-        let sheet = sheet(turf);
+        let sheet = sheet(turf, false);
         let count = sheet.len() as f32;
         [0, 1, 2].map(|i| sheet.iter().map(|c| f32::from(c[i])).sum::<f32>() / count)
     }
@@ -495,7 +620,6 @@ mod tests {
                 patch: 0,
             },
         );
-        let strays = strays();
         let corners = [a, b, a, b];
         let (first, others) = others(corners);
         assert_eq!(first, a);
@@ -503,12 +627,8 @@ mod tests {
             panic!("two kinds");
         };
         assert_eq!(kind, b);
-        let edges: Vec<i32> = (0..PX)
-            .map(|y| {
-                let row = (0..PX)
-                    .filter(|&x| share(held, x, y) <= 0.5 + strays[(y * SHEET + x) as usize]);
-                row.count() as i32
-            })
+        let edges: Vec<u32> = (0..PX)
+            .map(|y| super::edges()[held][(y * SHEET_TILES) as usize].count_zeros())
             .collect();
         let (least, most) = (edges.iter().min().unwrap(), edges.iter().max().unwrap());
         assert!(most - least >= 6, "{edges:?}");

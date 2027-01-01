@@ -18,16 +18,18 @@ use super::{
     Around, Art, CitizenLook, Decor, Ghost, Goods, ItemLook, Mark, MechLook, MonsterLook,
     PlantLook, PlotLook, Pose, Rgb, TreeLook, citizen_frames, shore_banks,
 };
-use crate::land::{Corners, Turf};
+use crate::land::{Corners, Land, Turf};
 use sim::{Map, MaterialId, Piece, Pos, Shape, Species, Tile, ZoneKind, material};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 const GHOST_WALL: Rgb = [200, 205, 220];
 const GHOST_FLOOR: Rgb = [210, 175, 120];
 const GHOST_PLAN: Rgb = [255, 215, 110];
 const GHOST_TREE: Rgb = [120, 200, 110];
 const MARK_UP: Rgb = [255, 215, 110];
+/// Beside what marks a tile, so it shows on sand and snow too.
+const MARK_EDGE: Rgb = [38, 32, 30];
 const MARK_DOWN: Rgb = [120, 200, 255];
 
 const AREA: usize = (PX * PX) as usize;
@@ -38,7 +40,6 @@ pub(super) const SHEET: i32 = SHEET_TILES * PX;
 /// A seamless sheet of ground, `SHEET` pixels square.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Ground {
-    Turf(Turf),
     Floor(MaterialId),
     Rock(MaterialId),
     Water,
@@ -48,16 +49,18 @@ enum Ground {
 /// One thing drawn over a tile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Layer {
-    Shore(u8),
+    Shore(u8, Land),
     /// The wet bank alone, where foam is drawn apart.
-    Bank(u8),
+    Bank(u8, Land),
     Stockpile,
     Burrow,
     Gather,
     Flood(u8),
     Lava(u8),
     Fire,
-    Zone(ZoneKind),
+    /// What it is for, and whether on soil under the sky, which is
+    /// of many colours.
+    Zone(ZoneKind, bool),
     Plot(PlotLook),
     Plant(PlantLook),
     Tree(TreeLook),
@@ -87,6 +90,8 @@ type Shade = [u16; AREA];
 
 pub struct Baked {
     sheets: Mutex<HashMap<Ground, Arc<Vec<Rgb>>>>,
+    /// Three patches of each land, kept apart as most tiles ask for one.
+    turfs: [OnceLock<Vec<Rgb>>; 24],
     layers: Mutex<HashMap<Layer, Arc<Overlay>>>,
     /// Floor shading by which sides border a wall, indexed by [`side_bits`].
     shadows: Vec<Shade>,
@@ -94,8 +99,8 @@ pub struct Baked {
     lips: Vec<Shade>,
     stair: Overlay,
     ramp: Overlay,
-    /// See [`turf::strays`].
-    strays: Vec<f32>,
+    /// See [`Baked::even`].
+    even: bool,
 }
 
 impl Default for Baked {
@@ -120,6 +125,17 @@ fn square(p: Pos) -> impl Iterator<Item = usize> {
     (0..PX).map(move |y| ((sy + y) * SHEET + sx) as usize)
 }
 
+fn copy_square(sheet: &[Rgb], p: Pos, out: &mut [Rgb]) {
+    for (row, from) in out
+        .as_chunks_mut::<{ PX as usize }>()
+        .0
+        .iter_mut()
+        .zip(square(p))
+    {
+        row.copy_from_slice(&sheet[from..from + PX as usize]);
+    }
+}
+
 /// Levels down that open air looks through before giving up.
 const FAR_LEVELS: i32 = 12;
 
@@ -129,12 +145,22 @@ impl Baked {
         let glyph = |on: fn(i32, i32) -> bool| overlay(|dx, dy| on(dx, dy).then_some((GLYPH, 255)));
         Baked {
             sheets: Mutex::default(),
+            turfs: [const { OnceLock::new() }; 24],
             layers: Mutex::default(),
             shadows: (0..16).map(|b| shadow(walls(b))).collect(),
             lips: (0..16).map(|b| lip(walls(b))).collect(),
             stair: glyph(is_stair_glyph),
             ramp: glyph(is_ramp_glyph),
-            strays: turf::strays(),
+            even: false,
+        }
+    }
+
+    /// Ground of one tone all over, for tiles of it that are laid side by
+    /// side in any order.
+    pub fn even() -> Baked {
+        Baked {
+            even: true,
+            ..Baked::new()
         }
     }
 
@@ -156,42 +182,52 @@ impl Baked {
 
     /// Copies the tile at `p`'s square of a ground sheet into `out`.
     fn copy_ground(&self, ground: Ground, p: Pos, out: &mut [Rgb]) {
-        let sheet = self.sheet(ground);
-        for (row, from) in out.chunks_exact_mut(PX as usize).zip(square(p)) {
-            row.copy_from_slice(&sheet[from..from + PX as usize]);
-        }
+        copy_square(&self.sheet(ground), p, out);
+    }
+
+    fn turf_sheet(&self, turf: Turf) -> &[Rgb] {
+        let at = turf.land as usize * 3 + usize::from(turf.patch);
+        self.turfs[at].get_or_init(|| turf::sheet(turf, self.even))
     }
 
     /// Ground under the sky: where the corners of the tile differ, each has
     /// the part of it nearest to it, with a ragged edge between.
     fn turf(&self, corners: Corners, p: Pos, out: &mut [Rgb]) {
         let (first, others) = turf::others(corners);
-        self.copy_ground(Ground::Turf(first), p, out);
+        copy_square(self.turf_sheet(first), p, out);
         for (kind, held) in others {
-            let sheet = self.sheet(Ground::Turf(kind));
-            for (y, from) in (0..PX).zip(square(p)) {
-                for x in 0..PX {
-                    let at = from + x as usize;
-                    if turf::share(held, x, y) > 0.5 + self.strays[at] {
-                        out[(y * PX + x) as usize] = sheet[at];
-                    }
+            let sheet = self.turf_sheet(kind);
+            let edge = &turf::edges()[held];
+            for (row, from) in out
+                .as_chunks_mut::<{ PX as usize }>()
+                .0
+                .iter_mut()
+                .zip(square(p))
+            {
+                let mut bits = edge[from / PX as usize];
+                while bits != 0 {
+                    let start = bits.trailing_zeros();
+                    let end = start + (bits >> start).trailing_ones();
+                    bits &= u32::MAX.checked_shl(end).unwrap_or(0);
+                    let run = start as usize..end as usize;
+                    row[run.clone()].copy_from_slice(&sheet[from..from + PX as usize][run]);
                 }
             }
         }
     }
 
     fn water(&self, map: &Map, p: Pos, under: Under, out: &mut [Rgb]) {
-        let banks = shore_banks(map, p);
+        let (banks, land) = (shore_banks(map, p), under.turf[0].land);
         if let Some(c) = under.fill {
             out.fill(c);
             if banks != 0 {
-                apply(out, &self.layer(Layer::Bank(banks)));
+                apply(out, &self.layer(Layer::Bank(banks, land)));
             }
             return;
         }
         self.copy_ground(Ground::Water, p, out);
         if banks != 0 {
-            apply(out, &self.layer(Layer::Shore(banks)));
+            apply(out, &self.layer(Layer::Shore(banks, land)));
         }
     }
 
@@ -306,7 +342,10 @@ impl Baked {
             (decor.water > 0).then_some(Layer::Flood(decor.water)),
             (decor.magma > 0).then_some(Layer::Lava(decor.magma)),
             decor.fire.then_some(Layer::Fire),
-            decor.zone.map(Layer::Zone),
+            decor.zone.map(|kind| {
+                let soil = tile.material() == material::SOIL;
+                Layer::Zone(kind, soil && Around::of(map, p).sky)
+            }),
             decor.plot.map(Layer::Plot),
             decor.plant.map(Layer::Plant),
             decor.tree.map(Layer::Tree),
@@ -440,6 +479,11 @@ fn overlay(at: impl Fn(i32, i32) -> Option<(Rgb, u8)>) -> Overlay {
     out
 }
 
+/// A broken line, dark between its dashes.
+fn dash(on: bool, c: Rgb) -> (Rgb, u8) {
+    if on { (c, 110) } else { (MARK_EDGE, 70) }
+}
+
 /// An overlay from what `part` shows from above.
 fn shape(
     part: Part,
@@ -455,12 +499,14 @@ fn shape(
 
 fn bake_layer(layer: Layer) -> Overlay {
     match layer {
-        Layer::Shore(banks) => shore(banks, true),
+        Layer::Shore(banks, land) => shore(banks, land, true),
         Layer::Stockpile => overlay(|x, y| ((x + y) % 8 < 2).then_some((STOCKPILE_HATCH, 128))),
         Layer::Burrow => overlay(|x, y| ((x + 8 - y % 8) % 8 < 2).then_some(([90, 200, 120], 140))),
-        Layer::Gather => {
-            overlay(|x, y| ((x % 4 == 1) && (y % 4 == 1)).then_some(([232, 112, 168], 200)))
-        }
+        Layer::Gather => overlay(|x, y| match (x % 4, y % 4) {
+            (1, 1) => Some(([232, 112, 168], 200)),
+            (2, 2) => Some((MARK_EDGE, 90)),
+            _ => None,
+        }),
         Layer::Cart => overlay(|x, y| {
             let body = (8..24).contains(&x) && (9..23).contains(&y);
             let inside = (10..22).contains(&x) && (11..21).contains(&y);
@@ -470,10 +516,14 @@ fn bake_layer(layer: Layer) -> Overlay {
             let flame = (x * 3 + y * 5) % 7 < 3;
             Some((if flame { [255, 190, 40] } else { [220, 70, 20] }, 170))
         }),
-        Layer::Bank(banks) => shore(banks, false),
+        Layer::Bank(banks, land) => shore(banks, land, false),
         Layer::Flood(depth) => overlay(move |_, _| Some(flood(depth))),
         Layer::Lava(depth) => overlay(move |_, _| Some(([230, 90, 20], 100 + 20 * depth))),
-        Layer::Zone(kind) => overlay(|_, _| Some((zone_color(kind), 64))),
+        Layer::Zone(kind, soil) => overlay(|x, y| {
+            let c = zone_color(kind);
+            let dot = soil && x % 8 / 2 == 1 && y % 8 / 2 == 1;
+            Some(if dot { (scale(c, 0.5), 150) } else { (c, 64) })
+        }),
         Layer::Plot(look) => overlay(|dx, dy| plot_pixel(look, dx, dy).map(|c| (c, 255))),
         Layer::Plant(look) => overlay(|dx, dy| plant_pixel(look, dx, dy).map(|c| (c, 255))),
         Layer::Tree(look) => overlay(|dx, dy| {
@@ -498,7 +548,7 @@ fn bake_layer(layer: Layer) -> Overlay {
         }),
         Layer::Ghost(Ghost::Wall) => overlay(|dx, dy| {
             let ring = dx <= 2 || dy <= 2 || dx >= PX - 3 || dy >= PX - 3;
-            (ring && (dx + dy) % 4 < 2).then_some((GHOST_WALL, 110))
+            ring.then_some(dash((dx + dy) % 4 < 2, GHOST_WALL))
         }),
         Layer::Ghost(Ghost::Floor) => overlay(|dx, dy| {
             let near = |v: i32| v <= 5 || v >= PX - 6;
@@ -523,7 +573,7 @@ fn bake_layer(layer: Layer) -> Overlay {
         Layer::Ghost(Ghost::Plan) => overlay(|dx, dy| {
             let ring = (3..PX - 3).contains(&dx) && (3..PX - 3).contains(&dy);
             let edge = dx <= 4 || dy <= 4 || dx >= PX - 5 || dy >= PX - 5;
-            (ring && edge && (dx + dy) % 6 < 3).then_some((GHOST_PLAN, 110))
+            (ring && edge).then_some(dash((dx + dy) % 6 < 3, GHOST_PLAN))
         }),
         Layer::Elsewhere { up, down } => overlay(move |dx, dy| {
             let off = (dx - (PX - 6)).abs();
@@ -531,6 +581,10 @@ fn bake_layer(layer: Layer) -> Overlay {
                 Some((MARK_UP, 255))
             } else if down && (PX - 8..PX - 3).contains(&dy) && off <= PX - 4 - dy {
                 Some((MARK_DOWN, 255))
+            } else if (up && (1..9).contains(&dy) && off < dy)
+                || (down && (PX - 9..PX - 1).contains(&dy) && off <= PX - 2 - dy)
+            {
+                Some((MARK_EDGE, 120))
             } else {
                 None
             }
@@ -574,7 +628,8 @@ fn bake_layer(layer: Layer) -> Overlay {
 /// A narrow wet bank, broken foam and a band of shallow water. The
 /// repeating pattern wraps across tile edges. Diagonal banks soften the
 /// inside corners where two tiles of open water meet a bend in the shore.
-fn shore(banks: u8, foam: bool) -> Overlay {
+fn shore(banks: u8, land: Land, foam: bool) -> Overlay {
+    let [wet, dry] = turf::bank(land);
     overlay(|x, y| {
         let sides = [y, PX - 1 - x, PX - 1 - y, x];
         let along = [x, y, x, y];
@@ -592,8 +647,8 @@ fn shore(banks: u8, foam: bool) -> Overlay {
         }
         let grain = noise(x, y, 41) % 8;
         match distance {
-            0 => Some(([75, 93, 84], 228)),
-            1..=2 => Some(([145, 157, 123], 193)),
+            0 => Some((wet, 228)),
+            1..=2 => Some((dry, 193)),
             _ if !foam => None,
             3..=4 if grain < 5 => Some(([184, 220, 200], 158)),
             3..=10 => Some(([56, 145, 151], (11 - distance) as u8 * 20)),
@@ -741,11 +796,7 @@ fn block_pixel(base: Rgb, wx: i32, wy: i32) -> Rgb {
 }
 
 fn bake_sheet(ground: Ground) -> Vec<Rgb> {
-    if let Ground::Turf(turf) = ground {
-        return turf::sheet(turf);
-    }
     let at = |wx: i32, wy: i32| match ground {
-        Ground::Turf(_) => unreachable!("drawn whole"),
         Ground::Floor(m) => floor_pixel(material_color(m), m, wx, wy),
         Ground::Rock(material::BLOCK) => block_pixel(material_color(material::BLOCK), wx, wy),
         // A wall of boards standing upright.

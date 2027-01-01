@@ -13,6 +13,7 @@ use super::sway::{self, Swaying};
 use super::walk::Eye;
 use super::waves::{self, Waving};
 use crate::action::{Action, dispatch};
+use crate::land::Lands;
 use crate::motion::Glide;
 use crate::render::{Art, Baked};
 use crate::shell_spawn::{
@@ -401,7 +402,9 @@ fn start(commands: &mut Commands, sim: &Sim, who: CitizenId, stores: &mut Stores
         material(AlphaMode::Blend),
     ];
     let plants = stores.swaying.add(sway::material(picture.clone()));
-    let water = stores.waving.add(waves::material(&stores.survey));
+    let (wide, tall, _) = world.map().size();
+    let land = Lands::of(world.world_map(), (wide, tall)).at(wide / 2, tall / 2)[0].land;
+    let water = stores.waving.add(waves::material(&stores.survey, land));
     let camera = commands
         .spawn((
             Camera3d::default(),
@@ -477,7 +480,7 @@ fn start(commands: &mut Commands, sim: &Sim, who: CitizenId, stores: &mut Stores
         swept: None,
         wheel: 0.0,
         icons: HashMap::new(),
-        art: Box::new(Baked::new()),
+        art: Box::new(Baked::even()),
         atlas: Atlas::default(),
         painted: 0,
         shown: false,

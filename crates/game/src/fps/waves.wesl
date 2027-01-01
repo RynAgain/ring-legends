@@ -19,6 +19,7 @@ import ring_legends::water::{water_at, lift, from_above, slopes, hills, edge, fo
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var<storage, read> secs: f32;
 @group(constants::MATERIAL_BIND_GROUP) @binding(104) var noise: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var around: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(106) var<uniform> bed_color: vec4<f32>;
 
 @vertex
 fn vertex(packed: Vertex) -> VertexOutput {
@@ -77,7 +78,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
         // The bed, shifted a little by the water over it.
         let bed = at - v.xz / max(abs(v.y), 0.35) * 0.1 + tilt * 0.05;
         let grain = roll(vec2<i32>(floor(bed * 16.0)));
-        let sand = mix(vec3(0.30, 0.25, 0.14), vec3(0.47, 0.40, 0.25),
+        let sand = mix(bed_color.rgb * vec3(0.64, 0.62, 0.56), bed_color.rgb,
             0.5 * hills(noise, around, bed.yx * 2.3) + 0.5 * mix(0.5, grain, fine));
         let clear = (1.0 - smoothstep(0.2, 2.6, w.off)) * smoothstep(0.15, 0.7, down);
         c = mix(c, sand * vec3(0.75, 1.0, 0.95), clear * 0.55);
