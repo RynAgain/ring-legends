@@ -76,6 +76,12 @@ pub fn labor_name(labor: Labors) -> &'static str {
     }
 }
 
+/// The name of the labor in `slot` of `LABORS`.
+pub(crate) fn labor_title(slot: u8) -> &'static str {
+    let labor = crate::skills::LABORS.get(usize::from(slot));
+    labor.map_or("Craft", |&l| labor_name(l))
+}
+
 /// The title of a book put into the tongue of `to`; a book already
 /// translated keeps its first title.
 pub fn translated_title(title: &str, to: Folk) -> String {

@@ -84,6 +84,8 @@ pub enum Knowledge {
     Map(SettlementId),
     /// Placeholder for doc 05; teaches nothing yet.
     Arcane(u16),
+    /// What someone tells in a book of their own wish.
+    Own(crate::Fact),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -93,6 +95,7 @@ pub enum KnowledgeKind {
     Belief,
     Map,
     Arcane,
+    Own,
 }
 
 impl Knowledge {
@@ -103,6 +106,7 @@ impl Knowledge {
             Knowledge::Belief(_) => KnowledgeKind::Belief,
             Knowledge::Map(_) => KnowledgeKind::Map,
             Knowledge::Arcane(_) => KnowledgeKind::Arcane,
+            Knowledge::Own(_) => KnowledgeKind::Own,
         }
     }
 }

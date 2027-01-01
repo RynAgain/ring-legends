@@ -1728,7 +1728,12 @@ fn book_page(world: &World, id: sim::BookId) -> Vec<PanelLine> {
     if world.read_books().contains(&id) {
         lines.push((None, "Read by the colony".to_string()));
     }
+    let told = sim::own_words(&names, book);
+    lines.extend(told.into_iter().map(|(_, l)| (None, sim::plain(&l))));
     for (at, &what) in book.contents.iter().enumerate() {
+        if matches!(what, sim::Knowledge::Own(_)) {
+            continue;
+        }
         let swaps = book.swaps(at);
         let mut words = entry_words(&names, what, &swaps);
         if !swaps.is_empty() {
@@ -1775,6 +1780,7 @@ fn entry_words(
                         .collect()
                 })
         }
+        sim::Knowledge::Own(_) => String::new(),
         sim::Knowledge::Lore(i) => format!(
             "Lore of {}",
             LABORS.get(usize::from(i)).map_or("a craft", |l| l.1)

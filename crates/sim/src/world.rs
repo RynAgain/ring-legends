@@ -296,6 +296,7 @@ pub use trees::{
 };
 pub use water::{WELL_DEPTH, WELL_REACH};
 pub use weather::{Climate, Weather, Wind};
+pub(crate) use writing::labor_title;
 pub use writing::{WRITE_QUEUE, WRITE_TICKS, WriteKind, WriteOrder, labor_name, write_needs};
 
 use crate::path::Search;

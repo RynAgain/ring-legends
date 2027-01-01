@@ -24,6 +24,8 @@ mod mind;
 pub mod names;
 mod names_block;
 mod order;
+mod ownbook;
+mod ownwords;
 mod party;
 mod path;
 mod people;
@@ -87,6 +89,7 @@ pub use magic::{
 pub use map::{CHUNK, Map};
 pub use mind::{Attribute, Facet, Mind, TASTES};
 pub use order::{FIRST_MASTERS, WizardOrder, derived_arcane};
+pub use ownbook::{Fact, Foe, OwnForm, Tie, Voice, Word, own_form, own_words};
 pub use party::{MissionKind, Party, PartyId, Purpose, Shelter, Threat, VisitorKind};
 pub use people::{
     Allegiance, DAY_TICKS, DAYS_PER_YEAR, DeathCause, Folk, GRAPHED_FOLK, Gone, HISTORY_LENGTHS,

@@ -1092,9 +1092,10 @@ impl World {
         Some(self.book_item(at, id))
     }
 
-    /// Each history entry of a new copy slips with a chance of
-    /// `COPY_SLIP - skill * COPY_SKILL` per mille: one of its people, places
-    /// or realms is swapped for another of the same kind the colony knows.
+    /// Each entry of a new copy that tells of somebody or somewhere slips
+    /// with a chance of `COPY_SLIP - skill * COPY_SKILL` per mille: one of
+    /// its people, places or realms is swapped for another of the same kind
+    /// the colony knows.
     fn drift_copy(&self, copy: &mut Book, id: crate::BookId, skill: u8) {
         let chance = COPY_SLIP.saturating_sub(u64::from(skill) * COPY_SKILL);
         if chance == 0 {
@@ -1103,19 +1104,19 @@ impl World {
         let known = self.colony_known();
         let entries = self.people.history.entries();
         for at in 0..copy.contents.len() {
-            let crate::Knowledge::History(index) = copy.contents[at] else {
-                continue;
-            };
-            let Some(entry) = entries.get(index as usize) else {
-                continue;
+            let named = match copy.contents[at] {
+                crate::Knowledge::History(index) => match entries.get(index as usize) {
+                    Some(entry) => entry.what.subjects(),
+                    None => continue,
+                },
+                crate::Knowledge::Own(fact) => fact.subjects(),
+                _ => continue,
             };
             let mut rng = Rng::mixed(self.tick ^ u64::from(id) << 20 ^ at as u64 ^ COPY_SALT);
             if rng.next_u64() % 1000 >= chance {
                 continue;
             }
-            let subjects: Vec<Subject> = entry
-                .what
-                .subjects()
+            let subjects: Vec<Subject> = named
                 .into_iter()
                 .filter(|s| {
                     matches!(

@@ -78,6 +78,9 @@ impl Known {
             match what {
                 Knowledge::History(i) => self.learn_entry(names, i as usize, &book.swaps(at)),
                 Knowledge::Map(town) => self.learn_town(names, town),
+                Knowledge::Own(fact) => {
+                    self.learn_subjects(names, fact.subjects(), &book.swaps(at));
+                }
                 Knowledge::Lore(_) | Knowledge::Belief(_) | Knowledge::Arcane(_) => {}
             }
         }
@@ -118,7 +121,16 @@ impl Known {
         let Some(entry) = names.people.history.entries().get(index) else {
             return;
         };
-        for subject in entry.what.subjects() {
+        self.learn_subjects(names, entry.what.subjects(), swaps);
+    }
+
+    fn learn_subjects(
+        &mut self,
+        names: &Names,
+        subjects: Vec<Subject>,
+        swaps: &[(Subject, Subject)],
+    ) {
+        for subject in subjects {
             let told = swaps
                 .iter()
                 .find(|(was, _)| *was == subject)

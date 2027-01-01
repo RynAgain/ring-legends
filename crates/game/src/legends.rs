@@ -821,6 +821,8 @@ fn book_head(names: &Names, known: &Known, id: u32) -> Vec<Row> {
     if b.destroyed {
         rows.push(vec![plain("Destroyed.")]);
     }
+    let told = sim::own_words(names, b);
+    rows.extend(told.into_iter().map(|(_, l)| seg_row(l, Group::Other)));
     let entries = names.people.history.entries();
     for what in &b.contents {
         if let sim::Knowledge::History(i) = *what
