@@ -557,6 +557,7 @@ fn warehouse_page(world: &World, view: &View, id: sim::ZoneId) -> Vec<PanelLine>
     vec![
         (None, "Warehouse".to_string()),
         (None, format!("Holds {held} of {whole}")),
+        value_line(world, zone),
         edit(WarehouseEdit::Filter, format!("Takes: {filter}")),
         edit(
             WarehouseEdit::Priority,
@@ -1387,6 +1388,12 @@ fn need_lines(world: &World, zone: sim::ZoneId) -> Vec<PanelLine> {
         .collect()
 }
 
+/// What a room is worth, in a word.
+fn value_line(world: &World, room: &sim::Zone) -> PanelLine {
+    let worth = sim::Worth::of(world.room_value(room));
+    (None, format!("Room value: {}", worth.word()))
+}
+
 /// A room with no page of its own: its kind, size and what it lacks.
 fn zone_page(world: &World, zone: sim::ZoneId) -> Vec<PanelLine> {
     let Some(room) = world.zones().get(zone) else {
@@ -1394,6 +1401,9 @@ fn zone_page(world: &World, zone: sim::ZoneId) -> Vec<PanelLine> {
     };
     let mut lines = vec![(None, capital(hud::room_word(room.kind)))];
     lines.push((None, format!("{} tiles", room.area.positions().count())));
+    if room.kind != ZoneKind::Pasture {
+        lines.push(value_line(world, room));
+    }
     let beds = world.beds_in(room.area);
     if beds > 0 {
         lines.push((None, format!("Beds: {beds}")));
@@ -1446,7 +1456,7 @@ fn bedroom_page(world: &World, zone: sim::ZoneId) -> Vec<PanelLine> {
     };
     let office = room.kind == ZoneKind::Office;
     let title = if office { "Office" } else { "Bedroom" };
-    let mut lines = vec![(None, title.to_string())];
+    let mut lines = vec![(None, title.to_string()), value_line(world, room)];
     lines.extend(need_lines(world, zone));
     lines.extend(make_row(world, zone));
     match room.owner {
@@ -1495,6 +1505,7 @@ fn library_page(world: &World, zone: sim::ZoneId) -> Vec<PanelLine> {
     let mut lines = vec![
         (None, "Library".to_string()),
         (None, format!("Value: {}", world.library_value(zone))),
+        value_line(world, room),
     ];
     let mut books: Vec<sim::BookId> = room
         .area
@@ -1726,6 +1737,77 @@ mod wait_tests {
         });
         w.apply_pending();
         assert_eq!(status_text(&w, at), "Waiting: nobody qualifies");
+    }
+}
+
+#[cfg(test)]
+mod value_tests {
+    use super::*;
+    use sim::{Area, Command, Likeness, Map, Shape, Tile, material};
+
+    #[test]
+    fn every_kind_of_room_says_its_value_by_the_one_measure() {
+        let view = crate::tests::test_view();
+        for kind in [
+            ZoneKind::Bedroom,
+            ZoneKind::Office,
+            ZoneKind::Dormitory,
+            ZoneKind::Hospital,
+            ZoneKind::Pasture,
+            ZoneKind::Temple,
+            ZoneKind::Tavern,
+            ZoneKind::Jail,
+            ZoneKind::Guildhall,
+            ZoneKind::Library,
+            ZoneKind::Vault,
+            ZoneKind::Tomb,
+            ZoneKind::Armory,
+            ZoneKind::Barracks,
+            ZoneKind::ArcheryRange,
+            ZoneKind::Warehouse,
+            ZoneKind::ThroneRoom,
+        ] {
+            let mut w = World::new(Map::new(
+                1,
+                1,
+                1,
+                Tile::new(material::STONE, Shape::Floor).with_revealed(true),
+            ));
+            w.submit(Command::SetZone {
+                area: Area::new(Pos::new(2, 2, 1), Pos::new(6, 6, 1)),
+                zone: Some(kind),
+            });
+            w.apply_pending();
+            let (zone, _) = w.zones().iter().next().expect("a zone");
+            let page = match kind {
+                ZoneKind::Bedroom | ZoneKind::Office => hud::SitePage::Bedroom(zone),
+                ZoneKind::Warehouse => hud::SitePage::Warehouse(zone),
+                ZoneKind::Library => hud::SitePage::Library(zone),
+                _ => hud::SitePage::Zone(zone),
+            };
+            let said = |w: &World| -> Vec<String> {
+                let lines = site_page_lines(w, &view, page).into_iter();
+                lines
+                    .map(|(_, l)| l)
+                    .filter(|l| l.starts_with("Room value"))
+                    .collect()
+            };
+            if kind == ZoneKind::Pasture {
+                assert!(said(&w).is_empty());
+                continue;
+            }
+            assert_eq!(said(&w), ["Room value: plain"], "{kind:?}");
+            let shows = Likeness::Beast(sim::BeastKind::Roc);
+            for (n, word) in [(2, "fine"), (6, "grand"), (14, "splendid")] {
+                for i in 0..n {
+                    let at = Pos::new(2 + i % 5, 2 + i / 5, 1);
+                    if w.statue_at(at).is_none() {
+                        w.put_statue_for_tests(at, material::SYLUVEL, shows, 2);
+                    }
+                }
+                assert_eq!(said(&w), [format!("Room value: {word}")], "{kind:?}");
+            }
+        }
     }
 }
 
