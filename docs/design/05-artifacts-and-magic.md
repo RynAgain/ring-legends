@@ -140,7 +140,14 @@ The heir takes the ring the same day the ruler dies, and a holder who died this 
 
 ### Lesser rings of the elements
 
-There are four lesser rings, fire, water, earth and air. Each is given to an elven prince or princess (a grown elf child of a living elven ruler) and passes to the holder's eldest living child when the holder dies; with no living child it is written lost and given to another prince or princess (`lesser.rs`, run with the succession). Giving, passing and losing are in the history (`LesserRingGiven`, `LesserRingPassed`, `LesserRingLost`). Each ring has two traits rolled once, from the world seed and the element, out of the twelve artifact traits at tier 3; the roll is stored in `Register.lesser_magic`, fixed for life and passes unchanged to heirs. The traits are shown on the "given" history line. A holder who is, or joins as, a colonist carries the ring in: it becomes a gold magic ring item in the colony with the stored `Magic` unchanged (`holder_brings_lesser_rings` in `ring_world.rs`, called whenever a person becomes a citizen, the one route the First Star's founder uses; the ring has no place where it lies lost, so there is no squad route). `Register.lesser_colony` records it and `LesserRingArrived` writes it in the history. While the colony has it, the ring is neither passed to an heir nor given to a prince again. Its traits are those of any magic item (see Forging magic items); they are not themed by element, and they work once a citizen wears it.
+The rings of the elements are a list that grows (`Register.rings`, `lesser.rs`, run with the succession). Each is of fire, water, earth or air, holds two of the twelve artifact traits at tier 3 rolled when it is made, and has no name of its own: "the ring of fire made for X".
+
+- **Made** for every living child, elf or half-elf, of a living ruler of an elven realm: at birth, or, for children born before, in the year the parent is crowned. A child's ring is kept for them; it wakes (can be brought and worn) once they are grown.
+- **Handed down** by one rule (`inherit.rs`, meant for thrones too): the eldest child who holds no ring; else brothers and sisters, their children, parents, cousins; else, after 10 years, an elven orphan is adopted, or, with none, another elf's house is raised to nobility.
+- **Looted** in battle: a holder who falls on the losing side loses the ring to the winners' ruler at even odds (`LOOT_ODDS`), and the realm may win it back the same way. The First Star goes by the same rule.
+- **In the colony**: a grown holder who joins brings it as a gold magic ring item; a child born or living there brings theirs when they come of age. Death, thieves and trade then treat it as any magic ring; history leaves it where it is.
+
+Every ring has a legends page with its history, linked from its holder's page. Saves of version 102 and older had four single rings; they load as the first rings of the list. Living children of elven rulers without one get theirs at the next pass.
 
 ### Keepers
 

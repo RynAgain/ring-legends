@@ -97,3 +97,22 @@ While an elven ruler holds the First Star, full elves no longer fall ill (they a
 
 Elves gain about 6% and crowd nobody out. Every world's history is redrawn by the change, so the other rows move by chance as well.
 
+
+On 30 other seeds (101 to 130) goblins are 7436 without the blessing and 7475 with it, so the goblin rise above is chance.
+
+## The rings of the elements (issue 237)
+
+Same 30 seeds and settings. People alive at year 250:
+
+| folk | before | after |
+|------|--------|-------|
+| Men | 15250 | 15342 |
+| Elves | 13097 | 13023 |
+| Half-elves | 2182 | 2160 |
+| Dwarves | 9300 | 9286 |
+| Orcs | 9909 | 9836 |
+| Goblins | 9603 | 9412 |
+| Wildbloods | 9039 | 9087 |
+| Worlds with the blessing unbroken | 30 of 30 | 27 of 30 |
+
+Rings, all 30 worlds together: 154 made, 152 held at year 250, 2 without an heir, 30 handed down, 1 taken up by an adopted orphan, 9 looted in battle (chance 0.5), none won back. The First Star was looted 4 times, which ended the blessing in 3 worlds; it came back in 1. A party of 7 drawn for a colony carries a ring 2 times in 100, and never more than 2.
