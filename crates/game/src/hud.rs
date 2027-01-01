@@ -151,14 +151,18 @@ pub(crate) fn book_text(world: &World, id: sim::BookId) -> String {
     )
 }
 
-pub(crate) fn item_text(world: &World, item: &sim::Item) -> String {
+pub(crate) fn item_text(world: &World, id: sim::ItemId) -> String {
+    let Some(item) = world.items().get(id) else {
+        return String::new();
+    };
     match item.book {
         Some(book) => book_text(world, book),
         None if item.kind == sim::ItemKind::Ring => "The One".to_string(),
         None => format!(
-            "{} {}",
+            "{} {}{}",
             crate::names::quality_name(item.quality),
-            crate::names::made_item(item.material, item.kind)
+            crate::names::made_item(item.material, item.kind),
+            crate::names::set_with(world.gem_in(id))
         ),
     }
 }
@@ -870,20 +874,19 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
         .items_at(p)
         .iter()
         .filter_map(|&id| Some((id, world.items().get(id)?)))
-        .map(|(id, i)| match i.book {
-            Some(book) => book_text(world, book),
-            None if i.kind == ItemKind::Ring => "The One".to_string(),
-            None => format!(
-                "{} {}{}{}",
-                quality_name(i.quality),
-                made_item(i.material, i.kind),
-                i.magic
-                    .map_or(String::new(), |m| format!(" ({})", m.describe())),
-                match world.statue(id) {
-                    Some(statue) => format!(" ({})", statue.line),
-                    None => (world.artifact_text(id)).map_or(String::new(), |t| format!(" [{t}]")),
+        .map(|(id, i)| {
+            let mut text = item_text(world, id);
+            if i.book.is_none() && i.kind != ItemKind::Ring {
+                if let Some(magic) = i.magic {
+                    text += &format!(" ({})", magic.describe());
                 }
-            ),
+                if let Some(statue) = world.statue(id) {
+                    text += &format!(" ({})", statue.line);
+                } else if let Some(artifact) = world.artifact_text(id) {
+                    text += &format!(" [{artifact}]");
+                }
+            }
+            text
         })
         .collect();
     if !items.is_empty() {
@@ -910,9 +913,10 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
                 .and_then(|&id| world.items().get(id))
                 .map_or(String::new(), |i| {
                     format!(
-                        " ({} {})",
+                        " ({} {}){}",
                         quality_name(i.quality),
-                        render::made_of(i.material)
+                        render::made_of(i.material),
+                        crate::names::set_with(world.gem_at(p))
                     )
                 });
             s += &format!(", {}{made}", piece_name(Piece::Furniture(piece)));

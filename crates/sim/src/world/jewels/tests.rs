@@ -305,3 +305,193 @@ fn jewellery_is_worth_its_bars_and_the_hand() {
         }
     }
 }
+
+fn recipe_to_set(kind: ItemKind) -> u8 {
+    let recipes = WorkshopKind::Jeweler.recipes();
+    let set = recipes
+        .iter()
+        .position(|r| r.product == crate::Product::Set(kind));
+    set.expect("a gem goes in it") as u8
+}
+
+#[test]
+fn a_gem_is_set_in_each_kind_of_thing_and_adds_its_worth() {
+    let gem = m::cut_of(m::RUBY, 1);
+    let recipes = WorkshopKind::Jeweler.recipes();
+    let kinds = recipes.iter().filter_map(|r| match r.product {
+        crate::Product::Set(kind) => Some(kind),
+        _ => None,
+    });
+    for kind in kinds {
+        let mut w = testkit::hall();
+        let bench = jeweler(&mut w);
+        testkit::citizen(&mut w, 9, 5);
+        let it = lay(&mut w, kind, m::SILVER, at(5, 4));
+        let plain = w.item_worth(it);
+        let before = w.wealth();
+        w.drop_goods(at(4, 3), gem, 1);
+        w.queue_add(bench, recipe_to_set(kind), 1);
+        while w.gem_in(it).is_none() {
+            w.step();
+            w.check_invariants().expect("holds");
+            assert!(w.tick < 4000, "no gem in the {kind:?}");
+        }
+        assert_eq!(w.gem_in(it), Some(gem));
+        assert_eq!(
+            w.item_worth(it),
+            plain + unit_value(gem) * SET_PERCENT / 100
+        );
+        // The gem was worth its own price before.
+        let more = unit_value(gem) * (SET_PERCENT - 100) / 100;
+        assert_eq!(w.wealth(), before + unit_value(gem) + more, "{kind:?}");
+        let sources: u64 = w.wealth_sources().iter().map(|s| s.1).sum();
+        assert_eq!(sources, w.wealth());
+        assert_eq!(w.stock(m::CUT_GEM), 0);
+        assert!(
+            w.item_at.values().flatten().any(|&i| i == it),
+            "it lies free"
+        );
+    }
+}
+
+#[test]
+fn a_gem_goes_only_in_a_thing_without_one_and_never_in_magic_or_an_artifact() {
+    let mut w = testkit::hall();
+    let bench = jeweler(&mut w);
+    testkit::citizen(&mut w, 9, 5);
+    let chair = lay(&mut w, ItemKind::Chair, m::WOOD, at(5, 4));
+    w.jewels.set.insert(chair, m::cut_of(m::RUBY, 0));
+    let magic = crate::world::charms::kit::magic_of(crate::TraitEffect::Mood, 2);
+    let sword = lay(&mut w, ItemKind::Sword, m::STEEL_BAR, at(6, 4));
+    w.items.get_mut(sword).unwrap().magic = Some(magic);
+    w.drop_goods(at(4, 3), m::cut_of(m::DIAMOND, 0), 2);
+    for kind in [ItemKind::Chair, ItemKind::Sword] {
+        let n = recipe_to_set(kind);
+        w.queue_add(bench, n, 1);
+        assert_eq!(w.line_wait(bench, n), Some(crate::Wait::NoItem(kind)));
+    }
+    for _ in 0..800 {
+        w.step();
+    }
+    assert_eq!(w.gem_in(chair), Some(m::cut_of(m::RUBY, 0)));
+    assert_eq!(w.gem_in(sword), None);
+    // One gem is at most brought to the bench, where it waits for a chair.
+    let held = u32::from(w.workshops[&bench].held);
+    assert_eq!(w.stock(m::CUT_GEM) + held, 2);
+    let other = lay(&mut w, ItemKind::Chair, m::WOOD, at(5, 5));
+    for _ in 0..2000 {
+        w.step();
+    }
+    assert!(w.gem_in(other).is_some());
+}
+
+#[test]
+fn a_keep_of_gem_set_chairs_is_met_by_them_alone() {
+    let mut w = testkit::hall();
+    let bench = jeweler(&mut w);
+    testkit::citizen(&mut w, 9, 5);
+    for x in 3..7 {
+        lay(&mut w, ItemKind::Chair, m::WOOD, at(x, 4));
+    }
+    w.drop_goods(at(4, 3), m::cut_of(m::GARNET, 0), 4);
+    w.keep_set(bench, recipe_to_set(ItemKind::Chair), 2);
+    for _ in 0..3000 {
+        w.step();
+    }
+    assert_eq!(w.jewels.set.len(), 2);
+    assert_eq!(w.stock(m::CUT_GEM), 2);
+}
+
+#[test]
+fn a_gem_stays_in_a_sword_taken_up_and_put_down() {
+    let mut w = testkit::hostile_colony(0, 3);
+    let cid = w
+        .citizens
+        .iter()
+        .find(|(_, c)| c.person.is_some())
+        .unwrap()
+        .0;
+    let p = w.citizens.get(cid).unwrap().pos;
+    let sword = lay(&mut w, ItemKind::Sword, m::STEEL_BAR, p);
+    let gem = m::cut_of(m::SAPPHIRE, 2);
+    w.jewels.set.insert(sword, gem);
+    w.citizens.get_mut(cid).unwrap().arms.duty =
+        Some(crate::world::squads::Duty::Fetch { item: sword, at: p });
+    w.work_duty(cid);
+    assert!(!w.items.contains(sword));
+    assert_eq!(w.gem_in_gear(cid, ItemKind::Sword), Some(gem));
+    assert!(w.jewels.set.is_empty());
+    w.prune_gems();
+    w.shed(cid, |_| false);
+    assert_eq!(w.gem_in_gear(cid, ItemKind::Sword), None);
+    let (&item, &kept) = w.jewels.set.iter().next().expect("in the sword again");
+    assert_eq!(
+        (w.items.get(item).unwrap().kind, kept),
+        (ItemKind::Sword, gem)
+    );
+    w.items.remove(item);
+    w.prune_gems();
+    assert!(w.jewels.set.is_empty());
+}
+
+#[test]
+fn a_gem_in_furniture_makes_the_room_finer_and_in_a_ring_the_wearer_gladder() {
+    let mut w = testkit::hall();
+    let gem = m::cut_of(m::RUBY, 0);
+    let chair = lay(&mut w, ItemKind::Chair, m::WOOD, at(5, 4));
+    w.lift_item(chair);
+    w.furniture.insert(at(5, 4), Furniture::Chair);
+    w.placed.insert(at(5, 4), chair);
+    w.submit(Command::SetZone {
+        zone: Some(crate::ZoneKind::Tavern),
+        area: crate::Area::new(at(4, 3), at(7, 6)),
+    });
+    w.apply_pending();
+    let value = |w: &World| w.room_value(w.zones.iter().next().unwrap().1);
+    let bare = value(&w);
+    w.jewels.set.insert(chair, gem);
+    assert_eq!(value(&w), bare + ROOM_GEM);
+    assert_eq!(w.gem_at(at(5, 4)), Some(gem));
+    let cid = testkit::citizen(&mut w, 3, 3);
+    let ring = lay(&mut w, ItemKind::PlainRing, m::GOLD, at(3, 3));
+    w.wear_jewel(cid, ring);
+    assert_eq!(w.jewel_joy(cid), 1);
+    w.jewels.set.insert(ring, gem);
+    assert_eq!(w.jewel_joy(cid), 2);
+    let back = World::load_bytes(&w.save_bytes()).expect("loads");
+    assert_eq!(back.state_hash(), w.state_hash());
+    assert_eq!(back.gem_in(ring), Some(gem));
+}
+
+#[test]
+fn a_gem_in_a_statue_counts_in_its_room_and_changes_nothing_it_shows() {
+    use crate::{Folk, Likeness, Pose};
+    let mut w = testkit::hall();
+    let shows = Likeness::Person(Folk::Elf, Pose::Leading);
+    w.put_statue_for_tests(at(5, 4), m::MARBLE, shows, 5);
+    w.submit(Command::SetZone {
+        zone: Some(crate::ZoneKind::Tavern),
+        area: crate::Area::new(at(4, 3), at(7, 6)),
+    });
+    w.apply_pending();
+    let value = |w: &World| w.room_value(w.zones.iter().next().unwrap().1);
+    let (bare, statue) = (value(&w), w.placed[&at(5, 4)]);
+    let line = w.statue(statue).unwrap().line.clone();
+    w.jewels.set.insert(statue, m::cut_of(m::RUBY, 0));
+    assert_eq!(value(&w), bare + ROOM_GEM);
+    let back = World::load_bytes(&w.save_bytes()).expect("loads");
+    assert_eq!(back.statue(statue).unwrap().line, line);
+    assert_eq!(back.gem_at(at(5, 4)), Some(m::cut_of(m::RUBY, 0)));
+}
+
+#[test]
+fn a_box_in_a_store_takes_jewellery_and_loose_gems() {
+    use crate::StoreBin;
+    for kind in [ItemKind::PlainRing, ItemKind::PlainAmulet, ItemKind::Crown] {
+        assert_eq!(StoreBin::for_item(kind), Some(StoreBin::Box), "{kind:?}");
+    }
+    let cut = material::cut_of(material::RUBY, 1);
+    for gem in [material::RUBY, cut] {
+        assert_eq!(StoreBin::for_goods(gem), StoreBin::Box);
+    }
+}

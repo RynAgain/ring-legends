@@ -3,6 +3,7 @@
 
 use super::bag::Load;
 use super::craft::{Craft, Product, Workshop, woody};
+use super::items::takes_gem;
 use super::{CitizenId, ItemKind, World};
 use crate::{MaterialId, Pos, material};
 
@@ -15,6 +16,8 @@ pub enum Lack {
     Kinds(u8),
     /// An empty barrel.
     Barrel,
+    /// The item to set a gem in.
+    Item(ItemKind),
     /// Magma and water beside the bench.
     Cast,
     Arcane,
@@ -121,16 +124,20 @@ impl World {
             goods.rotate_left(turn);
             let take = fill(&mut filled, &mut goods);
             if filled.supplied() {
-                let brews = matches!(made.product, Product::Brew { .. });
-                let barrel = (brews && (!same || shop.barrel.is_none()))
-                    .then(|| {
-                        let empty = |load| {
-                            matches!(load, Load::Item(i) if self.items.get(i)
-                                .is_some_and(|i| i.kind == ItemKind::Barrel && i.brew == 0))
+                let brings = made.brings().filter(|_| !same || shop.barrel.is_none());
+                let barrel = brings
+                    .map(|kind| {
+                        let fits = |load| {
+                            matches!(load, Load::Item(id) if self.items.get(id).is_some_and(|i| {
+                                i.kind == kind && i.brew == 0 && takes_gem(&self.jewels, id, i)
+                            }))
                         };
-                        slots().find(|&(_, load)| empty(load)).map(|(n, _)| n)
+                        let found = slots().find(|&(_, load)| fits(load)).map(|(n, _)| n);
+                        found.ok_or(match kind {
+                            ItemKind::Barrel => Lack::Barrel,
+                            kind => Lack::Item(kind),
+                        })
                     })
-                    .map(|found| found.ok_or(Lack::Barrel))
                     .transpose()?;
                 return Ok(Batch {
                     fresh,
@@ -195,7 +202,7 @@ impl World {
         if let Some(n) = batch.barrel {
             let slot = self.bag.as_mut().expect("has slots").slots[n].take();
             let Some(Load::Item(id)) = slot else {
-                unreachable!("a barrel");
+                unreachable!("an item");
             };
             let item = self.items.get_mut(id).expect("live");
             (item.at, item.carrier) = (bench, None);

@@ -386,7 +386,8 @@ fn clothes(rng: &mut Rng, who: &Who, look: &CitizenLook) -> String {
         (k.jewels.ring, "ring"),
     ] {
         if let Some(j) = jewel {
-            worn.push(a_or_an(&format!("{} {name}", render::made_of(j.metal))));
+            let piece = a_or_an(&format!("{} {name}", render::made_of(j.metal)));
+            worn.push(piece + &crate::names::set_with(j.gem));
         }
     }
     let l = &look.looks;

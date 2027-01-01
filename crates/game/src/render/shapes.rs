@@ -49,6 +49,8 @@ pub struct Part {
     pub y: u8,
     /// 0 east, 1 west, 2 south, 3 north, for pieces that turn.
     pub facing: u8,
+    /// The cut gem set in it.
+    pub gem: Option<MaterialId>,
 }
 
 impl Part {
@@ -70,6 +72,7 @@ impl Part {
                     x,
                     y,
                     facing,
+                    gem: None,
                 },
             )
         })
@@ -78,6 +81,9 @@ impl Part {
     /// The boxes of the whole, `None` for a piece with no shape of its own.
     pub fn cubes(self) -> Option<Vec<Cube>> {
         let mut cubes = cubes(self.whole)?;
+        if let (Some(gem), Some(at)) = (self.gem, gem_spot(self.whole)) {
+            set_gem(&mut cubes, gem, at);
+        }
         let (wide, deep) = size(self.whole);
         for c in &mut cubes {
             *c = match self.facing {
@@ -102,6 +108,7 @@ impl Part {
             x,
             y,
             facing,
+            gem: None,
         })
     }
 
@@ -119,6 +126,7 @@ impl Part {
             x: 0,
             y: 0,
             facing: 0,
+            gem: item.gem,
         })
     }
 
@@ -129,6 +137,7 @@ impl Part {
             x: 0,
             y: 0,
             facing: 0,
+            gem: None,
         }
     }
 
@@ -138,6 +147,7 @@ impl Part {
             x: 0,
             y: 0,
             facing: 0,
+            gem: None,
         }
     }
 
@@ -241,6 +251,8 @@ pub enum Stuff {
     Ruby,
     Sapphire,
     Diamond,
+    /// A cut gem, dyed by its own colour.
+    Gem,
 }
 
 /// A box: its near and far corners, in units from the north west corner of
@@ -330,6 +342,7 @@ impl Stuff {
                     | Stuff::Pole
                     | Stuff::PoleEnd
                     | Stuff::Wet
+                    | Stuff::Gem
             )
     }
 
@@ -484,6 +497,10 @@ impl Stuff {
                 };
                 scale(base, [1.35, 1.0, 0.72, 1.0][((u + v) / 2 % 4) as usize])
             }
+            Stuff::Gem => scale(
+                super::pixel::goods_color(made),
+                [1.35, 1.0, 0.72, 1.0][((u + v) / 2 % 4) as usize],
+            ),
             Stuff::Green => coarse([104, 156, 70], 0.18),
             Stuff::Grain => fine([226, 202, 130], 0.12),
             Stuff::Earth => coarse([96, 74, 54], 0.22),
@@ -661,6 +678,58 @@ fn cubes(thing: Thing) -> Option<Vec<Cube>> {
         Thing::LaidStatue => statues::lying(&mut kit),
     }
     Some(kit.0)
+}
+
+/// A gem on a plinth whose front is at `y`.
+fn plinth_gem(y: f32) -> [[Span; 3]; 2] {
+    [
+        [(12.2, 19.8), (y - 1.0, y + 1.2), (0.3, 6.4)],
+        [(13.6, 18.4), (y - 0.6, y + 2.2), (1.3, 6.9)],
+    ]
+}
+
+/// The brass mount of a gem on a piece and the gem in it, each across, deep
+/// and high: through the back of a chair, on the board of a bed, on a lid.
+fn gem_spot(whole: Thing) -> Option<[[Span; 3]; 2]> {
+    Some(match whole {
+        Thing::Piece(Furniture::Chair) => [
+            [(12.4, 19.6), (6.6, 10.4), (18.8, 26.2)],
+            [(13.7, 18.3), (6.0, 11.4), (20.1, 24.9)],
+        ],
+        Thing::Piece(Furniture::Table) => [
+            [(12.6, 19.4), (23.1, 29.9), (14.8, 15.8)],
+            [(13.9, 18.1), (24.4, 28.6), (15.8, 17.4)],
+        ],
+        Thing::Piece(Furniture::Bed) => [
+            [(12.0, 20.0), (2.0, 3.8), (12.9, 19.6)],
+            [(13.5, 18.5), (2.2, 5.0), (14.1, 18.8)],
+        ],
+        Thing::Piece(Furniture::Coffin) => [
+            [(20.9, 25.9), (6.9, 13.1), (10.0, 10.9)],
+            [(21.5, 25.3), (7.9, 12.1), (10.9, 12.7)],
+        ],
+        Thing::Coffin => [
+            [(12.5, 19.5), (7.0, 12.4), (13.5, 14.5)],
+            [(13.9, 18.1), (7.8, 11.6), (14.5, 16.3)],
+        ],
+        // On the front of the plinth, which lies upward when the statue does.
+        Thing::Statue(sim::Likeness::Fight(..)) => plinth_gem(26.5),
+        Thing::Statue(_) | Thing::Piece(Furniture::Statue) => plinth_gem(25.5),
+        Thing::LaidStatue => [
+            [(12.4, 19.6), (25.0, 29.2), (7.0, 7.9)],
+            [(13.7, 18.3), (25.7, 28.5), (7.9, 9.5)],
+        ],
+        _ => return None,
+    })
+}
+
+fn set_gem(cubes: &mut Vec<Cube>, gem: MaterialId, [mount, stone]: [[Span; 3]; 2]) {
+    let mut k = Kit(std::mem::take(cubes));
+    for (stuff, [x, y, h]) in [(Stuff::Brass, mount), (Stuff::Gem, stone)] {
+        k.cube(stuff, x, y, h);
+    }
+    k.of(Some(gem));
+    *cubes = k.0;
 }
 
 /// Every bench keeps the middle of its work tile low, for whoever works
@@ -1973,6 +2042,7 @@ mod tests {
             quality: sim::Quality::Plain,
             below: [None; 2],
             more: false,
+            gem: None,
         }
     }
 
@@ -2135,6 +2205,44 @@ mod tests {
                     assert!(y.0 >= 0.0 && y.1 <= deep, "{whole:?} {c:?}");
                     assert!(h.0 >= 0.0 && h.1 <= TALL, "{whole:?} {c:?}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn a_gem_shows_on_each_piece_and_stays_over_its_floor() {
+        use Furniture::{Bed, Chair, Coffin, Table};
+        let pieces = [Bed, Chair, Coffin, Table].map(Thing::Piece);
+        let others = [Thing::Coffin, Thing::LaidStatue];
+        let all = pieces.into_iter().chain(others).chain(every_statue());
+        for whole in all {
+            let turns = if matches!(whole, Thing::Statue(_)) {
+                1
+            } else {
+                4
+            };
+            for facing in 0..turns {
+                let bare = Part {
+                    facing,
+                    ..parts(whole)[0]
+                };
+                let set = Part {
+                    gem: Some(material::cut_of(material::RUBY, 1)),
+                    ..bare
+                };
+                for c in set.cubes().unwrap() {
+                    let most = [UNIT, UNIT, TALL];
+                    let inside = (0..3).all(|k| c.lo[k] >= 0.0 && c.hi[k] <= most[k]);
+                    assert!(inside, "{whole:?} {c:?}");
+                }
+                let drawn = |p| from_above(p, material::WOOD).unwrap();
+                assert!(drawn(set) != drawn(bare), "{whole:?} from above");
+                let other = Part {
+                    gem: Some(material::cut_of(material::SAPPHIRE, 1)),
+                    ..bare
+                };
+                assert!(drawn(set) != drawn(other), "{whole:?} by its gem");
+                assert!(corner(set, 0) != corner(bare, 0), "{whole:?} in iso");
             }
         }
     }

@@ -8,7 +8,8 @@ use crate::{FLAT_DEPTH, SURFACE, Sim};
 use bevy::camera::RenderTarget;
 use bevy::prelude::*;
 use sim::{
-    Area, Command, Furniture, ItemKind, MaterialId, Pos, Shape, Tile, WorkshopKind, World, material,
+    Area, BeastKind, Command, Folk, Furniture, ItemKind, Likeness, MaterialId, Pos, Pose, Quality,
+    Shape, Tile, WorkshopKind, World, material,
 };
 
 const Z: i32 = SURFACE - 3;
@@ -31,7 +32,9 @@ fn add(world: &mut World, at: Pos, material: MaterialId, amount: u16) {
 /// workshop, and people who carry gems to the stores on the right. To the
 /// right of the coins lie rings, amulets and crowns in three metals with
 /// the magic ones in the row below, and below that stand three who wear
-/// them, the last a noble.
+/// them, the last a noble. Two columns further right the same things lie
+/// with gems in them, and chairs, tables, beds and coffins stand plain and
+/// with a gem.
 pub(crate) fn hall() -> Sim {
     let mut map = sim::Map::layered(4, 4, FLAT_DEPTH, SURFACE, &mut sim::Rng::new(3));
     for p in Area::new(at(29, 9), at(51, 27)).positions() {
@@ -45,6 +48,8 @@ pub(crate) fn hall() -> Sim {
         map.set(p, floor);
     }
     let mut world = World::new(map);
+    statues(&mut world);
+    // Statues show the past, and these people's has no map to go with it.
     world.set_people(sim::Register::every_folk_for_tests(7));
     world.set_migration(false);
     world.submit(Command::SpawnCitizen { at: at(38, 22) });
@@ -123,6 +128,51 @@ fn jewellery(world: &mut World) {
             world.lay_item_for_tests(kind, metal, at(45 + i as i32, 11 + j as i32));
         }
     }
+    for (x, metal, gem) in [
+        (48, material::GOLD, material::RUBY),
+        (49, material::SILVER, material::SAPPHIRE),
+    ] {
+        for (j, kind) in kinds.into_iter().enumerate() {
+            let item = world.lay_item_for_tests(kind, metal, at(x, 11 + j as i32));
+            world.set_gem_for_tests(item, material::cut_of(gem, 2), Quality::Plain);
+        }
+    }
+    let things = [
+        (ItemKind::Chair, material::WOOD),
+        (ItemKind::Table, material::WOOD),
+        (ItemKind::Bed, material::WOOD),
+        (ItemKind::Coffin, material::WOOD),
+        (ItemKind::Sword, material::STEEL_BAR),
+        (ItemKind::Hammer, material::STEEL_BAR),
+        (ItemKind::Spear, material::STEEL_BAR),
+        (ItemKind::Shield, material::STEEL_BAR),
+        (ItemKind::Helm, material::STEEL_BAR),
+    ];
+    for (i, (kind, made)) in things.into_iter().enumerate() {
+        let x = 39 + i as i32;
+        world.lay_item_for_tests(kind, made, at(x, 23));
+        let set = world.lay_item_for_tests(kind, made, at(x, 24));
+        world.set_gem_for_tests(
+            set,
+            material::cut_of(material::GEMS[i % 5], 1),
+            Quality::Plain,
+        );
+    }
+    let pieces = [
+        Furniture::Chair,
+        Furniture::Table,
+        Furniture::Bed,
+        Furniture::Coffin,
+    ];
+    for (i, piece) in pieces.into_iter().enumerate() {
+        let x = 40 + 2 * i as i32;
+        world.submit(Command::PlaceFurniture {
+            area: Area::single(at(x, 20)),
+            furniture: piece,
+        });
+        let gem = material::cut_of(material::GEMS[4 - i], 2);
+        world.put_piece_for_tests(at(x + 1, 20), piece, material::WOOD, gem);
+    }
     let magic = sim::Magic::from_tiers([3, 3, 3], 1);
     world.lay_magic_for_tests(ItemKind::MagicRing, magic, at(45, 14));
     world.lay_magic_for_tests(ItemKind::Amulet, magic, at(46, 14));
@@ -139,11 +189,46 @@ fn jewellery(world: &mut World) {
             if n == 2 || n == i {
                 let at = world.citizens().get(citizen).expect("here").pos;
                 let item = world.lay_item_for_tests(kind, metals[(n + i) % 3], at);
+                if n == 2 {
+                    world.set_gem_for_tests(
+                        item,
+                        material::cut_of(material::GEMS[3 - i], 2),
+                        Quality::Plain,
+                    );
+                }
                 world.submit(Command::WearJewel { citizen, item });
             }
         }
         world.apply_pending();
     }
+}
+
+fn statues(world: &mut World) {
+    let king = Likeness::Person(Folk::Men, Pose::Ruling);
+    let statues = [
+        (king, material::MARBLE, Some(material::RUBY)),
+        (
+            Likeness::Beast(BeastKind::Wyrm),
+            material::GOLD,
+            Some(material::SAPPHIRE),
+        ),
+        (
+            Likeness::Fight(Folk::Dwarf, BeastKind::Giant),
+            material::SILVER,
+            Some(material::AMETHYST),
+        ),
+        (king, material::MARBLE, None),
+    ];
+    for (i, (shows, made, gem)) in statues.into_iter().enumerate() {
+        let p = at(40 + i as i32, 18);
+        world.put_statue_for_tests(p, made, shows, 2);
+        let item = world.placed_items()[&p];
+        if let Some(gem) = gem {
+            world.set_gem_for_tests(item, material::cut_of(gem, 2), Quality::Plain);
+        }
+    }
+    let item = world.lay_statue_for_tests(at(44, 18), material::STONE, king, 2);
+    world.set_gem_for_tests(item, material::cut_of(material::GARNET, 2), Quality::Plain);
 }
 
 #[test]
@@ -170,6 +255,10 @@ fn pictures_of_jewels() {
         ("flat-carried", false, at(35, 22), 0.35),
         ("flat-jewels", false, at(46, 14), 0.3),
         ("iso-jewels", true, at(46, 14), 0.3),
+        ("flat-set", false, at(43, 22), 0.35),
+        ("iso-set", true, at(43, 22), 0.35),
+        ("flat-statues", false, at(42, 18), 0.25),
+        ("iso-statues", true, at(42, 18), 0.25),
         ("iso-normal", true, at(39, 16), 1.0),
         ("iso-near", true, at(37, 13), 0.5),
         ("iso-shop", true, at(37, 18), 0.25),
@@ -205,6 +294,12 @@ fn pictures_of_jewels() {
         ("fp-side", at(41, 13), (38.0, 13.4), -0.5),
         ("fp-jewels", at(46, 16), (46.5, 13.0), -0.6),
         ("fp-worn", at(46, 20), (46.5, 17.5), -0.2),
+        ("fp-set-jewels", at(48, 15), (49.0, 12.0), -0.6),
+        ("fp-set-lying", at(41, 25), (42.0, 23.7), -0.75),
+        ("fp-set-chair", at(41, 22), (41.3, 20.5), -0.4),
+        ("fp-set-seat", at(43, 22), (41.3, 20.5), -0.35),
+        ("fp-set-coffin", at(46, 22), (46.5, 20.5), -0.55),
+        ("fp-set-statues", at(42, 20), (42.0, 18.5), -0.4),
         ("fp-shop", at(37, 20), (37.5, 18.5), -0.5),
         ("fp-carried", hauler.offset(1, 2, 0), spot(hauler), -0.25),
     ] {

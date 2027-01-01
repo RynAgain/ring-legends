@@ -119,7 +119,9 @@ impl World {
         }
         if version < JEWELS_VERSION {
             let mark = bytes.pop().expect("the debug mark");
-            assert_eq!(bytes.pop(), Some(0), "nobody wears jewellery");
+            for _ in 0..3 {
+                assert_eq!(bytes.pop(), Some(0), "no jewellery and no gem set");
+            }
             bytes.push(mark);
         }
         if version < STORES_VERSION {
@@ -260,8 +262,8 @@ impl World {
             body.to_mut().extend_from_slice(&[0, 0]);
         }
         if version < JEWELS_VERSION {
-            // Nobody wears plain jewellery.
-            body.to_mut().push(0);
+            // Nobody wears plain jewellery, and no gem is set in a thing.
+            body.to_mut().extend_from_slice(&[0, 0, 0]);
         }
         if version < STATUES_VERSION {
             // No statues.

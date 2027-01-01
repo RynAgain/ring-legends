@@ -103,7 +103,10 @@ pub enum WealthSource {
 impl World {
     /// What the item is worth to the colony.
     pub fn item_worth(&self, item: super::ItemId) -> u64 {
-        self.items.get(item).map_or(0, worth_of)
+        let gem = self
+            .gem_in(item)
+            .map_or(0, |g| unit_value(g) * super::jewels::SET_PERCENT / 100);
+        self.items.get(item).map_or(0, |i| worth_of(i) + gem)
     }
 
     /// What wealth is made of, the largest first, ones worth nothing left
@@ -125,13 +128,13 @@ impl World {
             };
             *sums.entry(source).or_default() += worth;
         }
-        for (_, i) in self.items.iter() {
+        for (id, i) in self.items.iter() {
             let source = if self.in_vault(i.at) {
                 WealthSource::Vault
             } else {
                 WealthSource::Items
             };
-            *sums.entry(source).or_default() += worth_of(i);
+            *sums.entry(source).or_default() += self.item_worth(id);
         }
         for f in self.furniture.values() {
             match f {
@@ -157,7 +160,7 @@ impl World {
             .values()
             .map(|p| u64::from(p.amount) * unit_value(p.material))
             .sum();
-        let items: u64 = self.items.iter().map(|(_, i)| worth_of(i)).sum();
+        let items: u64 = self.items.iter().map(|(id, _)| self.item_worth(id)).sum();
         let built: u64 = self
             .furniture
             .values()

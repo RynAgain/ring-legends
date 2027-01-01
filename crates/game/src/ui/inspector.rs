@@ -317,7 +317,13 @@ fn gear_tab(blocks: &mut Vec<Block>, sim: &Sim, id: CitizenId, card: &hud::Card)
         .get(id)
         .map_or(&[][..], |c| &c.arms.worn);
     if !worn.is_empty() {
-        let worn: Vec<String> = worn.iter().map(|w| made_item(w.material, w.kind)).collect();
+        let worn: Vec<String> = worn
+            .iter()
+            .map(|w| {
+                let gem = sim.world.gem_in_gear(id, w.kind);
+                made_item(w.material, w.kind) + &set_with(gem)
+            })
+            .collect();
         notes(blocks, &format!("Armed: {}", worn.join(", ")), Tone::Normal);
     }
     notes_of(
@@ -353,10 +359,10 @@ fn jewel_rows(blocks: &mut Vec<Block>, world: &World, id: CitizenId) {
     let Some(c) = world.citizens().get(id) else {
         return;
     };
-    let name = |item| world.items().get(item).map(|i| hud::item_text(world, i));
-    let worn = world.jewels_of(id).iter().filter_map(|&item| {
-        let label = format!("Take off {}", name(item)?);
-        Some((Action::TakeOffJewel(id, item), label))
+    let name = |item| hud::item_text(world, item);
+    let worn = world.jewels_of(id).iter().map(|&item| {
+        let label = format!("Take off {}", name(item));
+        (Action::TakeOffJewel(id, item), label)
     });
     let mut free: Vec<_> = world
         .items()
@@ -365,9 +371,9 @@ fn jewel_rows(blocks: &mut Vec<Block>, world: &World, id: CitizenId) {
         .map(|(item, i)| (away(i.at, c.pos), item))
         .collect();
     free.sort_by_key(|&(d, _)| d);
-    let free = free.into_iter().take(WEAR_LISTED).filter_map(|(_, item)| {
-        let label = format!("Wear {}", name(item)?);
-        Some((Action::WearJewel(id, item), label))
+    let free = free.into_iter().take(WEAR_LISTED).map(|(_, item)| {
+        let label = format!("Wear {}", name(item));
+        (Action::WearJewel(id, item), label)
     });
     let rows: Vec<_> = worn.chain(free).collect();
     if !rows.is_empty() {

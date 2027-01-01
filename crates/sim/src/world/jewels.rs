@@ -9,12 +9,18 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use super::{CitizenId, Fnv, ItemId, ItemKind, World};
-use crate::{LifeStage, MaterialId, Pos, Quality, Rng, material, skills::shift_roll};
+use crate::{LifeStage, MaterialId, PersonId, Pos, Quality, Rng, material, skills::shift_roll};
 
 /// Mood from each piece worn, and the most all of them give.
 const JOY_PER_PIECE: i8 = 1;
 const JOY_MOST: i8 = 3;
 
+/// Ticks to set a gem in something.
+pub const SET_TICKS: u32 = 100;
+/// What a gem adds to the worth of what it is set in, in percent of its own.
+pub const SET_PERCENT: u64 = 150;
+/// What a thing with a gem in it adds to a room.
+pub(super) const ROOM_GEM: u32 = 2;
 /// Ticks to cut one gem.
 pub const CUT_TICKS: u32 = 80;
 /// Mixed into the roll of a cut, so it is not the roll of an item.
@@ -33,6 +39,11 @@ fn cut_by(quality: Quality) -> u16 {
 pub(super) struct Jewels {
     /// The pieces each citizen wears; nobody is listed with none.
     pub(super) worn: BTreeMap<CitizenId, Vec<ItemId>>,
+    /// The cut gem set in an item.
+    pub(super) set: BTreeMap<ItemId, MaterialId>,
+    /// The cut gem in a piece of gear someone wears, which is no item while
+    /// worn. By person, for it goes with them on a mission.
+    gear: BTreeMap<(PersonId, ItemKind), MaterialId>,
 }
 
 impl Jewels {
@@ -43,13 +54,85 @@ impl Jewels {
                 h.write(u64::from(item.index()));
             }
         }
+        for (item, &gem) in &self.set {
+            h.write(u64::from(item.index()) << 16 | u64::from(gem));
+        }
+        for (&(person, kind), &gem) in &self.gear {
+            h.write(person.into());
+            h.write((kind as u64) << 16 | u64::from(gem));
+        }
     }
 }
 
 impl World {
+    /// Puts a piece with a gem in it at `at`, for the game's tests.
+    #[doc(hidden)]
+    pub fn put_piece_for_tests(
+        &mut self,
+        at: Pos,
+        piece: crate::Furniture,
+        made: MaterialId,
+        gem: MaterialId,
+    ) {
+        let kind = crate::Piece::Furniture(piece).item().expect("made as one");
+        let id = self.make_item(at, kind, made, 0, None);
+        self.lift_item(id);
+        self.placed.insert(at, id);
+        self.jewels.set.insert(id, gem);
+        self.place_furniture(crate::Area::single(at), piece);
+    }
+
+    #[doc(hidden)]
+    pub fn set_gem_for_tests(&mut self, item: ItemId, gem: MaterialId, made: Quality) {
+        self.items.get_mut(item).expect("lies there").quality = made;
+        self.jewels.set.insert(item, gem);
+    }
+
     /// The plain jewellery `cid` wears.
     pub fn jewels_of(&self, cid: CitizenId) -> &[ItemId] {
         self.jewels.worn.get(&cid).map_or(&[], |v| v)
+    }
+
+    /// The cut gem set in the item.
+    pub fn gem_in(&self, item: ItemId) -> Option<MaterialId> {
+        self.jewels.set.get(&item).copied()
+    }
+
+    /// The cut gem set in the gear of this kind that `cid` wears.
+    pub fn gem_in_gear(&self, cid: CitizenId, kind: ItemKind) -> Option<MaterialId> {
+        let person = self.citizens.get(cid)?.person?;
+        self.jewels.gear.get(&(person, kind)).copied()
+    }
+
+    /// The cut gem set in the furniture at `p`.
+    pub fn gem_at(&self, p: Pos) -> Option<MaterialId> {
+        self.gem_in(*self.placed.get(&p)?)
+    }
+
+    /// `item` becomes gear that `cid` wears: its gem goes with it.
+    pub(super) fn gem_to_gear(&mut self, cid: CitizenId, item: ItemId, kind: ItemKind) {
+        let person = self.citizens.get(cid).and_then(|c| c.person);
+        if let (Some(gem), Some(person)) = (self.jewels.set.remove(&item), person) {
+            self.jewels.gear.insert((person, kind), gem);
+        }
+    }
+
+    /// Gear of `cid` becomes `item` again.
+    pub(super) fn gem_to_item(&mut self, cid: CitizenId, item: ItemId, kind: ItemKind) {
+        let person = self.citizens.get(cid).and_then(|c| c.person);
+        let gem = person.and_then(|p| self.jewels.gear.remove(&(p, kind)));
+        if let Some(gem) = gem {
+            self.jewels.set.insert(item, gem);
+        }
+    }
+
+    /// Forgets the gems of what is gone.
+    fn prune_gems(&mut self) {
+        let (items, people) = (&self.items, &self.people);
+        self.jewels.set.retain(|&id, _| items.contains(id));
+        self.jewels
+            .gear
+            .retain(|&(who, _), _| people.get(who).alive());
     }
 
     /// Whether `cid` is of a standing to wear a crown.
@@ -119,6 +202,7 @@ impl World {
     /// Once a day each citizen takes at most one free piece. What lies in a
     /// vault stays there.
     pub(super) fn hand_out_jewels(&mut self) {
+        self.prune_gems();
         let mut free: Vec<ItemId> = self
             .items
             .iter()
@@ -147,10 +231,15 @@ impl World {
         }
     }
 
-    /// How glad `cid` is of what they wear.
+    /// How glad `cid` is of what they wear: twice as glad of a piece with a
+    /// gem in it.
     pub(super) fn jewel_joy(&self, cid: CitizenId) -> i8 {
         let pieces = self.jewels_of(cid).iter();
-        pieces.map(|_| JOY_PER_PIECE).sum::<i8>().min(JOY_MOST)
+        let joy = pieces.map(|&i| match self.gem_in(i) {
+            Some(_) => 2 * JOY_PER_PIECE,
+            None => JOY_PER_PIECE,
+        });
+        joy.sum::<i8>().min(JOY_MOST)
     }
 
     /// The gem a crafter of `level` cuts from `rough` at the bench at `at`.

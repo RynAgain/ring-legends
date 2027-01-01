@@ -47,10 +47,7 @@ pub(super) struct InHand;
 
 pub(super) fn load_text(world: &World, load: Load) -> String {
     match load {
-        Load::Item(id) => world
-            .items()
-            .get(id)
-            .map_or_else(String::new, |item| item_text(world, item)),
+        Load::Item(id) => item_text(world, id),
         Load::Goods { material, amount } => format!("{amount} {}", goods_name(world, material)),
     }
 }
@@ -64,6 +61,7 @@ fn look(world: &World, load: Load) -> Option<Tex> {
                 quality: item.quality,
                 below: [None; 2],
                 more: false,
+                gem: world.gem_in(id),
             })
         }),
         // A few units are a speck in the corner of a tile.

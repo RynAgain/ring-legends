@@ -982,7 +982,7 @@ pub(super) fn plan_production(world: &World, _: &PartCfg) -> Vec<Proposal> {
     let drink = |r: &Recipe| match r.product {
         Product::Brew { .. } => true,
         Product::Bulk { material, .. } => Need::Thirst.relief().contains(&material),
-        Product::Item(_) => false,
+        Product::Item(_) | Product::Set(_) => false,
     };
     let food = makes_meal(meal_tier(world));
     if world.auto_level(AutoPart::Food) == 0 {

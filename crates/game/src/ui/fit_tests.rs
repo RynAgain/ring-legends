@@ -405,6 +405,43 @@ fn every_inspector_tab_fits_the_column_at_every_size() {
 }
 
 #[test]
+fn the_gear_tab_fits_with_the_longest_jewellery_at_every_size() {
+    use sim::{ItemKind, Quality, material};
+    let mut sim = colony(30);
+    let (id, c) = sim.world.citizens().iter().next().expect("one");
+    let at = c.pos;
+    let gem = material::cut_of(material::AMETHYST, 1);
+    for n in 0..8 {
+        let kind = [ItemKind::PlainAmulet, ItemKind::PlainRing][n % 2];
+        let item = sim.world.lay_item_for_tests(kind, material::SYLUVEL, at);
+        sim.world.set_gem_for_tests(item, gem, Quality::Masterwork);
+        if n == 0 {
+            sim.world
+                .submit(sim::Command::WearJewel { citizen: id, item });
+            sim.world.apply_pending();
+        }
+    }
+    let mut view = test_view();
+    view.selected = Some(id);
+    view.card_tab = CardTab::Gear;
+    let page = inspector::page(&sim, &view).expect("a card");
+    let mut fails = Vec::new();
+    for (size, layout) in layouts() {
+        let room = layout.card_room();
+        let lines = page.lines_in(room);
+        check(&mut fails, "gear", &size, &lines, room, false);
+    }
+    assert!(
+        fails.is_empty(),
+        "{}",
+        fails.join(
+            "
+"
+        )
+    );
+}
+
+#[test]
 fn every_workshop_fits_with_large_counts_at_every_size() {
     let mut fails = Vec::new();
     for kind in WorkshopKind::ALL {

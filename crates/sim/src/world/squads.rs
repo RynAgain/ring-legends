@@ -412,6 +412,7 @@ impl World {
                 at,
                 carrier: None,
             });
+            self.gem_to_item(cid, item, w.kind);
             self.place_item(item, at);
         }
     }
@@ -802,6 +803,7 @@ impl World {
                 } else if here {
                     self.lift_item(item);
                     let i = self.items.remove(item).expect("live");
+                    self.gem_to_gear(cid, item, i.kind);
                     self.citizens
                         .get_mut(cid)
                         .expect("live")

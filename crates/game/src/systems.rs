@@ -187,7 +187,7 @@ fn jewels(world: &World, id: CitizenId) -> render::Jewels {
         };
         *at = Some(render::Jewel {
             metal: i.material,
-            gem: None,
+            gem: world.gem_in(*item),
         });
     }
     out
@@ -1091,8 +1091,12 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
             .map(|(&p, m)| (p, mech_look(m, world.tick(), world.pipe_wet(p)))),
         z,
     );
+    let gems = world.placed_items().keys();
+    let gems = gems.filter_map(|&p| Some((p, world.gem_at(p)?)));
+    render::lay_gems(map, &mut marks, gems, z);
     let items = world.item_tiles().iter().filter_map(|(&p, ids)| {
-        let item = world.items().get(*ids.first()?)?;
+        let id = *ids.first()?;
+        let item = world.items().get(id)?;
         let mut below = ids[1..].iter().filter_map(|&id| world.items().get(id));
         let look = ItemLook {
             kind: item.kind,
@@ -1100,6 +1104,7 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
             quality: item.quality,
             below: [0; 2].map(|_| below.next().map(|i| (i.kind, i.material))),
             more: ids.len() > 3,
+            gem: world.gem_in(id),
         };
         Some((p, look))
     });

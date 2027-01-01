@@ -1142,6 +1142,7 @@ fn wait_text(wait: Wait) -> String {
         Wait::Refused(m) => format!("not taking {}", crate::names::cost_word(m)),
         Wait::NoInput(m) => format!("no {}", render::material_name(m)),
         Wait::NoBarrel => "no empty barrel (a carpenter makes them)".to_string(),
+        Wait::NoItem(kind) => format!("no free {} without a gem", crate::names::item_name(kind)),
         Wait::Nobody => "nobody qualifies".to_string(),
         Wait::NoOrders => "no orders".to_string(),
         Wait::Enough => "stock is enough".to_string(),
@@ -1675,6 +1676,10 @@ mod wait_tests {
             (Wait::Refused(material::SUNROOT), "not taking "),
             (Wait::NoInput(material::SUNROOT), "no "),
             (Wait::NoBarrel, "no empty barrel (a carpenter makes them)"),
+            (
+                Wait::NoItem(sim::ItemKind::Chair),
+                "no free chair without a gem",
+            ),
             (Wait::Nobody, "nobody qualifies"),
             (Wait::NoOrders, "no orders"),
             (Wait::Enough, "stock is enough"),

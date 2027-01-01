@@ -191,7 +191,7 @@ fn building_lines(world: &World, p: Pos) -> Option<Vec<Line>> {
 
 fn item_lines(world: &World, p: Pos) -> Option<Vec<Line>> {
     let items = world.items_at(p);
-    if let Some(item) = items.iter().find_map(|&id| world.items().get(id)) {
+    if let Some(&item) = items.first() {
         let mut out = vec![line(hud::item_text(world, item), false)];
         if items.len() > 1 {
             out.push(line(format!("{} items here", items.len()), false));

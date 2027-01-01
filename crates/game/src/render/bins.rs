@@ -65,6 +65,7 @@ impl BinLook {
             x: 0,
             y: 0,
             facing: 0,
+            gem: None,
         }
     }
 
@@ -220,6 +221,8 @@ enum Lie {
     Bones,
     /// Small figures side by side.
     Carvings,
+    /// Cut stones, each with its own facets.
+    Gems,
     Heaped,
 }
 
@@ -240,6 +243,8 @@ fn lie(m: MaterialId) -> Lie {
         Lie::Logs
     } else if material::is_coins(m) {
         Lie::Coins
+    } else if material::cut_gem(m).is_some() {
+        Lie::Gems
     } else if [material::BONE_CARVING, material::BEAST_CARVING].contains(&class) {
         Lie::Carvings
     } else if super::bone_art::is_bony(m) {
@@ -310,6 +315,19 @@ fn boxed_goods(k: &mut Kit, m: MaterialId, fill: u8) {
                         about(y, 1.0),
                         (level, level + 2.6),
                     )
+                    .of_last(2, load);
+            }
+        }
+        Lie::Gems => {
+            k.cube(Stuff::Soot, cover, Y, (FLOOR, level - 1.0));
+            for (i, (x, y)) in places(20, 5, 4).enumerate() {
+                if x > cover.1 {
+                    continue;
+                }
+                let up = level + (i * 7 % 4) as f32 * 0.8;
+                let (x, y) = (x + (i / 5 % 2) as f32 * 0.5, y + (i % 2) as f32 * 0.5);
+                k.cube(Stuff::Gem, about(x, 1.7), about(y, 1.2), (FLOOR, up))
+                    .cube(Stuff::Gem, about(x, 0.9), about(y, 0.7), (up, up + 1.0))
                     .of_last(2, load);
             }
         }
@@ -547,29 +565,52 @@ fn boxed_items(k: &mut Kit, kind: ItemKind, m: MaterialId, fill: u8) {
                     );
             }
         }
-        ItemKind::Ring | ItemKind::MagicRing | ItemKind::Amulet => {
+        ItemKind::Ring
+        | ItemKind::MagicRing
+        | ItemKind::Amulet
+        | ItemKind::PlainRing
+        | ItemKind::PlainAmulet => {
+            let magic = !matches!(kind, ItemKind::PlainRing | ItemKind::PlainAmulet);
+            let metal = if magic { Stuff::Brass } else { Stuff::Load };
             // On a cloth near the brim, or nobody would see them.
             k.cube(Stuff::Red, X, Y, (FLOOR, 9.0));
             for (x, y) in places(3 * n, 4, 3) {
                 let h = (9.0, 10.2);
-                if kind == ItemKind::Amulet {
-                    k.cube(Stuff::Brass, about(x, 1.8), (y - 2.2, y - 1.6), h)
-                        .cube(Stuff::Brass, (x - 1.8, x - 1.2), (y - 1.6, y + 0.4), h)
-                        .cube(Stuff::Brass, (x + 1.2, x + 1.8), (y - 1.6, y + 0.4), h)
+                if matches!(kind, ItemKind::Amulet | ItemKind::PlainAmulet) {
+                    k.cube(metal, about(x, 1.8), (y - 2.2, y - 1.6), h)
+                        .cube(metal, (x - 1.8, x - 1.2), (y - 1.6, y + 0.4), h)
+                        .cube(metal, (x + 1.2, x + 1.8), (y - 1.6, y + 0.4), h)
                         .cube(Stuff::Load, about(x, 1.4), (y + 0.2, y + 2.4), (9.0, 11.0))
-                        .of(load);
+                        .of_last(4, load);
                     continue;
                 }
-                let gold = |k: &mut Kit, x, y| {
-                    k.cube(Stuff::Brass, x, y, h);
-                };
-                gold(k, about(x, 1.8), (y - 1.8, y - 0.9));
-                gold(k, about(x, 1.8), (y + 0.9, y + 1.8));
-                gold(k, (x - 1.8, x - 0.9), about(y, 0.9));
-                gold(k, (x + 0.9, x + 1.8), about(y, 0.9));
+                k.cube(metal, about(x, 1.8), (y - 1.8, y - 0.9), h)
+                    .cube(metal, about(x, 1.8), (y + 0.9, y + 1.8), h)
+                    .cube(metal, (x - 1.8, x - 0.9), about(y, 0.9), h)
+                    .cube(metal, (x + 0.9, x + 1.8), about(y, 0.9), h)
+                    .of_last(4, load);
                 if kind == ItemKind::MagicRing {
                     k.cube(Stuff::Blue, about(x, 0.9), (y - 2.2, y - 0.8), (10.2, 11.4));
                 }
+            }
+        }
+        ItemKind::Crown => {
+            k.cube(Stuff::Red, X, Y, (FLOOR, 8.0));
+            for (x, y) in places([0, 1, 2, 4, 6][n], 3, 2) {
+                let (r, t) = (3.0, 0.9);
+                let (west, east) = ((x - r, x - r + t), (x + r - t, x + r));
+                let (north, south) = ((y - r, y - r + t), (y + r - t, y + r));
+                let h = (8.0, 11.0);
+                k.cube(Stuff::Load, about(x, r), north, h)
+                    .cube(Stuff::Load, about(x, r), south, h)
+                    .cube(Stuff::Load, west, about(y, r - t), h)
+                    .cube(Stuff::Load, east, about(y, r - t), h);
+                for x in [west, about(x, 0.5), east] {
+                    for y in [north, south] {
+                        k.cube(Stuff::Load, x, y, (11.0, 13.0));
+                    }
+                }
+                k.of_last(10, load);
             }
         }
         // Mechanisms, and whatever else is small enough.

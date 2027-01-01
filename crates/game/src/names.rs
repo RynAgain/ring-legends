@@ -161,9 +161,19 @@ pub(crate) fn item_name(kind: ItemKind) -> &'static str {
 /// An item with what it is made of. The metal says enough of plain
 /// jewellery: "gold ring", where one with power is a "gold magic ring".
 pub(crate) fn made_item(material: sim::MaterialId, kind: ItemKind) -> String {
+    format!("{} {}", render::made_of(material), bare_name(kind))
+}
+
+fn bare_name(kind: ItemKind) -> &'static str {
     let name = item_name(kind);
-    let name = name.strip_prefix("plain ").unwrap_or(name);
-    format!("{} {name}", render::made_of(material))
+    name.strip_prefix("plain ").unwrap_or(name)
+}
+
+/// What a thing's name ends with when a gem is set in it, or nothing.
+pub(crate) fn set_with(gem: Option<sim::MaterialId>) -> String {
+    gem.map_or(String::new(), |g| {
+        format!(" set with a {}", render::material_name(g))
+    })
 }
 
 pub(crate) fn quality_name(q: Quality) -> &'static str {
@@ -192,6 +202,7 @@ pub(crate) fn product_text(recipe: Recipe) -> String {
         Product::Item(kind) => {
             format!("1 {}", made_item(recipe.input, kind))
         }
+        Product::Set(kind) => format!("1 {} set with a gem", bare_name(kind)),
     }
 }
 
@@ -208,7 +219,9 @@ pub(crate) fn recipe_text(product: &str, recipe: Recipe) -> String {
 /// 2 kinds of food at least".
 pub(crate) fn input_text(recipe: Recipe) -> String {
     let what = cost_word(recipe.input);
-    if let Some((second, n)) = recipe.also {
+    if let Product::Set(kind) = recipe.product {
+        format!("{} {what} + 1 {}", recipe.cost, bare_name(kind))
+    } else if let Some((second, n)) = recipe.also {
         format!("{} {what} + {n} {}", recipe.cost, cost_word(second))
     } else if recipe.kinds > 1 {
         format!(

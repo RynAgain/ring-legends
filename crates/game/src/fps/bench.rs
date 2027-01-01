@@ -19,6 +19,7 @@ fn lack_text(lack: Lack) -> String {
         Lack::Kinds(1) => "Needs 1 more kind of food".into(),
         Lack::Kinds(n) => format!("Needs {n} more kinds of food"),
         Lack::Barrel => "Needs an empty barrel".into(),
+        Lack::Item(kind) => format!("Needs 1 {}", crate::names::item_name(kind)),
         Lack::Cast => "Needs magma and water".into(),
         Lack::Arcane => "Needs arcane skill".into(),
         Lack::Power => "Runs on power".into(),

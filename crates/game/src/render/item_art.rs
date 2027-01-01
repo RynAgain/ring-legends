@@ -2,7 +2,7 @@
 //! each fills about 24 of the tile's 32 pixels. Up to three of a kind-mix
 //! on one tile are drawn as a small stack.
 
-use super::pixel::{goods_color, scale};
+use super::pixel::{goods_color, mix, scale};
 use super::wood;
 use super::{ItemLook, Rgb};
 use sim::{ItemKind, MaterialId, Quality, material};
@@ -705,14 +705,55 @@ fn sparkle(quality: Quality, dx: i32, dy: i32) -> bool {
     }
 }
 
+/// Where a gem is set in the picture: the upper left of its four dots.
+fn gem_spot(kind: ItemKind) -> Option<(i32, i32)> {
+    Some(match kind {
+        ItemKind::Chair => (5, 6),
+        ItemKind::Table => (5, 3),
+        ItemKind::Bed => (5, 6),
+        ItemKind::Coffin => (5, 5),
+        ItemKind::Statue => (5, 9),
+        ItemKind::Sword => (5, 7),
+        ItemKind::Hammer => (6, 2),
+        ItemKind::Spear => (5, 5),
+        ItemKind::Shield => (5, 4),
+        ItemKind::Helm => (5, 3),
+        ItemKind::PlainRing => (5, 3),
+        ItemKind::PlainAmulet => (5, 8),
+        ItemKind::Crown => (5, 5),
+        _ => return None,
+    })
+}
+
+/// The pixel of a gem set in a picture, with its dark edge.
+fn gem_pixel(kind: ItemKind, gem: MaterialId, px: i32, py: i32) -> Option<Rgb> {
+    let (sx, sy) = gem_spot(kind)?;
+    let (x, y) = (px - sx * 2, py - sy * 2);
+    let out = |v: i32| !(0..4).contains(&v);
+    if !(-2..6).contains(&x) || !(-2..6).contains(&y) || (out(x) && out(y)) {
+        return None;
+    }
+    let base = goods_color(gem);
+    Some(match x + y {
+        _ if out(x) || out(y) => scale(base, 0.38),
+        0 | 1 => mix(base, [255; 3], 0.75),
+        2 | 3 => base,
+        _ => scale(base, 0.68),
+    })
+}
+
 /// The pixel of one item's picture, `px`, `py` from its corner.
 fn sprite_pixel(
     kind: ItemKind,
     material: MaterialId,
     quality: Quality,
+    gem: Option<MaterialId>,
     px: i32,
     py: i32,
 ) -> Option<Rgb> {
+    if let Some(c) = gem.and_then(|g| gem_pixel(kind, g, px, py)) {
+        return Some(c);
+    }
     let (dx, dy) = (px.div_euclid(2), py.div_euclid(2));
     if !(0..DOTS).contains(&dx) || !(0..DOTS).contains(&dy) {
         return None;
@@ -769,7 +810,9 @@ pub(in crate::render) fn item_pixel(look: ItemLook, px: i32, py: i32) -> Option<
         .find_map(|(i, &(kind, material))| {
             let (sx, sy) = shifts[shifts.len() - 1 - i];
             let quality = if i == 0 { look.quality } else { Quality::Plain };
-            sprite_pixel(kind, material, quality, px - ORIGIN - sx, py - ORIGIN - sy)
+            let gem = look.gem.filter(|_| i == 0);
+            let (px, py) = (px - ORIGIN - sx, py - ORIGIN - sy);
+            sprite_pixel(kind, material, quality, gem, px, py)
         })
 }
 
@@ -785,6 +828,7 @@ mod tests {
             quality: Quality::Plain,
             below: [None, None],
             more: false,
+            gem: None,
         }
     }
 
@@ -830,6 +874,26 @@ mod tests {
         let shapes = [material::BONE, material::BONE_CARVING, material::STONE];
         let [bone, carving, stone] = shapes.map(goods_shape);
         assert!(bone != carving && bone != stone && carving != stone);
+    }
+
+    #[test]
+    fn a_gem_shows_in_each_thing_it_can_be_set_in() {
+        let sets = sim::WorkshopKind::Jeweler.recipes().iter();
+        let sets = sets.filter_map(|r| match r.product {
+            sim::Product::Set(kind) => Some(kind),
+            _ => None,
+        });
+        for kind in sets {
+            let mut seen = vec![picture(kind)];
+            for gem in material::GEMS {
+                let mut set = look(kind);
+                set.gem = Some(material::cut_of(gem, 1));
+                let now = (0..32 * 32).map(|i| item_pixel(set, i % 32, i / 32));
+                let now: Vec<_> = now.collect();
+                assert!(!seen.contains(&now), "{kind:?} with {gem}");
+                seen.push(now);
+            }
+        }
     }
 
     #[test]

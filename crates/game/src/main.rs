@@ -7148,6 +7148,30 @@ mod tests {
     }
 
     #[test]
+    fn a_things_name_says_which_gem_is_set_in_it() {
+        let mut sim = world_sim();
+        let at = sim.world.citizens().iter().next().unwrap().1.pos;
+        let gem = sim::material::cut_of(sim::material::RUBY, 1);
+        let wood = sim::material::WOOD;
+        let sword = sim
+            .world
+            .lay_item_for_tests(ItemKind::Sword, sim::material::STEEL_BAR, at);
+        let mut view = test_view();
+        view.hover = Some(at);
+        let bare = hud::item_text(&sim.world, sword);
+        assert!(!bare.contains("set with"), "{bare}");
+        sim.world.set_gem_for_tests(sword, gem, sim::Quality::Plain);
+        let said = hud::item_text(&sim.world, sword);
+        assert_eq!(said, format!("{bare} set with a fine cut ruby"));
+        assert!(hud::hover_text(&sim, &view).contains("lain steel sword set with a fine cut ruby"));
+        for piece in [Furniture::Chair, Furniture::Coffin, Furniture::Statue] {
+            sim.world.put_piece_for_tests(at, piece, wood, gem);
+            let text = hud::hover_text(&sim, &view);
+            assert!(text.contains(") set with a fine cut ruby"), "{text}");
+        }
+    }
+
+    #[test]
     fn the_ring_card_offers_give_and_refuse_buttons() {
         let sim = world_sim();
         assert!(!hud::ring_give_label().is_empty());

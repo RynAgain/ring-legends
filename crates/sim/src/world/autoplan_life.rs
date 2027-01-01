@@ -60,7 +60,7 @@ fn is_drink(r: &Recipe) -> bool {
     match r.product {
         Product::Brew { .. } => true,
         Product::Bulk { material, .. } => Need::Thirst.relief().contains(&material),
-        Product::Item(_) => false,
+        Product::Item(_) | Product::Set(_) => false,
     }
 }
 

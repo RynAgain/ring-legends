@@ -124,7 +124,7 @@ pub(super) fn words(world: &World, at: Pos, deed: Deed) -> String {
         Deed::Lock => format!("Lock {}", barrier()),
         Deed::Unlock => format!("Unlock {}", barrier()),
         Deed::Take => {
-            let item = world.item_to_take(at).and_then(|i| world.items().get(i));
+            let item = world.item_to_take(at);
             item.map_or_else(
                 || "Take".into(),
                 |item| format!("Take {}", item_text(world, item)),
@@ -160,10 +160,7 @@ pub(super) fn words(world: &World, at: Pos, deed: Deed) -> String {
         Deed::Bring => {
             let what = match world.in_hand() {
                 Some(Load::Goods { material, .. }) => goods_name(world, material),
-                Some(Load::Item(i)) => world
-                    .items()
-                    .get(i)
-                    .map_or_else(String::new, |item| item_text(world, item)),
+                Some(Load::Item(i)) => item_text(world, i),
                 None => String::new(),
             };
             format!("Add {what} to {}", planned(world, at))

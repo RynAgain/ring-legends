@@ -72,6 +72,8 @@ pub enum Product {
     Brew {
         makes: u16,
     },
+    /// Sets the input, a cut gem, in a finished item of the kind.
+    Set(ItemKind),
 }
 
 /// Units of brew a batch puts in a barrel, by what it is brewed from.
@@ -192,6 +194,22 @@ impl Recipe {
         }
     }
 
+    const fn set(kind: ItemKind) -> Recipe {
+        Recipe {
+            product: Product::Set(kind),
+            ..Recipe::item(material::CUT_GEM, 1, super::jewels::SET_TICKS, kind)
+        }
+    }
+
+    /// The kind of finished item a crafter brings to the bench for it.
+    pub fn brings(&self) -> Option<ItemKind> {
+        match self.product {
+            Product::Brew { .. } => Some(ItemKind::Barrel),
+            Product::Set(kind) => Some(kind),
+            Product::Bulk { .. } | Product::Item(_) => None,
+        }
+    }
+
     /// Whether the recipe takes any base food, in a mix.
     pub fn mixed(&self) -> bool {
         self.input == material::BASE_FOOD
@@ -233,7 +251,7 @@ impl Recipe {
             Product::Bulk { material, .. } if self.also.is_some() => Stock::Bulk(material),
             Product::Bulk { material, .. } => Stock::Bulk(material::class(material)),
             Product::Brew { .. } => Stock::Bulk(material::BREW),
-            Product::Item(kind) => Stock::Item(kind, self.input),
+            Product::Item(kind) | Product::Set(kind) => Stock::Item(kind, self.input),
         }
     }
 
@@ -241,7 +259,7 @@ impl Recipe {
     pub fn makes(&self) -> u16 {
         match self.product {
             Product::Bulk { makes, .. } | Product::Brew { makes } => makes,
-            Product::Item(_) => 1,
+            Product::Item(_) | Product::Set(_) => 1,
         }
     }
 }
@@ -530,6 +548,20 @@ const JEWELER: &[Recipe] = &[
     Recipe::item(material::SYLUVEL, 1, 160, ItemKind::PlainRing),
     Recipe::item(material::SYLUVEL, 2, 220, ItemKind::PlainAmulet),
     Recipe::item(material::SYLUVEL, 3, 320, ItemKind::Crown),
+    // A line here is all it takes for a gem to go in another kind.
+    Recipe::set(ItemKind::PlainRing),
+    Recipe::set(ItemKind::PlainAmulet),
+    Recipe::set(ItemKind::Crown),
+    Recipe::set(ItemKind::Chair),
+    Recipe::set(ItemKind::Table),
+    Recipe::set(ItemKind::Bed),
+    Recipe::set(ItemKind::Coffin),
+    Recipe::set(ItemKind::Sword),
+    Recipe::set(ItemKind::Hammer),
+    Recipe::set(ItemKind::Spear),
+    Recipe::set(ItemKind::Shield),
+    Recipe::set(ItemKind::Helm),
+    Recipe::set(ItemKind::Statue),
 ];
 const QUERN: &[Recipe] = &[
     Recipe::bulk(material::SUNROOT, 2, 120, material::FLOUR, 1),
@@ -726,7 +758,7 @@ pub struct Workshop {
     pub take_from: BTreeSet<Pos>,
     /// Stockpile tiles products go to. Empty sends them anywhere.
     pub give_to: BTreeSet<Pos>,
-    /// The empty barrel a brewery has brought for the batch it works.
+    /// The empty barrel, or the item to set a gem in, brought for the batch.
     pub barrel: Option<ItemId>,
     /// Ingredients this workshop will not take. Only inputs of its own
     /// recipes can be named, so seeds never are.
@@ -799,6 +831,7 @@ pub fn takes_kinds(input: MaterialId) -> bool {
             | material::PLANKS
             | material::BEAST_BONE
             | material::GEM
+            | material::CUT_GEM
     )
 }
 
@@ -1023,9 +1056,9 @@ impl Workshop {
         }
     }
 
-    /// Whether the batch about to start still wants an empty barrel.
-    pub(super) fn wants_barrel(&self) -> bool {
-        matches!(self.recipe().product, Product::Brew { .. }) && self.barrel.is_none()
+    /// The kind of item the batch about to start still has to be brought.
+    pub(super) fn wants_item(&self) -> Option<ItemKind> {
+        self.recipe().brings().filter(|_| self.barrel.is_none())
     }
 
     pub fn recipe(&self) -> Recipe {
@@ -1137,8 +1170,8 @@ impl Workshop {
 pub struct Craft {
     pub shop: Pos,
     pub fetch: Option<Fetch>,
-    /// An empty barrel on its way to the workshop. A craft has at most
-    /// one of a fetch and a barrel.
+    /// An empty barrel, or an item to set a gem in, on its way to the
+    /// workshop. A craft has at most one of a fetch and a barrel.
     pub barrel: Option<ItemFetch>,
     /// Writing a book, not crafting; the workshop's write queue is the work.
     pub writing: bool,
@@ -1161,6 +1194,8 @@ pub enum Wait {
     Refused(MaterialId),
     /// The batch is supplied but no empty barrel lies free.
     NoBarrel,
+    /// The same for a gem and the item it goes in.
+    NoItem(ItemKind),
     /// Everything is ready; a crafter has yet to come.
     Crafter,
 }
@@ -1317,10 +1352,8 @@ impl World {
                 seen.len() >= kinds
             })
         };
-        let barrel_free = self
-            .free_items_by_region()
-            .iter()
-            .any(|(&(r, kind), &n)| kind == ItemKind::Barrel && n > 0 && Some(r) == region);
+        let free = self.bench_items_by_region();
+        let item_free = |kind| region.is_some_and(|r| free.contains_key(&(r, kind)));
         let enough = |m: MaterialId, refused: &BTreeSet<MaterialId>, units: u16| {
             let takes = |k: MaterialId| material::matches(m, k) && !refused.contains(&k);
             self.open_piles(region, limit.as_ref(), takes)
@@ -1328,7 +1361,7 @@ impl World {
                 .sum::<u32>()
                 >= u32::from(units) + region.map_or(0, |r| self.claimed(at, r, m))
         };
-        self.line_blocker(at, recipe, has, enough, barrel_free)
+        self.line_blocker(at, recipe, has, enough, item_free)
     }
 
     /// How many of what recipe `recipe` of the bench at `at` makes the
@@ -1990,7 +2023,11 @@ impl World {
             }
         }
         let used = self.items_in_use();
-        for (_, item) in self.items.iter().filter(|(id, _)| !used.contains(id)) {
+        for (id, item) in self.items.iter().filter(|(id, _)| !used.contains(id)) {
+            if self.jewels.set.contains_key(&id) {
+                let set = Stock::Item(item.kind, material::CUT_GEM);
+                *stock.entry(set).or_default() += 1;
+            }
             *stock.entry(Stock::Bulk(material::BREW)).or_default() += u32::from(item.brew);
             let class = material::class(item.material);
             *stock.entry(Stock::Item(item.kind, class)).or_default() += 1;
@@ -2005,14 +2042,14 @@ impl World {
     }
 
     /// What stops recipe `index` of `shop` right now, `None` when it can
-    /// start: the ingredient is off, none can be had, or no empty barrel.
+    /// start: the ingredient is off, none can be had, or nothing to put it in.
     fn line_blocker(
         &self,
         at: Pos,
         index: u8,
         has: impl Fn(MaterialId, &BTreeSet<MaterialId>, usize) -> bool,
         enough: impl Fn(MaterialId, &BTreeSet<MaterialId>, u16) -> bool,
-        barrel_free: bool,
+        item_free: impl Fn(ItemKind) -> bool,
     ) -> Option<Wait> {
         let shop = &self.workshops[&at];
         let recipe = shop.kind.recipes()[usize::from(index)];
@@ -2046,14 +2083,17 @@ impl World {
                 return Some(Wait::NoInput(recipe.input));
             }
         }
-        let brew = matches!(recipe.product, Product::Brew { .. });
-        let barrel = shop.barrel.is_some() && shop.recipe == index;
-        (brew && !barrel && !barrel_free).then_some(Wait::NoBarrel)
+        let there = shop.barrel.is_some() && shop.recipe == index;
+        let missing = recipe.brings().filter(|&k| !there && !item_free(k))?;
+        Some(match missing {
+            ItemKind::Barrel => Wait::NoBarrel,
+            kind => Wait::NoItem(kind),
+        })
     }
 
     /// Settles what each idle workshop works next: the front of its build
     /// queue, else the keep line furthest below its target. A line that
-    /// cannot start for want of input or a barrel is skipped for now.
+    /// cannot start for want of input or an item is skipped for now.
     fn pick_jobs(&mut self) {
         if self
             .workshops
@@ -2063,7 +2103,7 @@ impl World {
             return;
         }
         let supplies = self.unreserved_by_region();
-        let free = self.free_items_by_region();
+        let free = self.bench_items_by_region();
         let mut stock = self.stock_by_kind();
         let cap = self.orders_cap();
         let at_list: Vec<Pos> = self.workshops.keys().copied().collect();
@@ -2082,8 +2122,7 @@ impl World {
             }
             let region = self.reach.region(&self.map, at);
             let limit = self.input_limit(at);
-            let barrel_free =
-                region.is_some_and(|r| free.get(&(r, ItemKind::Barrel)).is_some_and(|&n| n > 0));
+            let item_free = |kind| region.is_some_and(|r| free.contains_key(&(r, kind)));
             let blocked = |index: u8| {
                 self.line_blocker(
                     at,
@@ -2099,7 +2138,7 @@ impl World {
                                 >= u32::from(units)
                         })
                     },
-                    barrel_free,
+                    item_free,
                 )
                 .is_some()
             };
@@ -2227,8 +2266,9 @@ impl World {
             return;
         }
         let mut supplies = self.unreserved_by_region();
-        let mut free = if open.iter().any(|p| self.workshops[p].wants_barrel()) {
-            self.free_items_by_region()
+        let wanting = |p: &Pos| self.workshops[p].wants_item().is_some();
+        let mut free = if open.iter().any(wanting) {
+            self.bench_items_by_region()
         } else {
             BTreeMap::new()
         };
@@ -2253,24 +2293,21 @@ impl World {
             let shop = &self.workshops[&p];
             let (recipe, supplied, held) = (shop.recipe(), shop.supplied(), shop.held);
             let blend = recipe.blend();
-            let wants_barrel = shop.wants_barrel();
+            let wants_item = shop.wants_item();
             let crafters = shop.crafters();
             let limit = self.input_limit(p);
             if !waiting.any_in(region) || !self.admits_waiting(&crafters, region, &waiting) {
                 continue;
             }
-            let (meet, fetch, barrel) = if supplied && wants_barrel {
-                let Some(left) = free
-                    .get_mut(&(region, ItemKind::Barrel))
-                    .filter(|l| **l > 0)
-                else {
+            let (meet, fetch, barrel) = if let Some(kind) = wants_item.filter(|_| supplied) {
+                let Some(left) = free.get_mut(&(region, kind)).filter(|l| **l > 0) else {
                     continue;
                 };
                 *left -= 1;
                 let mut path = std::mem::take(&mut self.scratch_path);
-                let found = self.item_for(p, ItemKind::Barrel, &mut path);
+                let found = self.bench_item_for(p, kind, &mut path);
                 self.scratch_path = path;
-                let (at, item) = found.expect("the region has an empty barrel");
+                let (at, item) = found.expect("the region has one free");
                 (
                     at,
                     None,
@@ -2767,8 +2804,8 @@ impl World {
                     self.drop_craft(cid);
                     return;
                 }
-                if shop.wants_barrel() {
-                    self.fetch_barrel(cid, craft);
+                if let Some(kind) = shop.wants_item() {
+                    self.fetch_barrel(cid, craft, kind);
                     return;
                 }
                 if recipe.input == material::WATER && !self.can_cast(craft.shop) {
@@ -2884,6 +2921,13 @@ impl World {
                     self.items.get_mut(item).expect("just made").magic = Some(magic);
                 }
             }
+            Product::Set(_) => {
+                let item = self.workshops.get_mut(&shop).and_then(|w| w.barrel.take());
+                if let Some(item) = item {
+                    self.jewels.set.insert(item, stuff);
+                    self.place_item(item, shop);
+                }
+            }
             Product::Brew { makes } => {
                 let barrel = self.workshops.get_mut(&shop).and_then(|w| w.barrel.take());
                 if let Some(barrel) = barrel {
@@ -2899,12 +2943,13 @@ impl World {
         }
     }
 
-    /// Sends a crafter at a supplied brewery to the nearest empty barrel.
-    fn fetch_barrel(&mut self, cid: CitizenId, craft: Craft) {
+    /// Sends a crafter at a supplied bench to the nearest item of the kind
+    /// it wants: an empty barrel, or something to set a gem in.
+    fn fetch_barrel(&mut self, cid: CitizenId, craft: Craft, kind: ItemKind) {
         let citizen = self.citizens.get_mut(cid).expect("live");
         let at = citizen.pos;
         let mut path = std::mem::take(&mut citizen.path);
-        let found = self.item_for(at, ItemKind::Barrel, &mut path);
+        let found = self.bench_item_for(at, kind, &mut path);
         self.citizens.get_mut(cid).expect("live").path = path;
         let Some((_, item)) = found else {
             self.drop_craft(cid);
@@ -2920,7 +2965,7 @@ impl World {
         });
     }
 
-    /// Picks up the barrel a crafter fetches, or sets it in the brewery.
+    /// Picks up the item a crafter fetches, or sets it on the bench.
     fn work_craft_barrel(&mut self, cid: CitizenId, craft: Craft, f: ItemFetch) {
         let at = self.citizens.get(cid).expect("live").pos;
         if !f.carrying {
@@ -3060,10 +3105,10 @@ impl World {
                 w.worker == Some(cid)
                     && (w.orders > 0 || craft.writing && !w.writes.is_empty())
                     && craft.barrel.is_none_or(|b| {
-                        craft.fetch.is_none() && w.barrel.is_none() && w.wants_barrel() && {
+                        craft.fetch.is_none() && {
                             self.items
                                 .get(b.item)
-                                .is_some_and(|i| i.kind == ItemKind::Barrel && i.brew == 0)
+                                .is_some_and(|i| w.wants_item() == Some(i.kind) && i.brew == 0)
                         }
                     })
                     && craft.fetch.is_none_or(|f| {

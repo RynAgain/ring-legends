@@ -201,7 +201,7 @@ fn the_carpenter_works_bone_and_names_the_beast_it_is_from() {
                 "{kind:?}"
             ),
             Product::Bulk { material, .. } => assert!(lying(&w, material) > 0),
-            Product::Brew { .. } => panic!("no drink from bone"),
+            Product::Brew { .. } | Product::Set(_) => panic!("no such work from bone"),
         }
     }
 }

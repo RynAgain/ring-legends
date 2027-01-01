@@ -375,6 +375,8 @@ pub struct ItemLook {
     pub quality: sim::Quality,
     pub below: [Option<(ItemKind, MaterialId)>; 2],
     pub more: bool,
+    /// The cut gem set in the top one.
+    pub gem: Option<MaterialId>,
 }
 
 /// How far a farm plot has come.
@@ -973,6 +975,21 @@ pub fn lay_bins(
         let d = &mut decor[(p.y * sx + p.x) as usize];
         (d.part, d.made) = (Some(look.part()), made);
         (d.goods, d.item) = (None, None);
+    }
+}
+
+/// Says which furniture on level `z` has a gem set in it.
+pub fn lay_gems(
+    map: &Map,
+    decor: &mut [Decor],
+    gems: impl Iterator<Item = (Pos, MaterialId)>,
+    z: i32,
+) {
+    let sx = map.size().0;
+    for (p, gem) in gems.filter(|(p, _)| p.z == z) {
+        if let Some(part) = &mut decor[(p.y * sx + p.x) as usize].part {
+            part.gem = Some(gem);
+        }
     }
 }
 

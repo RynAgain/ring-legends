@@ -297,6 +297,18 @@ impl World {
 
     /// Unclaimed items lying on the ground, by region and kind.
     pub(super) fn free_items_by_region(&self) -> BTreeMap<(u32, ItemKind), u32> {
+        self.free_by_region(|_, _| true)
+    }
+
+    /// Those a bench can work on: an empty barrel, a thing to set a gem in.
+    pub(super) fn bench_items_by_region(&self) -> BTreeMap<(u32, ItemKind), u32> {
+        self.free_by_region(|id, item| takes_gem(&self.jewels, id, item))
+    }
+
+    fn free_by_region(
+        &self,
+        fits: impl Fn(ItemId, &Item) -> bool,
+    ) -> BTreeMap<(u32, ItemKind), u32> {
         let mut out = BTreeMap::new();
         for (&p, ids) in &self.item_at {
             let Some(region) = self.reach.region(&self.map, p) else {
@@ -304,7 +316,7 @@ impl World {
             };
             for &i in ids {
                 let item = self.items.get(i).expect("listed items are live");
-                if item.carrier.is_none() && item.brew == 0 {
+                if item.carrier.is_none() && item.brew == 0 && fits(i, item) {
                     *out.entry((region, item.kind)).or_default() += 1;
                 }
             }
@@ -320,14 +332,36 @@ impl World {
         kind: ItemKind,
         path: &mut Vec<Pos>,
     ) -> Option<(Pos, ItemId)> {
-        let (items, item_at) = (&self.items, &self.item_at);
+        self.nearest_item(start, path, |_, _, item| item.kind == kind)
+    }
+
+    /// The nearest a bench can work on; see
+    /// [`World::bench_items_by_region`].
+    pub(super) fn bench_item_for(
+        &mut self,
+        start: Pos,
+        kind: ItemKind,
+        path: &mut Vec<Pos>,
+    ) -> Option<(Pos, ItemId)> {
+        self.nearest_item(start, path, |jewels, id, item| {
+            item.kind == kind && takes_gem(jewels, id, item)
+        })
+    }
+
+    fn nearest_item(
+        &mut self,
+        start: Pos,
+        path: &mut Vec<Pos>,
+        fits: impl Fn(&super::jewels::Jewels, ItemId, &Item) -> bool,
+    ) -> Option<(Pos, ItemId)> {
+        let (items, item_at, jewels) = (&self.items, &self.item_at, &self.jewels);
         let found = self.search.best(&self.map, start, path, 0, |p| {
             let ids = item_at.get(&p)?;
             ids.iter()
                 .copied()
                 .find(|&i| {
                     let item = items.get(i).expect("listed items are live");
-                    item.kind == kind && item.brew == 0 && item.carrier.is_none()
+                    item.brew == 0 && item.carrier.is_none() && fits(jewels, i, item)
                 })
                 .map(|i| (0, i))
         });
@@ -786,14 +820,14 @@ impl World {
                 }
             }
         }
-        // A barrel held by a brewery sits on its tile, empty.
+        // What a bench was brought sits on its tile, a barrel empty.
         let mut held: BTreeMap<ItemId, Pos> = BTreeMap::new();
         for (&p, shop) in &self.workshops {
             let Some(i) = shop.barrel else { continue };
             let fits = self.items.get(i).is_some_and(|item| {
                 item.at == p
                     && item.carrier.is_none()
-                    && item.kind == ItemKind::Barrel
+                    && shop.recipe().brings() == Some(item.kind)
                     && item.brew == 0
             });
             if !fits || held.insert(i, p).is_some() {
@@ -913,6 +947,12 @@ pub(super) fn full_barrel_in(
         let item = items.get(i).expect("listed items are live");
         item.brew > 0 && item.carrier.is_none()
     })
+}
+
+/// Whether a gem can still go in the item. One with a name or power of its
+/// own is left as it is.
+pub(super) fn takes_gem(jewels: &super::jewels::Jewels, id: ItemId, item: &Item) -> bool {
+    item.artifact.is_none() && item.magic.is_none() && !jewels.set.contains_key(&id)
 }
 
 impl World {

@@ -1911,6 +1911,7 @@ pub mod dump {
                     quality: sim::Quality::Plain,
                     below: [None, None],
                     more: false,
+                    gem: None,
                 });
             }
             for (y, piece) in [

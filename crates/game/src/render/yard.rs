@@ -148,6 +148,7 @@ impl Yard {
                 quality: sim::Quality::Plain,
                 below: [None, None],
                 more: false,
+                gem: None,
             };
             yard.items.push((at(x, 11), look));
         }
@@ -436,6 +437,7 @@ fn benches_walls_and_people_hide_each_other_in_order() {
         quality: sim::Quality::Plain,
         below: [None; 2],
         more: false,
+        gem: None,
     });
     let levels = map.size().2;
     for rot in 0..4 {

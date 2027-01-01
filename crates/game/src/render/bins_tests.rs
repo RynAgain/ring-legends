@@ -4,7 +4,7 @@ use crate::render::{Baked, Decor, Goods, Rgb, draw_chunk, lay_bins};
 use sim::{Area, Command, Map, Shape, Tile};
 use std::collections::BTreeSet;
 
-const SMALL: [ItemKind; 19] = [
+const SMALL: [ItemKind; 22] = [
     ItemKind::Pick,
     ItemKind::Axe,
     ItemKind::Mechanism,
@@ -24,6 +24,9 @@ const SMALL: [ItemKind; 19] = [
     ItemKind::MagicRing,
     ItemKind::Amulet,
     ItemKind::Hammer,
+    ItemKind::PlainRing,
+    ItemKind::PlainAmulet,
+    ItemKind::Crown,
 ];
 
 fn goods(bin: StoreBin, m: MaterialId, fill: u8) -> BinLook {
@@ -38,6 +41,8 @@ fn items(kind: ItemKind, fill: u8) -> BinLook {
     let m = match kind {
         ItemKind::Clothes => material::CLOTH,
         ItemKind::Bow => material::WOOD,
+        ItemKind::PlainRing | ItemKind::PlainAmulet => material::SILVER,
+        ItemKind::Crown => material::GOLD,
         _ => material::METAL,
     };
     BinLook {
@@ -83,6 +88,7 @@ fn all_looks() -> Vec<BinLook> {
             material::BONE,
             material::WYRM_BONE,
             material::BONE_CARVING,
+            material::cut_of(material::RUBY, 1),
         ],
     )
     .chain(of(
@@ -228,8 +234,8 @@ pub(crate) fn shelf() -> (Map, Vec<Vec<Decor>>) {
     }
     for (i, kind) in SMALL.into_iter().enumerate() {
         for (row, fill) in [1, 2, FULL].into_iter().enumerate() {
-            let (x, y) = (i as i32 % 10, i as i32 / 10);
-            let at = (23 + 2 * x, 1 + 7 * y + 2 * row as i32);
+            let (x, y) = if i < 10 { (i, 0) } else { (i - 10, 1) };
+            let at = (23 + 2 * x as i32, 1 + 7 * y + 2 * row as i32);
             put(at.0, at.1, items(kind, fill), material::WOOD);
         }
     }
@@ -266,7 +272,7 @@ fn dump_the_boxes() {
     flat.cut(0, 0, 736, 480)
         .zoomed(2)
         .save(&out.join("flat-goods.png"));
-    flat.cut(736, 0, 640, 480)
+    flat.cut(736, 0, 768, 480)
         .zoomed(2)
         .save(&out.join("flat-items.png"));
     flat.cut(1344, 0, 192, 224)
