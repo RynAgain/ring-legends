@@ -177,6 +177,19 @@ impl World {
     /// [`plan_stamp`](Self::plan_stamp) before any dig is refused for a
     /// hazard, which costs a scan around every dig.
     pub(super) fn plan_stamp_steps(&self, stamp: &Stamp, at: Pos) -> StampPlan {
+        self.lay_stamp(stamp, at, None)
+    }
+
+    /// [`plan_stamp_steps`](Self::plan_stamp_steps) as far as a search
+    /// needs it: no roofs or trees to fell, neither of which refuses a tile
+    /// or moves a door, and nothing past the first stage that refuses one.
+    /// `outline` is the stamp's [`outline_offsets`], worked out once for
+    /// all the spots.
+    pub(super) fn plan_stamp_bare(&self, stamp: &Stamp, at: Pos, outline: &[Pos]) -> StampPlan {
+        self.lay_stamp(stamp, at, Some(outline))
+    }
+
+    fn lay_stamp(&self, stamp: &Stamp, at: Pos, search: Option<&[Pos]>) -> StampPlan {
         let mut plan = StampPlan::default();
         // Only a tower level builds up into open air.
         let tower = stamp.stacks();
@@ -185,11 +198,19 @@ impl World {
         }
         self.hold_stairs(&mut plan);
         self.hold_floors(tower, &mut plan);
+        let foot = || -> BTreeSet<Pos> { stamp.place(at).map(|(p, _)| p).collect() };
+        if let Some(outline) = search {
+            if plan.refused.is_empty() && !outline.is_empty() {
+                let ring = outline.iter().map(|o| at.offset(o.x, o.y, o.z));
+                self.plan_outline(ring, &foot(), &mut plan);
+            }
+            return plan;
+        }
         if stamp.is_room() {
-            let foot: BTreeSet<Pos> = stamp.place(at).map(|(p, _)| p).collect();
+            let foot = foot();
             let mut covered: Vec<Pos> = foot.iter().copied().collect();
             if stamp.margin() > 0 {
-                covered.extend(self.plan_outline(&foot, &mut plan));
+                covered.extend(self.plan_outline(outline_ring(&foot), &foot, &mut plan));
             }
             self.plan_roofs(&covered, &mut plan);
         }
@@ -223,7 +244,7 @@ impl World {
 
     /// Why a player's stamp leaves out a `kind` dig at `p`, if it does:
     /// water would get in, or magma or a cavern is close.
-    fn dig_unsafe(&self, p: Pos, kind: DigKind) -> Option<&'static str> {
+    pub(super) fn dig_unsafe(&self, p: Pos, kind: DigKind) -> Option<&'static str> {
         if self.dig_would_wet(p, kind) {
             return Some(FLOOD_WARNING);
         }
@@ -509,11 +530,15 @@ impl World {
     /// facing the colony. Rock that stays and floor under rock stay as
     /// they are.
     /// Returns the outline tiles that are not open air.
-    fn plan_outline(&self, foot: &BTreeSet<Pos>, plan: &mut StampPlan) -> Vec<Pos> {
-        let ring = outline_ring(foot);
+    fn plan_outline(
+        &self,
+        ring: impl IntoIterator<Item = Pos>,
+        foot: &BTreeSet<Pos>,
+        plan: &mut StampPlan,
+    ) -> Vec<Pos> {
         let mut standing: Vec<Pos> = Vec::new();
         let mut walls: Vec<Pos> = Vec::new();
-        for &r in &ring {
+        for r in ring {
             let Some(tile) = self.map.get(r) else {
                 continue;
             };

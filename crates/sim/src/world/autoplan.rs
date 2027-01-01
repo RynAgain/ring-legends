@@ -1594,6 +1594,136 @@ mod tests {
         w.find_in_box(&PartCfg::new(AutoPart::Layout), core, &stamp, (r, Z))
     }
 
+    /// Two levels of broken ground: halls, rock, pits, pools, cavern
+    /// moss, trees and stockpiles, all explored.
+    fn broken_world(seed: u64) -> World {
+        let mut rng = crate::Rng::new(seed);
+        let mut w = World::new(crate::Map::new(
+            3,
+            3,
+            1,
+            Tile::new(material::STONE, Shape::Wall),
+        ));
+        let mut put = |w: &mut World, z: i32, count: usize, side: i32, tile: Tile| {
+            for _ in 0..count {
+                let (x, y) = (rng.range_i32(0, 48), rng.range_i32(0, 48));
+                let (a, b) = (rng.range_i32(1, side), rng.range_i32(1, side));
+                for p in Area::new(Pos::new(x, y, z), Pos::new(x + a, y + b, z)).positions() {
+                    if w.map.get(p).is_some() {
+                        w.map.set(p, tile);
+                    }
+                }
+            }
+        };
+        for z in [Z, Z + 1] {
+            let more = seed as usize % 3;
+            put(&mut w, z, 12, 16, Tile::new(material::STONE, Shape::Floor));
+            put(
+                &mut w,
+                z,
+                3 * more,
+                6,
+                Tile::new(material::AIR, Shape::Open),
+            );
+            put(
+                &mut w,
+                z,
+                more,
+                4,
+                Tile::new(material::WATER, Shape::Liquid),
+            );
+            put(
+                &mut w,
+                z,
+                more,
+                4,
+                Tile::new(material::DEEP_ROCK, Shape::Wall),
+            );
+        }
+        for z in 0..w.map.size().2 {
+            for y in 0..48 {
+                for x in 0..48 {
+                    let p = Pos::new(x, y, z);
+                    if let Some(t) = w.map.get(p) {
+                        w.map.set(p, t.with_revealed(true));
+                    }
+                }
+            }
+        }
+        w.reach.rebuild(&w.map);
+        let floors: Vec<Pos> = Area::new(Pos::new(0, 0, Z), Pos::new(47, 47, Z))
+            .positions()
+            .filter(|&p| w.map.get(p).is_some_and(|t| t.walkable()))
+            .collect();
+        for _ in 0..40 {
+            let p = floors[rng.range_i32(0, floors.len() as i32) as usize];
+            if rng.chance(0.5) {
+                w.stockpile.insert(p);
+            } else {
+                w.trees.insert(
+                    p,
+                    crate::world::trees::Tree {
+                        growth: crate::GROWN_AT,
+                        marked: false,
+                        feller: None,
+                    },
+                );
+            }
+        }
+        for _ in 0..4 {
+            w.add_citizen(floors[rng.range_i32(0, floors.len() as i32) as usize], None);
+        }
+        w
+    }
+
+    /// A fill plans a spot only as far as it takes to turn it down or dig
+    /// to it; every box still picks the site that whole plans picked.
+    #[test]
+    fn a_box_search_picks_the_sites_that_planning_every_spot_whole_picked() {
+        let stamps = [
+            BEDROOM,
+            FAMILY_SUITE,
+            DINING_HALL,
+            WORKSHOP_BAY,
+            STORE_ROOM,
+            HOSPITAL,
+        ];
+        let cfg = PartCfg::new(AutoPart::Layout);
+        let (mut found, mut none) = (0, 0);
+        for seed in 0..6 {
+            let w = broken_world(seed);
+            // Two stamps a world: every stamp in two worlds.
+            for i in [seed as usize, (seed as usize + 3) % 6] {
+                let stamp = stamp(stamps[i]);
+                let core = Pos::new(8 + 6 * i as i32, 40 - 6 * i as i32, Z);
+                for (r, z) in RINGS.into_iter().flat_map(|r| [(r, Z), (r, Z + 1)]) {
+                    let around = Area::new(
+                        Pos::new(core.x - r, core.y - r, z),
+                        Pos::new(core.x + r, core.y + r, z),
+                    );
+                    let area = around.clamped(w.map.size()).expect("on the map");
+                    let look = || {
+                        (
+                            layout::fill(&w, area, &stamp, Target::Count(SITE_TRIES)),
+                            w.find_in_box(&cfg, core, &stamp, (r, z)),
+                        )
+                    };
+                    let bare = look();
+                    layout::probe::WHOLE.set(true);
+                    let whole = look();
+                    layout::probe::WHOLE.set(false);
+                    assert_eq!(bare, whole, "seed {seed} stamp {i} ring {r} level {z}");
+                    if bare.1.is_some() {
+                        found += 1;
+                    } else {
+                        none += 1;
+                    }
+                }
+            }
+        }
+        assert!(found > 10 && none > 10, "{found} found, {none} not");
+    }
+
     fn take_rows(w: &mut World, ys: std::ops::Range<i32>) {
         for y in ys {
             for x in 0..40 {

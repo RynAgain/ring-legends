@@ -167,12 +167,23 @@ fn orientations(stamp: &Stamp) -> Vec<Stamp> {
     out
 }
 
+/// Makes a fill plan every spot whole, as it once did, for a test to hold
+/// the bare plans against.
+#[cfg(test)]
+pub(super) mod probe {
+    use std::cell::Cell;
+
+    thread_local! {
+        pub static WHOLE: Cell<bool> = const { Cell::new(false) };
+    }
+}
+
 /// Copies of `stamp` packed into `area`, scanned by z, y, then x. Each
 /// copy stays off rooms, furniture, plans, hand-placed tiles and
 /// unexplored tiles, keeps one tile clear of the others, and has a path
 /// from every door to ground the colony can walk.
 pub fn fill(world: &World, area: Area, stamp: &Stamp, target: Target) -> Vec<Placement> {
-    fill_by(world, area, stamp, target, World::plan_stamp)
+    fill_by(world, area, stamp, target, false)
 }
 
 /// [`fill`] for the auto fort, which keeps its gap from hazards.
@@ -182,7 +193,7 @@ pub(super) fn fill_gapped(
     stamp: &Stamp,
     target: Target,
 ) -> Vec<Placement> {
-    fill_by(world, area, stamp, target, World::plan_stamp_gapped)
+    fill_by(world, area, stamp, target, true)
 }
 
 fn fill_by(
@@ -190,7 +201,7 @@ fn fill_by(
     area: Area,
     stamp: &Stamp,
     target: Target,
-    plan: fn(&World, &Stamp, Pos) -> StampPlan,
+    gapped: bool,
 ) -> Vec<Placement> {
     let want = match target {
         Target::Count(n) => n.min(MAX_COPIES),
@@ -212,6 +223,7 @@ fn fill_by(
         })
         .collect();
     let mut cells = CellChecks::of(&options);
+    let mut near: HashMap<Pos, bool> = HashMap::new();
     let mut placed: Vec<Placement> = Vec::new();
     let mut blocks: Vec<Block> = Vec::new();
     let mut dug: BTreeSet<Pos> = BTreeSet::new();
@@ -243,15 +255,18 @@ fn fill_by(
                         || dug.iter().any(|&p| block.contains(p))
                         || world.outline_over_air(outline, at)
                         || cells.any_refused(world, i, at)
-                        || !plan(world, option, at).refused().is_empty()
                     {
                         continue;
                     }
+                    let Some(plan) = world.spot_plan(option, at, outline, gapped, &mut near) else {
+                        continue;
+                    };
                     let joined = joined
                         .entry(at.z)
                         .or_insert_with(|| world.joined_to_colony(at.z, search, &regions));
                     let Some(corridor) = world.corridor_for(
                         option,
+                        &plan,
                         at,
                         &blocks,
                         &dug,
@@ -365,6 +380,45 @@ impl World {
         }
     }
 
+    /// What a spot would take, or `None` where
+    /// [`plan_stamp`](Self::plan_stamp), or its `gapped` form, would refuse
+    /// a tile. Neighbouring spots dig the same rock, so a gapped fill asks
+    /// for each tile's hazard gap once and keeps it in `near`.
+    fn spot_plan(
+        &self,
+        stamp: &Stamp,
+        at: Pos,
+        outline: &[Pos],
+        gapped: bool,
+        near: &mut HashMap<Pos, bool>,
+    ) -> Option<StampPlan> {
+        #[cfg(test)]
+        if probe::WHOLE.get() {
+            let whole = if gapped {
+                self.plan_stamp_gapped(stamp, at)
+            } else {
+                self.plan_stamp(stamp, at)
+            };
+            return whole
+                .refused()
+                .is_empty()
+                .then(|| self.plan_stamp_steps(stamp, at));
+        }
+        let plan = self.plan_stamp_bare(stamp, at, outline);
+        let gapped = gapped || self.is_fort_part(stamp, at);
+        let refused = !plan.refused().is_empty()
+            || plan.steps().iter().any(|&(p, ref c)| {
+                c.dig.is_some_and(|kind| {
+                    if gapped {
+                        *near.entry(p).or_insert_with(|| self.near_hazard(p))
+                    } else {
+                        self.dig_unsafe(p, kind).is_some()
+                    }
+                })
+            });
+        (!refused).then_some(plan)
+    }
+
     /// Whether an outline tile is open air, which no wall can stand on.
     fn outline_over_air(&self, outline: &[Pos], at: Pos) -> bool {
         outline.iter().any(|o| {
@@ -400,6 +454,7 @@ impl World {
     fn corridor_for(
         &self,
         stamp: &Stamp,
+        plan: &StampPlan,
         at: Pos,
         blocks: &[Block],
         dug: &BTreeSet<Pos>,
@@ -411,7 +466,6 @@ impl World {
             joined,
         } = *colony;
         let own = Block::of(stamp, at);
-        let plan = self.plan_stamp_steps(stamp, at);
         let mut doors: Vec<Pos> = plan
             .steps()
             .iter()
