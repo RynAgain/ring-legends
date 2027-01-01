@@ -274,9 +274,10 @@ mod probe {
 mod tests {
     use super::probe::{SEARCHES, SHORTCUT_OFF};
     use super::{CitizenId, Skipped};
+    use crate::world::squads::{SLOTS, Want, Worn};
     use crate::world::testkit::{Z, citizen, hall};
     use crate::{
-        Area, Command, DigKind, DigOrder, ItemKind, Labors, Map, Pos, Rng, World, material,
+        Area, Command, DigKind, DigOrder, ItemKind, Labors, Map, Pos, Quality, Rng, World, material,
     };
 
     const S: i32 = 10;
@@ -293,6 +294,90 @@ mod tests {
             order: DigOrder::new(DigKind::Floor),
         });
         w.apply_pending();
+    }
+
+    /// Ticks for a squad member with no duty to fetch a pick and dig a
+    /// wall out, then to carry a load of ten to a stockpile.
+    fn work_ticks(armed: bool) -> (u64, u64) {
+        let mut w = hall();
+        let cid = miner(&mut w, 2, 2);
+        w.submit(Command::PauseThreats { on: true });
+        w.submit(Command::AddSquad);
+        w.submit(Command::JoinSquad {
+            squad: 0,
+            citizen: cid,
+        });
+        w.apply_pending();
+        if armed {
+            for (slot, kind) in SLOTS.into_iter().zip([
+                ItemKind::Sword,
+                ItemKind::Shield,
+                ItemKind::Helm,
+                ItemKind::Mail,
+                ItemKind::Greaves,
+            ]) {
+                w.submit(Command::SetLoadout {
+                    squad: 0,
+                    slot,
+                    want: Want::Kind(kind),
+                });
+            }
+            w.apply_pending();
+            let worn = [
+                ItemKind::Helm,
+                ItemKind::Mail,
+                ItemKind::Greaves,
+                ItemKind::Shield,
+                ItemKind::Sword,
+            ]
+            .map(|kind| Worn {
+                kind,
+                material: material::STEEL_BAR,
+                quality: Quality::Plain,
+            });
+            w.citizens.get_mut(cid).expect("live").arms.worn = worn.to_vec();
+        }
+        w.make_item(Pos::new(20, 8, Z), ItemKind::Pick, material::STONE, 0, None);
+        let wall = Pos::new(40, 8, Z);
+        w.submit(Command::Designate {
+            area: Area::single(wall),
+            order: DigOrder::new(DigKind::Floor),
+        });
+        w.apply_pending();
+        let until = |w: &mut World, done: &dyn Fn(&World) -> bool| {
+            let from = w.tick;
+            while !done(w) {
+                w.step();
+                assert!(w.tick - from < 5_000, "never done");
+            }
+            w.tick - from
+        };
+        let dug = until(&mut w, &|w| w.map.walkable(wall));
+        w.citizens.get_mut(cid).expect("live").labors = Labors::HAULING;
+        let store = Pos::new(30, 2, Z);
+        w.submit(Command::SetStockpile {
+            area: Area::new(store, store.offset(1, 0, 0)),
+            on: true,
+        });
+        w.apply_pending();
+        w.drop_goods(Pos::new(5, 12, Z), material::WOOD, 10);
+        let hauled = until(&mut w, &|w| {
+            w.piles().iter().any(|(p, pile)| {
+                p.y == store.y && pile.material == material::WOOD && pile.amount == 10
+            })
+        });
+        assert_eq!(
+            w.citizens.get(cid).expect("live").arms.worn.len(),
+            armed as usize * 5
+        );
+        (dug, hauled)
+    }
+
+    #[test]
+    fn full_steel_and_a_sword_slow_no_work_or_hauling() {
+        let bare = work_ticks(false);
+        assert!(bare.0 > 0 && bare.1 > 0);
+        assert_eq!(work_ticks(true), bare);
     }
 
     /// Miners on the surface of a layered map, and a pick sealed in rock.

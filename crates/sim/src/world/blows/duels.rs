@@ -143,7 +143,12 @@ enum Foe {
     Beast(BeastKind),
 }
 
-const BEASTS: [BeastKind; 3] = [BeastKind::Roc, BeastKind::Hydra, BeastKind::Titan];
+const BEASTS: [BeastKind; 4] = [
+    BeastKind::Roc,
+    BeastKind::Hydra,
+    BeastKind::Titan,
+    BeastKind::Demon,
+];
 /// Squad sizes and the metals and weapons each is armed with.
 const SQUADS: [usize; 4] = [1, 3, 5, 10];
 const METALS: [MaterialId; 2] = [IRON_BAR, STEEL_BAR];
@@ -236,7 +241,10 @@ fn arena(foe: Foe, n: usize, weapon: ItemKind, metal: MaterialId, seed: u64) -> 
         w.bleed();
         w.tick += BLEED_PERIOD;
     }
-    let dead = squad.iter().filter(|&&c| w.citizens.get(c).is_none()).count() as u64;
+    let dead = squad
+        .iter()
+        .filter(|&&c| w.citizens.get(c).is_none())
+        .count() as u64;
     Fight { won, dead, ticks }
 }
 
@@ -305,7 +313,10 @@ fn foes() {
                 })
             })
             .collect();
-        running.into_iter().map(|t| t.join().expect("ran")).collect()
+        running
+            .into_iter()
+            .map(|t| t.join().expect("ran"))
+            .collect()
     });
     for (foe, table) in Foe::all().zip(tables) {
         for (&(n, metal, weapon), c) in rows.iter().zip(table) {
@@ -320,4 +331,46 @@ fn foes() {
             );
         }
     }
+}
+
+/// The strength Ryan asked for (#216), on fixed seeds with wide margins.
+#[test]
+fn a_demon_costs_five_in_steel_and_beats_five_in_iron() {
+    const RUNS: u64 = 40;
+    std::thread::scope(|scope| {
+        for stuff in DEMONS {
+            scope.spawn(move || {
+                let right = match stuff {
+                    Stuff::Gold => ItemKind::Sword,
+                    _ => ItemKind::Hammer,
+                };
+                let wrong = match right {
+                    ItemKind::Sword => ItemKind::Hammer,
+                    _ => ItemKind::Sword,
+                };
+                let run = |weapon, metal| cell(Foe::Demon(stuff), FIVE, weapon, metal, RUNS);
+                let c = run(right, STEEL_BAR);
+                assert!(c.won >= 50.0, "{stuff:?} steel won {}", c.won);
+                assert!(
+                    (0.4..=2.4).contains(&c.dead),
+                    "{stuff:?} steel dead {}",
+                    c.dead
+                );
+                let c = run(right, IRON_BAR);
+                assert!(c.won <= 45.0, "{stuff:?} iron won {}", c.won);
+                // Fire takes every weapon alike, so it has no wrong one.
+                if stuff != Stuff::Fire {
+                    let c = run(wrong, STEEL_BAR);
+                    assert!(c.won <= 60.0, "{stuff:?} wrong weapon won {}", c.won);
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn three_good_soldiers_can_still_take_a_small_great_beast() {
+    let roc = Foe::Beast(BeastKind::Roc);
+    let c = cell(roc, 3, ItemKind::Sword, STEEL_BAR, 40);
+    assert!(c.won >= 90.0, "won {}", c.won);
 }

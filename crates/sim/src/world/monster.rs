@@ -174,7 +174,7 @@ impl Monster {
         let menace = i32::from(kind.def().menace);
         let mut m = Monster::new(MonsterBreed::Megabeast(beast), title, at, came);
         m.size = (menace * 3) as u8;
-        m.power = 200 + menace * 40;
+        m.power = BEAST_POWER + menace * BEAST_POWER_PER_MENACE;
         m.hide = menace / 3;
         m.limbs = match kind {
             BeastKind::Hydra | BeastKind::Titan | BeastKind::Demon => 4,
@@ -187,7 +187,13 @@ impl Monster {
             BeastKind::Hydra => vec![MonsterAttack::Bite, MonsterAttack::Poison],
             BeastKind::Giant | BeastKind::Roc => vec![MonsterAttack::Bite],
         };
-        m.made_of(stuff_of(seed, Source::Lore(beast, kind)));
+        let stuff = stuff_of(seed, Source::Lore(beast, kind));
+        m.made_of(stuff);
+        // The demons history raised are as strong as one dug up.
+        if kind == BeastKind::Demon {
+            m.size = demon_size(stuff);
+            m.power = DEMON_POWER;
+        }
         m
     }
 
@@ -250,10 +256,13 @@ impl Monster {
         m.limbs = 4;
         m.attacks = vec![MonsterAttack::Bite];
         m.made_of(stuff);
+        // A demon's strength is its own, whatever it is made of.
+        m.size = demon_size(stuff);
+        m.power = DEMON_POWER;
         m
     }
 
-    fn dead(&self) -> bool {
+    pub(super) fn dead(&self) -> bool {
         self.body.harm() >= self.size
     }
 
@@ -262,6 +271,24 @@ impl Monster {
         !self.breed.is_fauna()
     }
 }
+
+// How strong demons and great beasts are. After a change, run the table:
+// cargo test -p sim --lib -- --ignored --nocapture world::blows::duels::foes --exact
+
+/// Strength of a demon's blows.
+const DEMON_POWER: i32 = 700;
+
+/// Points of injury that kill a demon. At most four full parts, 40.
+const fn demon_size(stuff: Stuff) -> u8 {
+    match stuff {
+        Stuff::Mist | Stuff::Smoke => 34,
+        Stuff::Blood | Stuff::Fire => 33,
+        _ => 38,
+    }
+}
+
+const BEAST_POWER: i32 = 200;
+const BEAST_POWER_PER_MENACE: i32 = 80;
 
 fn made_up_name(rng: &mut Rng) -> String {
     let mut name = String::new();

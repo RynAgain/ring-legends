@@ -231,6 +231,7 @@ The colony is a fortress and will be besieged, so it needs ways to hold.
 - An edge or a point of which less than a quarter gets through a beast's hide glances off, and the log says so. A crush that gets through at all does at least 1 point, and so does any blow through worn armour, so no fight goes on for ever. The weapon lines of the beast page are checked against these numbers by a test.
 - A war hammer (#215) is forged from 2 bars of any metal and is as strong as a sword of that metal, so it is the better one against a body of iron, obsidian, ice or salt and the worse against gold. One raider in four who would carry a sword carries a hammer. A history's famed hammer is one when it is found; artifacts already in a save stay what they were.
 - A squad's weapon is any, sword, spear, war hammer, bow, or "best for the foe": a soldier with nothing in hand takes the piece within reach that does the most to the raiders and monsters now on the map (`Kit::hurt_by`), and the strongest when there are none. Of two as good it takes the one that leaves a bleeding wound. Nobody swaps a weapon they carry.
+- Demons and great beasts are meant to cost lives (#216): five trained soldiers in steel with the right weapon usually beat a demon and lose one or so; five in iron, or with the wrong weapon, usually lose. A demon's size and the force of its blows are its own and not its material's, which gives only its hide, how edges and blunts bite, and its attacks. The numbers sit together in `monster.rs`.
 
 ## Tantrums in the first two years (measured 2026-12-21)
 
