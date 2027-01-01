@@ -927,6 +927,8 @@ pub struct World {
     wished_second: BTreeMap<Pos, crate::MaterialId>,
     /// The material of a stairwell held to one, by its bottom tile.
     well_picks: BTreeMap<Pos, crate::MaterialId>,
+    /// The automatic judge and each offender's record; see [`justice`].
+    judge: justice::Judge,
 }
 
 impl World {
@@ -952,6 +954,7 @@ impl World {
             wished: BTreeMap::new(),
             wished_second: BTreeMap::new(),
             well_picks: BTreeMap::new(),
+            judge: justice::Judge::default(),
             smooth: BTreeSet::new(),
             smoothed: BTreeSet::new(),
             traffic: BTreeMap::new(),
@@ -1371,6 +1374,8 @@ impl World {
             Command::Appoint { post, citizen } => self.appoint(post, citizen),
             Command::Dismiss { post } => self.dismiss(post),
             Command::Sentence { crime, verdict } => self.sentence(crime, verdict),
+            Command::SetAutoJudge { on } => self.set_auto_judge(on),
+            Command::SetJailDays { rung, days } => self.set_jail_days(rung, days),
             Command::TradeLot {
                 side,
                 material,

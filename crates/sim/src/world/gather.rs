@@ -943,7 +943,8 @@ mod tests {
 
     #[test]
     fn a_save_from_before_strolls_loads_with_nobody_out() {
-        let w = folk(3);
+        let mut w = folk(3);
+        w.set_auto_judge(false);
         let old = World::load_bytes(&w.save_bytes_as(79)).unwrap();
         assert!(old.strolls.is_empty());
         assert_eq!(old.state_hash(), w.state_hash());

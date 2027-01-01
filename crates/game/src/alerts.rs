@@ -998,9 +998,14 @@ fn news(world: &World, e: &Event) -> Option<(Kind, String, Option<Pos>)> {
             format!("{} done by someone unknown", kind.name()),
             Some(at),
         ),
-        Event::CrimeSolved { .. } => (
+        Event::CrimeSolved { crime, .. } => (
             Kind::Crime,
-            "The sheriff named a culprit; the Justice panel awaits your word".to_owned(),
+            if world.crimes().iter().any(|c| c.id == crime && c.awaiting()) {
+                "The sheriff named a culprit; the Justice panel awaits your word"
+            } else {
+                "The sheriff named a culprit"
+            }
+            .to_owned(),
             None,
         ),
         Event::Sentenced { verdict, .. } => (

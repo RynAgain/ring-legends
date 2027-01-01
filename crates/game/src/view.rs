@@ -677,6 +677,8 @@ impl View {
             | Action::Appoint(..)
             | Action::Dismiss(_)
             | Action::Sentence(..)
+            | Action::ToggleAutoJudge
+            | Action::JailDays(..)
             | Action::TradeLot(..)
             | Action::TradeClear
             | Action::TradeAccept
@@ -842,6 +844,10 @@ impl View {
             Action::Appoint(post, citizen) => Some(Command::Appoint { post, citizen }),
             Action::Dismiss(post) => Some(Command::Dismiss { post }),
             Action::Sentence(crime, verdict) => Some(Command::Sentence { crime, verdict }),
+            Action::ToggleAutoJudge => Some(Command::SetAutoJudge {
+                on: !world.auto_judge(),
+            }),
+            Action::JailDays(rung, days) => Some(Command::SetJailDays { rung, days }),
             Action::TradeLot(side, material, add) => Some(Command::TradeLot {
                 side,
                 material,
@@ -1515,6 +1521,8 @@ impl View {
             | Action::Appoint(..)
             | Action::Dismiss(_)
             | Action::Sentence(..)
+            | Action::ToggleAutoJudge
+            | Action::JailDays(..)
             | Action::TradeLot(..)
             | Action::TradeClear
             | Action::TradeAccept

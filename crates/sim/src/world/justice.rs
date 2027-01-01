@@ -3,12 +3,16 @@
 //! neighbour. The deed is written down with the people who saw it. With a
 //! sheriff the culprit is named after a short investigation, faster with
 //! witnesses; without one the crime stays unsolved. Nothing is done to a
-//! named culprit until the player passes judgement.
+//! named culprit until the player passes judgement, or the automatic judge
+//! does by its ladder of jail days. A served term keeps the prisoner mostly
+//! honest for a while after.
 
 use super::mood::WITNESS_RANGE;
 use super::{CitizenId, ItemKind, Post, World, ZoneKind};
 use crate::atlas::hash;
-use crate::{DAY_TICKS, Death, Event, Happened, Pos};
+use crate::mind::Facet;
+use crate::{DAY_TICKS, Death, Event, Happened, PersonId, Pos};
+use std::collections::BTreeMap;
 
 /// Ticks between investigation passes.
 const JUSTICE_PERIOD: u64 = 25;
@@ -26,6 +30,56 @@ const MAX_CRIMES: usize = 40;
 
 /// Days of jail the player may pick from.
 pub const JAIL_CHOICES: [u8; 3] = [2, 5, 10];
+/// The automatic judge's days for a first, second, third and later
+/// offence, until the player changes them.
+const LADDER: [u8; 4] = [2, 5, 10, 20];
+const MAX_JAIL_DAYS: u8 = 30;
+/// Days of good behaviour an even-tempered citizen owes a day served.
+const REFORM_DAYS: u64 = 3;
+/// How much of their usual stealing and striking is left in that spell.
+pub(super) const REFORM_SLIP: f32 = 0.2;
+
+/// Whom a record is about: a person keeps theirs through a journey.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+enum Who {
+    Person(PersonId),
+    Citizen(CitizenId),
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct Record {
+    /// Offences jailed or pardoned.
+    offences: u16,
+    /// Ticks of good behaviour owed on release.
+    spell: u64,
+    reformed_until: u64,
+}
+
+/// The automatic judge and what is known of each offender.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(super) struct Judge {
+    pub(super) on: bool,
+    days: [u8; 4],
+    records: BTreeMap<Who, Record>,
+}
+
+impl Default for Judge {
+    fn default() -> Self {
+        Judge {
+            on: true,
+            days: LADDER,
+            records: BTreeMap::new(),
+        }
+    }
+}
+
+/// Longer for a longer term, shorter for a hot temper.
+fn spell_ticks(days: u8, temper: i32) -> u64 {
+    let scale = (100 - 5 * (temper - 10)).clamp(50, 150) as u64;
+    u64::from(days) * DAY_TICKS * REFORM_DAYS * scale / 100
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CrimeKind {
@@ -110,6 +164,54 @@ pub struct Jail {
 impl World {
     pub fn crimes(&self) -> &[Crime] {
         &self.crimes
+    }
+
+    pub fn auto_judge(&self) -> bool {
+        self.judge.on
+    }
+
+    /// The automatic judge's days for a first, second, third and later
+    /// offence.
+    pub fn jail_days(&self) -> [u8; 4] {
+        self.judge.days
+    }
+
+    /// Offences of theirs that have been judged.
+    pub fn offences(&self, cid: CitizenId) -> u16 {
+        self.record(cid).offences
+    }
+
+    /// Fresh out of a served term, and mostly keeping straight.
+    pub fn reformed(&self, cid: CitizenId) -> bool {
+        self.tick < self.record(cid).reformed_until
+    }
+
+    fn who(&self, cid: CitizenId) -> Who {
+        self.citizens
+            .get(cid)
+            .and_then(|c| c.person)
+            .map_or(Who::Citizen(cid), Who::Person)
+    }
+
+    fn record(&self, cid: CitizenId) -> Record {
+        let record = self.judge.records.get(&self.who(cid));
+        record.copied().unwrap_or_default()
+    }
+
+    #[cfg(test)]
+    pub(super) fn reform_for_tests(&mut self, cid: CitizenId) {
+        let who = self.who(cid);
+        self.judge.records.entry(who).or_default().reformed_until = u64::MAX;
+    }
+
+    pub(crate) fn set_auto_judge(&mut self, on: bool) {
+        self.judge.on = on;
+    }
+
+    pub(super) fn set_jail_days(&mut self, rung: u8, days: u8) {
+        if let Some(d) = self.judge.days.get_mut(usize::from(rung)) {
+            *d = days.clamp(1, MAX_JAIL_DAYS);
+        }
     }
 
     /// Walkable tiles of Jail zones a prisoner can be sent to from `from`
@@ -309,6 +411,27 @@ impl World {
                 self.note_solved(kind, culprit);
             }
         }
+        if self.judge.on && sheriff.is_some() {
+            self.judge_by_ladder();
+        }
+    }
+
+    /// Jails each waiting culprit who is at large, oldest crime first; one
+    /// with no cell to go to waits.
+    fn judge_by_ladder(&mut self) {
+        let waiting: Vec<(u32, CitizenId)> = self
+            .crimes
+            .iter()
+            .filter(|c| c.awaiting())
+            .map(|c| (c.id, c.culprit))
+            .collect();
+        for (crime, culprit) in waiting {
+            if self.citizens.get(culprit).is_none_or(|c| c.jail.is_some()) {
+                continue;
+            }
+            let rung = usize::from(self.offences(culprit)).min(self.judge.days.len() - 1);
+            self.sentence(crime, Verdict::Jail(self.judge.days[rung]));
+        }
     }
 
     fn note_solved(&mut self, kind: CrimeKind, culprit: CitizenId) {
@@ -330,7 +453,13 @@ impl World {
             .map(|(id, _)| id)
             .collect();
         for cid in freed {
-            self.citizens.get_mut(cid).expect("live").jail = None;
+            let c = self.citizens.get_mut(cid).expect("live");
+            if c.jail.take().is_some_and(|j| now >= j.until) {
+                let who = self.who(cid);
+                if let Some(r) = self.judge.records.get_mut(&who) {
+                    r.reformed_until = now + r.spell;
+                }
+            }
             self.events.push(Event::Released { citizen: cid });
         }
     }
@@ -350,16 +479,21 @@ impl World {
         let fate = match verdict {
             Verdict::Pardon => Fate::Pardoned,
             Verdict::Jail(days) => {
-                let days = days.clamp(1, 30);
+                let days = days.clamp(1, MAX_JAIL_DAYS);
                 let Some(&cell) = self.free_cells(at).first() else {
                     return;
                 };
+                if self.played() == Some(culprit) {
+                    self.live_on();
+                }
                 self.abandon(culprit);
                 self.unpack(culprit);
                 let until = self.tick + u64::from(days) * DAY_TICKS;
                 let c = self.citizens.get_mut(culprit).expect("live");
-                c.played = false;
                 c.jail = Some(Jail { cell, until, crime });
+                let spell = spell_ticks(days, c.mind.facet(Facet::Temper));
+                let who = self.who(culprit);
+                self.judge.records.entry(who).or_default().spell = spell;
                 Fate::Jailed(days)
             }
             Verdict::Exile => {
@@ -368,6 +502,11 @@ impl World {
             }
         };
         self.crimes[i].fate = Some(fate);
+        if fate != Fate::Exiled {
+            let who = self.who(culprit);
+            let r = self.judge.records.entry(who).or_default();
+            r.offences = r.offences.saturating_add(1);
+        }
         self.events.push(Event::Sentenced { crime, verdict });
     }
 
@@ -422,6 +561,17 @@ impl World {
             h.write(c.fate.map_or(0, Fate::code));
         }
         h.write(u64::from(self.next_crime));
+        h.write(u64::from(self.judge.on));
+        h.write(u64::from(u32::from_le_bytes(self.judge.days)));
+        for (who, r) in &self.judge.records {
+            h.write(match *who {
+                Who::Person(p) => u64::from(p) << 1,
+                Who::Citizen(c) => u64::from(c.index()) << 1 | 1,
+            });
+            h.write(u64::from(r.offences));
+            h.write(r.spell);
+            h.write(r.reformed_until);
+        }
         for &p in &self.exiled {
             h.write(u64::from(p));
         }
@@ -439,6 +589,7 @@ mod tests {
     fn town(n: usize) -> World {
         let mut w = World::new(Map::layered(1, 1, 1, Z, &mut Rng::new(1)));
         w.set_migration(false);
+        w.submit(Command::SetAutoJudge { on: false });
         for i in 0..n {
             w.submit(Command::SpawnCitizen {
                 at: Pos::new(3 + 2 * i as i32, 3, Z),
@@ -1033,6 +1184,182 @@ mod tests {
             assert!(w.events.iter().any(|e| matches!(e, Event::Released { .. })));
         }
 
+        /// A hall with a sheriff, one thief and the judge on.
+        fn court() -> (World, CitizenId) {
+            let mut w = hall();
+            let thief = at(&mut w, 10, 10);
+            let sheriff = at(&mut w, 12, 10);
+            w.posts[Post::Sheriff.code()] = Some(sheriff);
+            assert!(w.auto_judge(), "on in a new world");
+            (w, thief)
+        }
+
+        fn jail_cell(w: &mut World, on: bool) {
+            let cell = Pos::new(30, 10, HZ);
+            w.submit(Command::SetZone {
+                area: Area::new(cell, cell),
+                zone: on.then_some(ZoneKind::Jail),
+            });
+            w.apply_pending();
+        }
+
+        fn solved_theft(w: &mut World, thief: CitizenId) -> usize {
+            w.commit_crime(CrimeKind::Theft, thief, None);
+            let i = w.crimes.len() - 1;
+            w.crimes[i].solved = true;
+            i
+        }
+
+        fn pass(w: &mut World) {
+            w.tick += JUSTICE_PERIOD - w.tick % JUSTICE_PERIOD + 17;
+            w.update_justice();
+        }
+
+        fn serve_out(w: &mut World, who: CitizenId) {
+            w.tick = w.citizens.get(who).unwrap().jail.expect("jailed").until;
+            pass(w);
+            assert!(w.citizens.get(who).unwrap().jail.is_none());
+        }
+
+        #[test]
+        fn the_judge_waits_for_a_cell_and_climbs_the_ladder() {
+            let (mut w, thief) = court();
+            solved_theft(&mut w, thief);
+            pass(&mut w);
+            assert!(w.crimes[0].awaiting(), "no cell yet");
+            jail_cell(&mut w, true);
+            for (n, days) in [2, 5, 10, 20, 20].into_iter().enumerate() {
+                if n > 0 {
+                    solved_theft(&mut w, thief);
+                }
+                pass(&mut w);
+                assert_eq!(w.crimes[n].fate, Some(Fate::Jailed(days)), "offence {n}");
+                assert_eq!(w.offences(thief), n as u16 + 1);
+                serve_out(&mut w, thief);
+            }
+        }
+
+        #[test]
+        fn a_prisoner_is_not_judged_again_until_out() {
+            let (mut w, thief) = court();
+            jail_cell(&mut w, true);
+            solved_theft(&mut w, thief);
+            solved_theft(&mut w, thief);
+            pass(&mut w);
+            pass(&mut w);
+            assert_eq!(w.crimes[0].fate, Some(Fate::Jailed(2)));
+            assert!(w.crimes[1].awaiting());
+            // Released and taken straight back for the next one.
+            w.tick = w.citizens.get(thief).unwrap().jail.expect("jailed").until;
+            pass(&mut w);
+            assert_eq!(w.crimes[1].fate, Some(Fate::Jailed(5)));
+        }
+
+        #[test]
+        fn nothing_is_sentenced_by_itself_with_the_switch_off_or_no_sheriff() {
+            let (mut w, thief) = court();
+            jail_cell(&mut w, true);
+            solved_theft(&mut w, thief);
+            w.submit(Command::SetAutoJudge { on: false });
+            w.apply_pending();
+            pass(&mut w);
+            assert!(w.crimes[0].awaiting());
+            w.submit(Command::SetAutoJudge { on: true });
+            w.apply_pending();
+            w.posts[Post::Sheriff.code()] = None;
+            pass(&mut w);
+            assert!(w.crimes[0].awaiting());
+        }
+
+        #[test]
+        fn the_players_jail_days_are_used_and_kept_in_range() {
+            let (mut w, thief) = court();
+            jail_cell(&mut w, true);
+            let h = w.state_hash();
+            for (rung, days) in [(0, 7), (1, 0), (2, 99), (4, 3)] {
+                w.submit(Command::SetJailDays { rung, days });
+            }
+            w.apply_pending();
+            assert_eq!(w.jail_days(), [7, 1, 30, 20]);
+            assert_ne!(w.state_hash(), h);
+            solved_theft(&mut w, thief);
+            pass(&mut w);
+            assert_eq!(w.crimes[0].fate, Some(Fate::Jailed(7)));
+        }
+
+        #[test]
+        fn a_pardon_counts_as_an_offence() {
+            let (mut w, thief) = court();
+            let i = solved_theft(&mut w, thief);
+            w.sentence(i as u32, Verdict::Pardon);
+            assert_eq!(w.offences(thief), 1);
+            assert!(!w.reformed(thief));
+        }
+
+        #[test]
+        fn a_served_term_leaves_them_reformed_for_a_spell() {
+            let (mut w, thief) = court();
+            jail_cell(&mut w, true);
+            solved_theft(&mut w, thief);
+            pass(&mut w);
+            assert!(!w.reformed(thief), "not while still inside");
+            serve_out(&mut w, thief);
+            let spell = spell_ticks(2, w.citizens.get(thief).unwrap().mind.facet(Facet::Temper));
+            let out = w.tick;
+            assert!(w.reformed(thief));
+            w.tick = out + spell - 1;
+            assert!(w.reformed(thief));
+            w.tick = out + spell;
+            assert!(!w.reformed(thief));
+        }
+
+        #[test]
+        fn getting_out_by_losing_the_cell_reforms_nobody() {
+            let (mut w, thief) = court();
+            jail_cell(&mut w, true);
+            solved_theft(&mut w, thief);
+            pass(&mut w);
+            jail_cell(&mut w, false);
+            pass(&mut w);
+            assert!(w.citizens.get(thief).unwrap().jail.is_none());
+            assert!(!w.reformed(thief));
+        }
+
+        #[test]
+        fn the_spell_grows_with_the_term_and_shrinks_with_a_hot_temper() {
+            assert_eq!(spell_ticks(2, 10), 6 * DAY_TICKS);
+            assert_eq!(spell_ticks(20, 10), 60 * DAY_TICKS);
+            assert!(spell_ticks(5, 16) < spell_ticks(5, 10));
+            assert!(spell_ticks(5, 4) > spell_ticks(5, 10));
+            assert_eq!(spell_ticks(2, 40), 3 * DAY_TICKS);
+        }
+
+        #[test]
+        fn a_person_keeps_their_record_through_a_journey() {
+            let mut w = hall();
+            let (a, person) = testkit::folk(&mut w, 1)[0];
+            w.commit_crime(CrimeKind::Theft, a, None);
+            w.crimes[0].solved = true;
+            w.sentence(0, Verdict::Pardon);
+            w.citizens.remove(a);
+            let back = w.add_citizen(Pos::new(2, 2, HZ), Some(person));
+            assert_eq!(w.offences(back), 1);
+        }
+
+        #[test]
+        fn the_judge_and_records_survive_a_save_and_older_saves_load_with_it_off() {
+            let (mut w, thief) = court();
+            w.set_jail_days(3, 25);
+            let i = solved_theft(&mut w, thief);
+            w.sentence(i as u32, Verdict::Pardon);
+            let loaded = World::load_bytes(&w.save_bytes()).expect("loads");
+            assert_eq!(loaded.judge, w.judge);
+            assert_eq!(loaded.state_hash(), w.state_hash());
+            let old = World::load_bytes(&hall().save_bytes_as(85)).expect("an old save loads");
+            assert!(!old.auto_judge());
+            assert_eq!(old.jail_days(), LADDER);
+        }
+
         #[test]
         fn the_crime_hash_tells_ids_and_kinds_apart() {
             let hash = |id: u32, kind: CrimeKind| {
@@ -1050,6 +1377,141 @@ mod tests {
             let mut h = crate::world::Fnv::new();
             hall().hash_justice(&mut h);
             assert_ne!(h.finish(), crate::world::Fnv::new().finish());
+        }
+    }
+}
+
+#[cfg(test)]
+mod measure {
+    use super::*;
+    use crate::world::mood::ThoughtKind;
+    use crate::world::testkit::{self, Z, hall};
+    use crate::{Area, Command, DAY_TICKS};
+
+    const DAYS: u64 = 60;
+    const WINDOW: u64 = 10 * DAY_TICKS;
+
+    #[derive(Default)]
+    struct Tally {
+        crimes: usize,
+        locked_up: usize,
+        releases: usize,
+        after: usize,
+        solved: usize,
+    }
+
+    /// Eight people in a hall, made as grim as each other, each fed and
+    /// whole. `serve` jails by the ladder; otherwise every case is
+    /// pardoned and the same term is only counted off.
+    fn run(seed: u64, serve: bool, t: &mut Tally) {
+        let mut w = hall();
+        w.set_migration(false);
+        let ids: Vec<CitizenId> = testkit::folk(&mut w, 9).iter().map(|f| f.0).collect();
+        w.tick = seed * 100_003;
+        w.submit(Command::SetAutoJudge { on: false });
+        let store = Area::new(Pos::new(0, 4, Z), Pos::new(9, 6, Z));
+        for at in store.positions() {
+            w.submit(Command::AddGoods {
+                at,
+                material: crate::material::WOOD,
+                amount: 50,
+            });
+        }
+        w.submit(Command::SetStockpile {
+            area: store,
+            on: true,
+        });
+        w.submit(Command::SetZone {
+            area: Area::new(Pos::new(30, 8, Z), Pos::new(37, 8, Z)),
+            zone: Some(ZoneKind::Jail),
+        });
+        w.submit(Command::Appoint {
+            post: Post::Sheriff,
+            citizen: ids[8],
+        });
+        w.step();
+        let start = w.tick;
+        let mut seen = 0;
+        let mut times = vec![0usize; ids.len()];
+        let mut releases: Vec<(CitizenId, u64)> = Vec::new();
+        let mut done: Vec<(CitizenId, u64)> = Vec::new();
+        while w.tick < start + DAYS * DAY_TICKS {
+            if w.tick.is_multiple_of(25) {
+                let now = w.tick;
+                for (i, &id) in ids.iter().enumerate() {
+                    let Some(c) = w.citizens.get_mut(id) else {
+                        continue;
+                    };
+                    c.needs = Default::default();
+                    c.body = Default::default();
+                    if i < 8 {
+                        c.feelings.think(ThoughtKind::SawDeath, now);
+                    }
+                }
+            }
+            let open: Vec<(u32, CitizenId)> = w
+                .crimes
+                .iter()
+                .filter(|c| c.awaiting())
+                .map(|c| (c.id, c.culprit))
+                .collect();
+            for (crime, culprit) in open {
+                let i = ids.iter().position(|&id| id == culprit).expect("ours");
+                if w.citizens.get(culprit).is_none_or(|c| c.jail.is_some()) {
+                    continue;
+                }
+                if releases.iter().any(|r| r.0 == culprit && r.1 > w.tick) {
+                    continue;
+                }
+                let days = LADDER[times[i].min(3)];
+                let verdict = if serve {
+                    Verdict::Jail(days)
+                } else {
+                    Verdict::Pardon
+                };
+                w.submit(Command::Sentence { crime, verdict });
+                w.apply_pending();
+                times[i] += 1;
+                t.solved += 1;
+                releases.push((culprit, w.tick + u64::from(days) * DAY_TICKS));
+            }
+            w.step();
+            for c in w.crimes.iter().filter(|c| c.id >= seen) {
+                done.push((c.culprit, w.tick));
+                if w.citizens.get(c.culprit).is_some_and(|c| c.jail.is_some()) {
+                    t.locked_up += 1;
+                }
+            }
+            seen = w.next_crime;
+        }
+        t.crimes += done.len();
+        // Only terms whose whole window fits in the run.
+        for &(who, out) in releases.iter().filter(|r| r.1 + WINDOW <= w.tick) {
+            t.releases += 1;
+            t.after += done
+                .iter()
+                .filter(|d| d.0 == who && d.1 > out && d.1 <= out + WINDOW)
+                .count();
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn jail_curbs_crime() {
+        for (name, serve) in [("served", true), ("pardoned", false)] {
+            let mut t = Tally::default();
+            for seed in 1..=8 {
+                run(seed, serve, &mut t);
+            }
+            println!(
+                "{name}: crimes {} judged {} from a cell {} | releases {} crimes in the 10 days after {} ({:.2} a release)",
+                t.crimes,
+                t.solved,
+                t.locked_up,
+                t.releases,
+                t.after,
+                t.after as f64 / t.releases.max(1) as f64
+            );
         }
     }
 }

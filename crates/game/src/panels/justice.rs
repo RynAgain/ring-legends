@@ -43,7 +43,7 @@ fn crime_row(c: &sim::Crime, picked: bool) -> Row {
 /// Each crime, newest first, then the one picked with its evidence and
 /// the verdicts open for it, each with what it does.
 pub(crate) fn justice_page(world: &World, picked: Option<u32>) -> Page {
-    let mut blocks = widgets::frame("Justice (6)", Vec::new());
+    let mut blocks = widgets::frame("Justice (6)", judge_blocks(world));
     let crimes = world.crimes();
     if crimes.is_empty() {
         blocks.push(Block::Empty("No crimes".to_string()));
@@ -74,11 +74,39 @@ pub(crate) fn justice_page(world: &World, picked: Option<u32>) -> Page {
             .saturating_sub(world.tick())
             .div_ceil(sim::DAY_TICKS);
         blocks.push(Block::Line(vec![widgets::link(
-            &format!("Jailed: {}, {days} days left", hud::citizen_name(world, c)),
+            &format!(
+                "Jailed: {}, {days} days left, offences: {}",
+                hud::citizen_name(world, c),
+                world.offences(id)
+            ),
             Action::SelectCitizen(id),
         )]));
     }
     Page { blocks }
+}
+
+/// The automatic judge's switch and the jail days it gives, two to a
+/// line.
+fn judge_blocks(world: &World) -> Vec<Block> {
+    let on = world.auto_judge();
+    let mut blocks = vec![Block::Line(vec![widgets::toggle(
+        &format!("Automatic judge: {}", if on { "on" } else { "off" }),
+        on,
+        Action::ToggleAutoJudge,
+    )])];
+    let days = world.jail_days();
+    let mut cells = Vec::new();
+    for (rung, label) in ["1st", "2nd", "3rd", "Later"].into_iter().enumerate() {
+        let (rung, d) = (rung as u8, days[rung]);
+        let unit = if d == 1 { "day" } else { "days" };
+        cells.push(Cell::text(format!("{label}: {d} {unit}")).width(110.0));
+        cells.push(Cell::new(Some(Action::JailDays(rung, d - 1)), "-"));
+        cells.push(Cell::new(Some(Action::JailDays(rung, d + 1)), "+"));
+        if rung % 2 == 1 {
+            blocks.push(Block::Line(std::mem::take(&mut cells)));
+        }
+    }
+    blocks
 }
 
 pub(crate) fn justice_rows(world: &World, picked: Option<u32>) -> Vec<PanelRow> {
@@ -125,7 +153,11 @@ fn crime_blocks(world: &World, c: &sim::Crime) -> Vec<Block> {
         blocks.push(Block::Note(line.to_string(), Tone::Warn));
         return blocks;
     }
-    blocks.push(note(format!("Culprit: {}", c.culprit_name)));
+    let offences = match world.citizens().get(c.culprit) {
+        Some(_) => format!(", offences: {}", world.offences(c.culprit)),
+        None => String::new(),
+    };
+    blocks.push(note(format!("Culprit: {}{offences}", c.culprit_name)));
     if !c.awaiting() {
         return blocks;
     }

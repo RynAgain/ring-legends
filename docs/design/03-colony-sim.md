@@ -23,6 +23,8 @@ Built (#167). A visit to a tavern, temple or library takes its own tile: a free 
 
 A citizen with nothing to do who shares a tile, or stands about in a tavern, temple, library or guildhall, strolls: near their bed, to a free chair or to a friend, at half pace and never far in one go. Each citizen is considered every 50 ticks, and at most two set off at once, so a large crowd thins over several days. A stroller still counts as idle, so work, needs and orders take them at once. Nobody strolls during an alert or a raid, and strolls keep off farm plots, doorways, stairs, others' bedrooms, jails and hospitals.
 
+Justice. Stress only falls in a cell (25 a look, ten looks a day) and nothing is stolen or smashed from inside one. A term served to its end leaves them reformed for 3 days a day served (5% shorter per point of temper above the middle, longer below), in which they steal, snatch or strike a fifth as often; losing the cell early gives no spell. Jailed and pardoned offences are counted per person when judged, not when solved. The automatic judge (a switch on the Justice page, on in new forts) sentences a solved crime by the player's ladder (2, 5, 10, then 20 days) once the culprit is free and a cell is empty; it needs a sheriff and never exiles. Save version 86; older saves load with it off.
+
 ## Losing and reclaiming
 
 The colony is lost when no citizen the player directs is left alive. Founders grow old and die, so outliving them is expected; only an empty colony is a loss. The map, buildings and goods stay. The player can then send a new group of settlers, who walk in at a random edge of the map with the embark's provisions and carry on from what is left, or start a new colony.

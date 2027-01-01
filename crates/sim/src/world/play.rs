@@ -449,6 +449,32 @@ mod tests {
     }
 
     #[test]
+    fn the_automatic_judge_takes_the_played_citizen_to_a_cell() {
+        let mut w = hall();
+        let folk = folk(&mut w, 2);
+        let (c, sheriff) = (folk[0].0, folk[1].0);
+        play(&mut w, Some(c));
+        w.submit(Command::SetZone {
+            area: Area::single(at(30, 10)),
+            zone: Some(ZoneKind::Jail),
+        });
+        w.submit(Command::Appoint {
+            post: crate::Post::Sheriff,
+            citizen: sheriff,
+        });
+        w.apply_pending();
+        w.commit_crime(CrimeKind::Theft, c, None);
+        w.crimes[0].solved = true;
+        steps(&mut w, 50);
+        assert!(w.citizens().get(c).expect("live").jail.is_some());
+        assert_eq!(w.played(), None);
+        assert_eq!(w.check_invariants(), Ok(()));
+        play(&mut w, None);
+        steps(&mut w, 50);
+        assert_eq!(w.check_invariants(), Ok(()));
+    }
+
+    #[test]
     fn a_child_is_played_but_a_baby_is_not() {
         let mut w = scene(1, 0);
         let c = w.citizens().iter().next().expect("one").0;

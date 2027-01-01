@@ -1059,6 +1059,16 @@ pub enum Command {
         piece: crate::Piece,
         materials: crate::Picks,
     },
+    /// Lets the automatic judge sentence solved crimes, or stops it.
+    SetAutoJudge {
+        on: bool,
+    },
+    /// The automatic judge's jail days for one rung: the first, second,
+    /// third or later offence, from 0.
+    SetJailDays {
+        rung: u8,
+        days: u8,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]

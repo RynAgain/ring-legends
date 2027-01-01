@@ -708,6 +708,8 @@ mod tests {
         let mut w = world();
         waiting(&mut w, Purpose::Migrants);
         defectors(&mut w);
+        // Older saves load with the automatic judge off.
+        w.set_auto_judge(false);
         for version in [SAVE_VERSION - 1, SAVE_VERSION] {
             let bytes = w.save_bytes_as(version);
             let loaded = World::load_bytes(&bytes).expect("loads");

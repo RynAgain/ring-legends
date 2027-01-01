@@ -248,7 +248,8 @@ impl World {
         let Some(c) = self.citizens.get_mut(cid) else {
             return;
         };
-        match stage {
+        // Stress never rises in a cell.
+        match stage.filter(|_| c.jail.is_none()) {
             Some(s) if s >= WornStage::Years => c.feelings.stress = STRESS_MAX,
             Some(s) if s >= WornStage::Months => {
                 c.feelings.stress = (c.feelings.stress + WRENCH_STRESS).min(STRESS_MAX);
@@ -443,6 +444,12 @@ impl World {
             let percent = match wish {
                 RingWish::Longs => LONGING_PERCENT,
                 RingWish::Covets => COVET_PERCENT,
+            };
+            // Snatching is theft, which the freshly released mostly avoid.
+            let percent = if wearer.is_some() && self.reformed(id) {
+                (percent as f32 * super::justice::REFORM_SLIP) as _
+            } else {
+                percent
             };
             if rng.next_u64() % 100 >= percent {
                 continue;

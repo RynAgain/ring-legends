@@ -1250,7 +1250,8 @@ mod tests {
         assert_eq!(back.posting(engine()), w.posting(engine()));
 
         // A save from before has no machine assignments at its end.
-        let (old, _) = fort(1, Furniture::Ballista);
+        let (mut old, _) = fort(1, Furniture::Ballista);
+        old.set_auto_judge(false);
         for version in [77, 78] {
             let back = World::load_bytes(&old.save_bytes_as(version)).expect("an old save loads");
             assert!(back.posting(engine()).is_none());

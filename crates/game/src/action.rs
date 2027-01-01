@@ -430,6 +430,10 @@ pub(crate) enum Action {
     PickCrime(u32),
     /// Passes judgement on a crime's culprit.
     Sentence(u32, sim::Verdict),
+    /// Turns the automatic judge on or off.
+    ToggleAutoJudge,
+    /// Sets the jail days of one rung of the judge's ladder.
+    JailDays(u8, u8),
     /// Adds or takes back a lot of goods in the trade offer.
     TradeLot(sim::TradeSide, sim::MaterialId, bool),
     /// Takes everything off the trade table.

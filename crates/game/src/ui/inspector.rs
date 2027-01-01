@@ -151,6 +151,7 @@ fn status_tab(blocks: &mut Vec<Block>, card: &hud::Card) {
     for (text, tone) in [
         (&card.who, Tone::Normal),
         (&card.state, Tone::Normal),
+        (&card.record, Tone::Warn),
         (&card.injuries, Tone::Bad),
         (&card.kin, Tone::Normal),
         (&card.bonds, Tone::Normal),

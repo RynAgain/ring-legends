@@ -1972,6 +1972,8 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
         | Action::Appoint(..)
         | Action::Dismiss(_)
         | Action::Sentence(..)
+        | Action::ToggleAutoJudge
+        | Action::JailDays(..)
         | Action::TradeLot(..)
         | Action::TradeClear
         | Action::TradeAccept

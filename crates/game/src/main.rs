@@ -6507,6 +6507,37 @@ mod tests {
     }
 
     #[test]
+    fn the_justice_page_switches_the_judge_and_sets_the_days_by_mouse() {
+        let mut sim = new_sim(1, AREA);
+        let view = test_view();
+        let click = |sim: &mut Sim, label: &str, nth: usize| {
+            let rows = justice_rows(&sim.world, None);
+            let row = rows
+                .iter()
+                .find(|r| r.iter().any(|(_, l)| l.starts_with(label)))
+                .unwrap_or_else(|| panic!("no {label}"));
+            let action = row
+                .iter()
+                .filter_map(|(a, _)| *a)
+                .nth(nth)
+                .expect("a button");
+            let command = view.world_command(action, &sim.world).expect("a command");
+            sim.world.submit(command);
+            sim.world.apply_pending();
+        };
+        assert!(sim.world.auto_judge());
+        click(&mut sim, "Automatic judge: on", 0);
+        assert!(!sim.world.auto_judge());
+        click(&mut sim, "Automatic judge: off", 0);
+        assert!(sim.world.auto_judge());
+        click(&mut sim, "1st: 2 days", 0);
+        click(&mut sim, "1st: 1 day", 3);
+        click(&mut sim, "3rd: 10 days", 1);
+        click(&mut sim, "3rd: 11 days", 2);
+        assert_eq!(sim.world.jail_days(), [1, 6, 11, 19]);
+    }
+
+    #[test]
     fn the_justice_and_trade_panels_say_so_when_there_is_nothing_to_show() {
         let sim = new_sim(1, AREA);
         let justice = justice_rows(&sim.world, None);

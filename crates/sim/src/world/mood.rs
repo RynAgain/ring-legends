@@ -25,6 +25,9 @@ const SMASH_RANGE: i32 = 6;
 const SULK_TICKS: u16 = 150;
 /// Chance a citizen who starts sulking steals as well.
 const THEFT_CHANCE: f32 = 0.2;
+/// Stress a look at a prisoner takes away: ten looks a day.
+const CELL_CALM: u16 = 25;
+const REFORM_SALT: u64 = 0xbb67_ae85_84ca_a73b;
 
 /// Mood a good, a fine and an extravagant meal lift, for a basic one 0.
 pub const GOOD_MEAL_MOOD: i32 = 1;
@@ -582,12 +585,19 @@ impl World {
     /// Builds or eases stress, and acts on how high it is.
     fn strain(&mut self, cid: CitizenId, now: u64) {
         let relief = 2 * u16::from(self.charm_power(cid, TraitEffect::StrainRelief));
+        let reformed = self.reformed(cid);
         let c = self.citizens.get_mut(cid).expect("live");
         let score = c.feelings.mood_score(c.mind.facet(Facet::Temper));
         let will = c.mind.attribute(Attribute::Will);
         let ring_stress = c.ring_mark.stress();
         let f = &mut c.feelings;
         f.sulk = f.sulk.saturating_sub(MOOD_PERIOD as u16);
+        // A cell is where tempers cool: no theft or tantrum from inside.
+        if c.jail.is_some() {
+            f.stress = f.stress.saturating_sub(CELL_CALM + relief);
+            f.sulk = 0;
+            return;
+        }
         if score <= -4 {
             let hard = ((-score - 3) * 6).max(1) as u32;
             let scaled = (hard * (100 - 3 * (will - 10)).clamp(40, 160) as u32 / 100).max(1);
@@ -607,7 +617,12 @@ impl World {
         } else if f.frayed() && f.sulk == 0 && rng.chance(0.25) {
             f.sulk = SULK_TICKS;
             self.abandon(cid);
-            if rng.chance(THEFT_CHANCE) {
+            let slip = if reformed {
+                super::justice::REFORM_SLIP
+            } else {
+                1.0
+            };
+            if rng.chance(THEFT_CHANCE * slip) {
                 self.steal(cid);
             }
         }
@@ -636,7 +651,10 @@ impl World {
         if let Some((p, f)) = target {
             self.drop_furniture(p);
             self.add_site(p, super::Piece::Furniture(f));
-        } else {
+        } else if !self.reformed(cid)
+            || Rng::mixed(now ^ REFORM_SALT ^ u64::from(cid.index()).rotate_left(23))
+                .chance(super::justice::REFORM_SLIP)
+        {
             self.strike_nearest(cid);
         }
         self.events.push(Event::Tantrum {
@@ -903,6 +921,74 @@ mod tests {
             [ThoughtKind::KinDied, ThoughtKind::SleptOnGround]
         );
         assert_eq!(f.top_thoughts(9).len(), 4);
+    }
+
+    /// Crimes of one miserable citizen over many looks, each starting
+    /// `stress` strained.
+    fn crimes_of(stress: u16, reformed: bool) -> usize {
+        let mut w = crate::world::testkit::hall();
+        let a = crate::world::testkit::citizen(&mut w, 10, 10);
+        crate::world::testkit::citizen(&mut w, 11, 10);
+        let store = crate::Pos::new(10, 12, crate::world::testkit::Z);
+        w.submit(crate::Command::AddGoods {
+            at: store,
+            material: crate::material::WOOD,
+            amount: 5000,
+        });
+        w.submit(crate::Command::SetStockpile {
+            area: crate::Area::new(store, store),
+            on: true,
+        });
+        w.apply_pending();
+        if reformed {
+            w.reform_for_tests(a);
+        }
+        for look in 0..2000 {
+            let c = w.citizens.get_mut(a).unwrap();
+            c.feelings.stress = stress;
+            c.feelings.sulk = 0;
+            w.strain(a, look * MOOD_PERIOD);
+            let ids: Vec<_> = w.citizens.iter().map(|(id, _)| id).collect();
+            for id in ids {
+                w.citizens.get_mut(id).unwrap().body = Default::default();
+            }
+        }
+        w.next_crime as usize
+    }
+
+    #[test]
+    fn the_reformed_steal_and_strike_far_less() {
+        for stress in [FRAYED_AT + 10, STRESS_MAX] {
+            let (before, after) = (crimes_of(stress, false), crimes_of(stress, true));
+            assert!(after > 0, "some still come back");
+            assert!(after * 3 < before, "{stress}: {after} of {before}");
+        }
+    }
+
+    #[test]
+    fn stress_only_falls_in_a_cell_and_nothing_is_done_there() {
+        let mut w = crate::world::testkit::hall();
+        let a = crate::world::testkit::citizen(&mut w, 10, 10);
+        crate::world::testkit::citizen(&mut w, 11, 10);
+        let c = w.citizens.get_mut(a).unwrap();
+        c.jail = Some(crate::Jail {
+            cell: c.pos,
+            until: 99_999,
+            crime: 0,
+        });
+        c.feelings.stress = STRESS_MAX;
+        c.feelings.sulk = 100;
+        for look in 0..50u16 {
+            let c = w.citizens.get_mut(a).unwrap();
+            for kind in [ThoughtKind::Jailed, ThoughtKind::KinDied] {
+                c.feelings.think(kind, u64::from(look));
+            }
+            w.strain(a, u64::from(look) * MOOD_PERIOD);
+            let f = &w.citizens.get(a).unwrap().feelings;
+            assert_eq!(f.stress, STRESS_MAX.saturating_sub((look + 1) * CELL_CALM));
+            assert_eq!(f.sulk, 0);
+        }
+        assert_eq!(w.next_crime, 0);
     }
 
     #[test]

@@ -262,6 +262,8 @@ pub(crate) struct Card {
     /// Folk and age, such as "Dwarf, 63, elder".
     pub who: String,
     pub state: String,
+    /// Past offences judged, empty for none.
+    pub record: String,
     /// Injuries in words, and what is missing to treat them.
     pub injuries: String,
     pub kin: String,
@@ -379,6 +381,10 @@ pub(crate) fn card(sim: &Sim, view: &View) -> Option<Card> {
         name: citizen_name(world, c),
         who,
         state: doing(world, id, c),
+        record: match world.offences(id) {
+            0 => String::new(),
+            n => format!("Offences: {n}"),
+        },
         injuries: injury_words(world, c),
         kin,
         bonds: bonds_line(world, c),
