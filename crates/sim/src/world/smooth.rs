@@ -72,7 +72,8 @@ impl World {
     /// What a room is worth: a point for each smoothed tile, three and the
     /// cut for each engraved one, a point for each chair, table or
     /// bookcase, and more for fine things: each built floor, door, chair
-    /// and table counts by what it is made of.
+    /// and table counts by what it is made of, and each statue by that and
+    /// by its cut.
     pub fn room_value(&self, zone: &Zone) -> u32 {
         let tiles: u32 = self
             .room_box(zone)
@@ -91,14 +92,16 @@ impl World {
             .filter_map(|p| self.map.get(p).filter(|t| t.shape() == Shape::Floor))
             .map(|t| material::finish(t.material()).saturating_sub(1))
             .sum();
-        let pieces: u32 = self
-            .furniture
-            .iter()
-            .filter(|&(&p, &f)| {
-                zone.area.contains(p)
-                    && matches!(f, Furniture::Chair | Furniture::Table | Furniture::Bookcase)
+        let pieces: u32 = zone
+            .area
+            .positions()
+            .map(|p| match self.furniture.get(&p) {
+                Some(Furniture::Chair | Furniture::Table | Furniture::Bookcase) => {
+                    material::finish(self.furniture_material(p)).div_ceil(2)
+                }
+                Some(Furniture::Statue) => self.statue_worth(p),
+                _ => 0,
             })
-            .map(|(&p, _)| material::finish(self.furniture_material(p)).div_ceil(2))
             .sum();
         tiles + floors + pieces
     }

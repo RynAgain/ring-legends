@@ -115,3 +115,57 @@ fn a_statue_ordered_from_the_build_menu_is_set_up_from_its_item() {
     assert_eq!(w.placed.get(&at(8, 5)), Some(&id));
     assert_eq!(w.statue_at(at(8, 5)).unwrap().shows, shows);
 }
+
+fn zone_of(w: &mut World, kind: crate::ZoneKind) -> crate::ZoneId {
+    w.submit(crate::Command::SetZone {
+        area: crate::Area::new(at(3, 3), at(9, 9)),
+        zone: Some(kind),
+    });
+    w.apply_pending();
+    w.zones().iter().next().expect("a zone").0
+}
+
+#[test]
+fn a_statue_adds_to_its_room_the_beauty_around_it_and_the_wealth_of_the_fort() {
+    let mut w = testkit::hall();
+    let zone = zone_of(&mut w, crate::ZoneKind::ThroneRoom);
+    let value = |w: &World| w.room_value(w.zones().get(zone).unwrap());
+    let (w_, _, _) = w.map.size();
+    let beauty = |w: &World, p: Pos| w.beauty_grid(Z)[(p.y * w_ + p.x) as usize];
+    let points = |w: &World, p: Pos| {
+        let i = w.items.get(w.placed[&p]).unwrap();
+        statue_points(i.material, i.quality)
+    };
+    let (bare, worth) = (value(&w), w.wealth());
+    let shows = Likeness::Person(Folk::Elf, Pose::Ruling);
+    w.put_statue_for_tests(at(5, 5), material::MARBLE, shows, 0);
+    let marble = points(&w, at(5, 5));
+    assert_eq!(value(&w), bare + marble);
+    assert!(beauty(&w, at(7, 7)) > 0 && beauty(&w, at(5, 5)) == beauty(&w, at(7, 7)));
+    assert_eq!(beauty(&w, at(8, 5)), 0, "too far");
+    assert!(w.wealth() > worth);
+    w.put_statue_for_tests(at(6, 8), material::SYLUVEL, shows, 0);
+    let fine = points(&w, at(6, 8));
+    assert!(marble > 0 && fine > 0);
+    assert_eq!(value(&w), bare + marble + fine);
+    w.put_statue_for_tests(at(12, 5), material::GOLD, shows, 0);
+    assert_eq!(value(&w), bare + marble + fine, "outside the room");
+    w.drop_furniture(at(5, 5));
+    assert_eq!(value(&w), bare + fine);
+}
+
+#[test]
+fn points_rise_with_the_material_and_with_the_cut() {
+    let worth = |m| statue_points(m, Quality::Plain);
+    let order = [
+        material::STONE,
+        material::MARBLE,
+        material::GOLD,
+        material::SYLUVEL,
+    ];
+    assert!(order.windows(2).all(|m| worth(m[0]) < worth(m[1])));
+    let cuts: Vec<u32> = [Quality::Plain, Quality::Masterwork]
+        .map(|q| statue_points(material::STONE, q))
+        .to_vec();
+    assert!(cuts[0] < cuts[1]);
+}

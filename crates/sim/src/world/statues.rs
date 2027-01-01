@@ -95,6 +95,14 @@ impl World {
         self.statue(*self.placed.get(&p)?)
     }
 
+    /// Room points of the statue standing at `p`, 0 if none does.
+    pub(super) fn statue_worth(&self, p: Pos) -> u32 {
+        (self.placed.get(&p))
+            .and_then(|&id| self.items.get(id))
+            .filter(|i| i.kind == ItemKind::Statue)
+            .map_or(0, |i| statue_points(i.material, i.quality))
+    }
+
     /// Chooses what the new statue `item` shows.
     pub(super) fn carve_statue(&mut self, item: ItemId) {
         let seed = self.tick ^ u64::from(item.index()) << 24 ^ STATUE_SALT;

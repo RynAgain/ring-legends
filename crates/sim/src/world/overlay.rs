@@ -2,7 +2,7 @@
 //! level. Beauty, danger and room value are worked out when asked; traffic
 //! is a decayed count of steps, saved and hashed.
 
-use super::{Furniture, World};
+use super::{Furniture, STATUE_REACH, World};
 use crate::Pos;
 use std::collections::BTreeMap;
 
@@ -49,7 +49,7 @@ impl World {
 
     /// How fine each tile of level `z` looks: smoothed and engraved stone
     /// and chairs, tables and bookcases, felt on the tile and its eight
-    /// neighbours.
+    /// neighbours, and statues, felt as far as [`STATUE_REACH`].
     pub fn beauty_grid(&self, z: i32) -> Vec<u8> {
         let mut sums = vec![0u32; self.level_len()];
         let mut spread = |p: Pos, worth: u32| {
@@ -66,6 +66,12 @@ impl World {
         for (p, f) in self.furniture.iter().filter(|(p, _)| p.z == z) {
             if matches!(f, Furniture::Chair | Furniture::Table | Furniture::Bookcase) {
                 spread(*p, DECOR_BEAUTY);
+            }
+        }
+        for (&p, _) in (self.furniture.iter()).filter(|(p, f)| p.z == z && **f == Furniture::Statue)
+        {
+            for near in around(p, STATUE_REACH) {
+                self.add(&mut sums, near, self.statue_worth(p));
             }
         }
         sums.into_iter().map(|v| (v * 8).min(255) as u8).collect()
@@ -135,6 +141,11 @@ impl World {
             sums[i] += v;
         }
     }
+}
+
+/// The tiles of the level no farther than `reach` from `p`, its own too.
+pub(super) fn around(p: Pos, reach: i32) -> impl Iterator<Item = Pos> {
+    (-reach..=reach).flat_map(move |dy| (-reach..=reach).map(move |dx| p.offset(dx, dy, 0)))
 }
 
 const AROUND: [(i32, i32); 9] = [
