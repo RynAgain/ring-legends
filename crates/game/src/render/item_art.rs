@@ -443,9 +443,11 @@ fn goods_shape(material: MaterialId) -> &'static Shape {
         | material::HOPVINE_SEED
         | material::MIRECAP_SEED
         | material::PALEMALT_SEED
+        | material::SILKCAP_SEED
         | material::GOLDGRAIN => &SACK,
         material::WOOL
         | material::FLAX
+        | material::SILKCAP
         | material::HIDE
         | material::CLOTH
         | material::LEATHER

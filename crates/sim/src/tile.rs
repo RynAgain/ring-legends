@@ -37,11 +37,14 @@ pub mod material {
     pub const MIRECAP: MaterialId = 76;
     /// A cave crop, brewed.
     pub const PALEMALT: MaterialId = 77;
+    /// A cave crop, woven into cloth at a loom.
+    pub const SILKCAP: MaterialId = 94;
     pub const GOLDGRAIN_SEED: MaterialId = 78;
     pub const FLAX_SEED: MaterialId = 79;
     pub const HOPVINE_SEED: MaterialId = 80;
     pub const MIRECAP_SEED: MaterialId = 81;
     pub const PALEMALT_SEED: MaterialId = 82;
+    pub const SILKCAP_SEED: MaterialId = 95;
     // The kitchen's better meals. `MEAL` is the basic one.
     /// Cooked from three base ingredients; lifts mood a little.
     pub const GOOD_MEAL: MaterialId = 83;

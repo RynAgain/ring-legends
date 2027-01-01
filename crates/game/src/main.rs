@@ -96,7 +96,8 @@ const START_ANIMALS: usize = 12;
 const START_SUPPLIES: u16 = 150;
 /// Seeds of each crop brought along at embark.
 const START_SEEDS: u16 = 20;
-/// Seeds of each extra crop (goldgrain, flax, hopvine, mirecap, palemalt):
+/// Seeds of each extra crop (goldgrain, flax, hopvine, mirecap, palemalt,
+/// silkcap):
 /// enough to sow a few plots of each, so a plot set to one grows from day
 /// one, while sunroot and dimcap stay the staples; more is bought at embark.
 const START_TRIAL_SEEDS: u16 = 5;

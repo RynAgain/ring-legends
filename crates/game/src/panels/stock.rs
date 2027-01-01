@@ -43,6 +43,7 @@ pub(crate) const LEDGER: &[(&str, Goods)] = &[
                     material::HOPVINE_SEED,
                     material::MIRECAP_SEED,
                     material::PALEMALT_SEED,
+                    material::SILKCAP_SEED,
                 ],
             ),
             (
@@ -62,6 +63,7 @@ pub(crate) const LEDGER: &[(&str, Goods)] = &[
             ("Wool", &[material::WOOL]),
             ("Hides", &[material::HIDE]),
             ("Flax", &[material::FLAX]),
+            ("Silkcap", &[material::SILKCAP]),
             ("Cloth", &[material::CLOTH]),
             ("Leather", &[material::LEATHER]),
         ],

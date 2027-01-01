@@ -12,7 +12,12 @@ const SURFACE: [CropKind; 4] = [
     CropKind::Flax,
     CropKind::Hopvine,
 ];
-const CAVE: [CropKind; 3] = [CropKind::Dimcap, CropKind::Mirecap, CropKind::Palemalt];
+const CAVE: [CropKind; 4] = [
+    CropKind::Dimcap,
+    CropKind::Mirecap,
+    CropKind::Palemalt,
+    CropKind::Silkcap,
+];
 
 fn on_ground(w: &World, m: MaterialId) -> u32 {
     w.piles()
@@ -115,6 +120,7 @@ fn every_crop_has_its_numbers_and_its_light() {
         (CropKind::Hopvine, "hopvine", true, 32, 3),
         (CropKind::Mirecap, "mirecap", false, 44, 3),
         (CropKind::Palemalt, "palemalt", false, 36, 3),
+        (CropKind::Silkcap, "silkcap", false, 40, 3),
     ];
     assert_eq!(table.len(), CropKind::ALL.len());
     let goods = [
@@ -125,6 +131,7 @@ fn every_crop_has_its_numbers_and_its_light() {
         (material::HOPVINE, material::HOPVINE_SEED),
         (material::MIRECAP, material::MIRECAP_SEED),
         (material::PALEMALT, material::PALEMALT_SEED),
+        (material::SILKCAP, material::SILKCAP_SEED),
     ];
     for ((kind, name, surface, ripe, harvest), (crop, seed)) in table.into_iter().zip(goods) {
         assert_eq!(CropKind::ALL[table_index(kind)], kind);
@@ -431,8 +438,9 @@ fn goldgrain_is_milled_cooked_and_brewed() {
 }
 
 #[test]
-fn flax_is_woven_into_cloth() {
+fn flax_and_silkcap_are_woven_into_cloth() {
     made(material::FLAX, WorkshopKind::Loom, material::CLOTH, 1);
+    made(material::SILKCAP, WorkshopKind::Loom, material::CLOTH, 1);
 }
 
 #[test]
@@ -446,7 +454,12 @@ fn mirecap_is_cooked_and_eaten_as_it_is() {
     made(material::MIRECAP, WorkshopKind::Kitchen, material::MEAL, 2);
     assert!(Need::Hunger.relief().contains(&material::MIRECAP));
     assert_eq!(Need::Hunger.left_after(material::MIRECAP), 1_500);
-    for m in [material::GOLDGRAIN, material::FLAX, material::HOPVINE] {
+    for m in [
+        material::GOLDGRAIN,
+        material::FLAX,
+        material::HOPVINE,
+        material::SILKCAP,
+    ] {
         assert!(!Need::Hunger.relief().contains(&m), "{m} is not raw food");
     }
 }
@@ -471,6 +484,7 @@ fn a_new_crop_and_its_seed_are_worth_something_and_flax_more() {
         assert_eq!(sim::unit_value(kind.seed()), 1, "{} seed", kind.name());
     }
     assert_eq!(sim::unit_value(material::FLAX), 2);
+    assert_eq!(sim::unit_value(material::SILKCAP), 2);
     assert_eq!(sim::unit_value(material::GOLDGRAIN), 1);
     assert_eq!(sim::unit_value(material::HOPVINE), 1);
     assert_eq!(sim::unit_value(material::MIRECAP), 1);

@@ -4,7 +4,7 @@
 //! - under the open sky, on soil, a plot takes the surface crops: sunroot,
 //!   goldgrain, flax and hopvine,
 //! - under a roof, on soil or mud, it takes the cave crops: dimcap,
-//!   mirecap and palemalt.
+//!   mirecap, palemalt and silkcap.
 //!
 //! A plot grows what it is told to (`Plot::pick`, set from its page), or
 //! with no pick, sunroot in the open and dimcap under a roof. A pick that
@@ -20,8 +20,8 @@
 //! Surface crops also stop in a frost.
 //!
 //! Sunroot, dimcap and mirecap are eaten as they are, and cooked into
-//! meals; goldgrain is milled to flour, cooked and brewed; flax is woven
-//! into cloth at a loom; hopvine and palemalt are brewed.
+//! meals; goldgrain is milled to flour, cooked and brewed; flax and
+//! silkcap are woven into cloth at a loom; hopvine and palemalt are brewed.
 //!
 //! The year has four seasons. Surface crops are planted in spring and
 //! summer (hopvine until autumn) and ripen well before winter; cave
@@ -77,10 +77,11 @@ pub enum CropKind {
     Hopvine,
     Mirecap,
     Palemalt,
+    Silkcap,
 }
 
 impl CropKind {
-    pub const ALL: [CropKind; 7] = [
+    pub const ALL: [CropKind; 8] = [
         CropKind::Sunroot,
         CropKind::Dimcap,
         CropKind::Goldgrain,
@@ -88,6 +89,7 @@ impl CropKind {
         CropKind::Hopvine,
         CropKind::Mirecap,
         CropKind::Palemalt,
+        CropKind::Silkcap,
     ];
 
     pub fn name(self) -> &'static str {
@@ -99,6 +101,7 @@ impl CropKind {
             CropKind::Hopvine => "hopvine",
             CropKind::Mirecap => "mirecap",
             CropKind::Palemalt => "palemalt",
+            CropKind::Silkcap => "silkcap",
         }
     }
 
@@ -121,6 +124,7 @@ impl CropKind {
             CropKind::Hopvine => 32,
             CropKind::Mirecap => 44,
             CropKind::Palemalt => 36,
+            CropKind::Silkcap => 40,
         }
     }
 
@@ -133,6 +137,7 @@ impl CropKind {
             CropKind::Hopvine => material::HOPVINE,
             CropKind::Mirecap => material::MIRECAP,
             CropKind::Palemalt => material::PALEMALT,
+            CropKind::Silkcap => material::SILKCAP,
         }
     }
 
@@ -145,6 +150,7 @@ impl CropKind {
             CropKind::Hopvine => material::HOPVINE_SEED,
             CropKind::Mirecap => material::MIRECAP_SEED,
             CropKind::Palemalt => material::PALEMALT_SEED,
+            CropKind::Silkcap => material::SILKCAP_SEED,
         }
     }
 
@@ -160,7 +166,7 @@ impl CropKind {
                 matches!(season, Season::Spring | Season::Summer)
             }
             CropKind::Hopvine => season != Season::Winter,
-            CropKind::Dimcap | CropKind::Mirecap | CropKind::Palemalt => true,
+            CropKind::Dimcap | CropKind::Mirecap | CropKind::Palemalt | CropKind::Silkcap => true,
         }
     }
 
@@ -170,7 +176,7 @@ impl CropKind {
             CropKind::Sunroot | CropKind::Flax | CropKind::Hopvine | CropKind::Palemalt => 3,
             CropKind::Dimcap => 2,
             CropKind::Goldgrain => 4,
-            CropKind::Mirecap => 3,
+            CropKind::Mirecap | CropKind::Silkcap => 3,
         }
     }
 }

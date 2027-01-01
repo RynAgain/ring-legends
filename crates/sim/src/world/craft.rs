@@ -402,6 +402,7 @@ const LOOM: &[Recipe] = &[
     Recipe::item(material::CLOTH, 2, 80, ItemKind::Bed),
     Recipe::item(material::CLOTH, 2, 80, ItemKind::Clothes),
     Recipe::bulk(material::FLAX, 2, 70, material::CLOTH, 1),
+    Recipe::bulk(material::SILKCAP, 2, 70, material::CLOTH, 1),
 ];
 const TANNERY: &[Recipe] = &[
     Recipe::bulk(material::HIDE, 1, 70, material::LEATHER, 1),

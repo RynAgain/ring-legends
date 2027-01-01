@@ -169,11 +169,13 @@ pub fn goods_color(m: MaterialId) -> Rgb {
         material::HOPVINE => [140, 190, 90],
         material::MIRECAP => [150, 120, 96],
         material::PALEMALT => [214, 206, 170],
+        material::SILKCAP => [214, 228, 240],
         material::GOLDGRAIN_SEED => [180, 160, 100],
         material::FLAX_SEED => [110, 120, 150],
         material::HOPVINE_SEED => [120, 150, 100],
         material::MIRECAP_SEED => [120, 100, 90],
         material::PALEMALT_SEED => [170, 164, 140],
+        material::SILKCAP_SEED => [158, 170, 184],
         material::MEAL => [226, 140, 90],
         material::GOOD_MEAL => [230, 154, 78],
         material::FINE_MEAL => [234, 170, 66],
@@ -943,6 +945,7 @@ pub fn crop_color(kind: CropKind) -> Rgb {
         CropKind::Hopvine => [140, 190, 90],
         CropKind::Mirecap => [150, 120, 96],
         CropKind::Palemalt => [214, 206, 170],
+        CropKind::Silkcap => [214, 228, 240],
     }
 }
 
