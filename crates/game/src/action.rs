@@ -475,6 +475,8 @@ pub(crate) enum Action {
     ToggleBans,
     /// Lets the librarian ask for copies and translations, or stops them.
     ToggleLibraryOrders,
+    /// Lets people write books of their own wish, or stops them.
+    ToggleOwnBooks,
     /// Sets an auto fort part to a level.
     AutoLevel(sim::AutoPart, u8),
     AutoPreset(sim::Preset),

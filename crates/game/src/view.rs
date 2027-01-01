@@ -711,6 +711,7 @@ impl View {
             | Action::RefusePostDemand(_)
             | Action::ToggleBans
             | Action::ToggleLibraryOrders
+            | Action::ToggleOwnBooks
             | Action::AutoLevel(..)
             | Action::AutoPreset(_)
             | Action::AutoFavour(..)
@@ -914,6 +915,9 @@ impl View {
             }),
             Action::ToggleLibraryOrders => Some(Command::SetLibraryOrders {
                 on: !world.library_orders(),
+            }),
+            Action::ToggleOwnBooks => Some(Command::SetOwnBooks {
+                on: !world.own_books(),
             }),
             Action::AutoLevel(part, level) => Some(Command::SetAutoLevel { part, level }),
             Action::AutoPreset(preset) => Some(Command::SetAutoPreset { preset }),
@@ -1650,6 +1654,7 @@ impl View {
             | Action::RefusePostDemand(_)
             | Action::ToggleBans
             | Action::ToggleLibraryOrders
+            | Action::ToggleOwnBooks
             | Action::AutoLevel(..)
             | Action::AutoPreset(_)
             | Action::AutoFavour(..)

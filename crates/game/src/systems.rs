@@ -2334,6 +2334,7 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
         | Action::RefusePostDemand(_)
         | Action::ToggleBans
         | Action::ToggleLibraryOrders
+        | Action::ToggleOwnBooks
         | Action::AutoLevel(..)
         | Action::AutoPreset(_)
         | Action::AutoFavour(..)

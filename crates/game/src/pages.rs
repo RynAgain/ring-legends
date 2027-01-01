@@ -1560,7 +1560,7 @@ fn library_blocks(rows: impl Iterator<Item = PanelRow>) -> Vec<Block> {
             [(None, head)] if LIBRARY_HEADS.contains(&head.as_str()) => {
                 Block::Section(head.clone())
             }
-            [(Some(a @ Action::ToggleLibraryOrders), label)] => {
+            [(Some(a @ (Action::ToggleLibraryOrders | Action::ToggleOwnBooks)), label)] => {
                 let on = label.ends_with(": on");
                 Block::Line(vec![widgets::toggle(label, on, *a)])
             }
@@ -1572,6 +1572,10 @@ fn library_blocks(rows: impl Iterator<Item = PanelRow>) -> Vec<Block> {
                 let posts = Cell::new(posts.0, &posts.1).width(64.0);
                 let label = Cell::text(label).width(104.0);
                 Block::Line(vec![label, widgets::link(name, *a).width(200.0), posts])
+            }
+            [(None, label), (Some(a @ Action::SelectCitizen(_)), name)] => {
+                let label = Cell::text(label).width(104.0);
+                Block::Line(vec![label, widgets::link(name, *a).width(200.0)])
             }
             _ => block_of(row),
         });
@@ -1619,6 +1623,18 @@ fn librarian_rows(world: &World) -> Vec<PanelRow> {
             Some(Action::ToggleLibraryOrders),
             format!("Copies and translations: {on}"),
         )));
+    }
+    let on = if world.own_books() { "on" } else { "off" };
+    rows.push(one((
+        Some(Action::ToggleOwnBooks),
+        format!("People write their own books: {on}"),
+    )));
+    if let Some((who, title)) = world.open_wish() {
+        rows.push(vec![
+            (None, "Writes:".to_string()),
+            (Some(Action::SelectCitizen(who)), name_of(world, who)),
+        ]);
+        rows.push(one((None, title.to_string())));
     }
     rows
 }

@@ -114,6 +114,36 @@ A reading takes 600 ticks, so the same time at work gives 600. The next reading 
 
 The library page says who the librarian is and how many books are loose or in water, and which copy or translation is in work.
 
+### Books of their own
+
+Built (#231). Now and then a grown person who may write gets the wish to write a book. Nobody orders it.
+
+- **The wish.** Looked at once a day. One wish is open in the fort at a time, and a person waits a year between two. The chance a year is 1.2% for each point of weight: 1, plus a fifth of their best skill, up to 3 for wits, focus and curiosity, 3 for the old, and up to 3 for what they lived through. That makes about 1 book a year at 20 people and 3 to 4 at 80. Above 80 the chance per person falls, so a great fort writes no more.
+- **What they tell.** What weighs most in their life, with some luck. A kind that was written here in the last 6 years counts for less, so the shelf stays mixed. If they have nothing to tell, no wish comes.
+
+| Book | Who can write it | Made as |
+|---|---|---|
+| Craft | Level 10 or more in a craft; less likely when the fort has such books | Codex |
+| Memoir | Anyone with enough to tell; every 15 years at most | Codex |
+| Account | Who was here and grown for a raid, a siege, a great beast, a demon, a flood, a great show or the founding | Codex |
+| Old home | Who lived 5 years or more in a town and has kin there, living or buried | Codex |
+| Verses or hymns | Who has a god, a loss, an old home or a trade to sing of; every 4 years at most | Scroll |
+| Letter to the dead | Who lost a partner, child, parent, brother, sister or friend | Scroll |
+
+- **Only what they know.** A moment of the fort is told by those who were here for it. A death is told by kin and friends who lived in the same place then. Nobody writes the same book twice.
+- **The text** is kept as facts (who, where, which year), not as words, so it stays right when the people in it are dead. The writer's nature sets the voice: warm, fierce, proud, wary, curious, stern or plain. Copies slip in it as in a history.
+- **Writing it.** In their free time, at a free scriptorium, with the fort's paper, ink and binding. The order is: the player, then the librarian, then a wish. An order of the player's sends the writer away, even one who has begun. A wish needs the same spare stock as the librarian's copies. The writer gets up every 200 ticks to eat, sleep or work, and leaves at once for a need, an alert or a raider. A wish with no free bench, stock or hour for 10 days goes away.
+- **Readers.** A craft book teaches as any other. A memoir or a letter stirs the reader the first time: see the table.
+
+| Reader of a memoir or letter | Mood, for 4 days |
+|---|---|
+| A stranger to the writer | +1 |
+| Lived in the fort with them | +2 |
+| Kin or a friend | +3 |
+| The writer | 0 |
+
+The news tells of each finished book, and its Open button opens it. The switch "People write their own books" is on the library page, next to the librarian's, and is on from the start.
+
 ## Readable text
 
 Opening a book shows prose rendered from its `contents` through templates, in the author's voice (dry chronicle, boastful saga, fearful rumour). Lost or drifted details appear as they were written, not as the truth.

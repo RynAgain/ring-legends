@@ -174,6 +174,74 @@ fn staff(world: &mut World) {
     }
 }
 
+const MEMOIR: &str = "My Years at Ash-Gate";
+
+/// A memoir on the shelf, by one with parents, a partner and children.
+fn memoir(world: &mut World) {
+    use sim::{Fact, Home, OwnForm, Tie, Voice, Word};
+    let people = world.people();
+    let year = people.year;
+    let adults = people.adults_at(Home::Town(1));
+    let old = |&&p: &&u32| {
+        let p = people.get(p);
+        p.partner.is_some() && p.mother.is_some() && p.age(year) > 45
+    };
+    let &me = adults.iter().find(old).expect("one with kin");
+    let who = people.get(me);
+    let first = |fact| Knowledge::Own(fact);
+    let mut tells = vec![
+        first(Fact::Opens {
+            form: OwnForm::Memoir,
+            voice: Voice::Warm,
+            roll: 0x4d200,
+            year,
+            age: who.age(year),
+            fort: Word::new("Ash-Gate"),
+            to: None,
+        }),
+        first(Fact::Born {
+            year: who.born,
+            at: Home::Town(1),
+            mother: who.mother,
+            father: who.father,
+        }),
+    ];
+    let partner = who.partner.expect("married");
+    tells.push(first(Fact::Married { who: partner }));
+    for child in people.children(me).take(2) {
+        let year = people.get(child).born;
+        tells.push(first(Fact::Child { who: child, year }));
+    }
+    tells.extend([
+        first(Fact::Came {
+            year: year - 9,
+            from: Home::Town(1),
+            first: false,
+        }),
+        first(Fact::Lost {
+            who: who.mother.expect("a mother"),
+            tie: Tie::Parent,
+            year: year - 6,
+            age: 71,
+            cause: Some(sim::DeathCause::OldAge),
+        }),
+        first(Fact::Raid {
+            from: 2,
+            year: year - 4,
+            count: 14,
+            siege: false,
+        }),
+        first(Fact::Skill {
+            labor: 0,
+            level: 12,
+            best: false,
+        }),
+        first(Fact::Closes),
+    ]);
+    let (medium, folk) = (Medium::Codex, who.folk);
+    world.write_book(at(33, 12), MEMOIR.into(), Some(me), medium, folk, tells);
+}
+
 /// A hall with a library of many books by several writers.
 fn library() -> (Sim, sim::ZoneId) {
     let mut map = sim::Map::layered(4, 4, FLAT_DEPTH, SURFACE, &mut sim::Rng::new(3));
@@ -225,7 +293,10 @@ fn library() -> (Sim, sim::ZoneId) {
             tells[i % tells.len()].clone(),
         );
     }
+    memoir(&mut world);
     staff(&mut world);
+    let all: Vec<_> = world.citizens().iter().map(|(id, _)| id).collect();
+    assert!(all.into_iter().any(|id| world.start_wish(id)), "one wishes");
     let (zone, _) = world.zone_at(at(33, 12)).expect("a library");
     (Sim::running(world), zone)
 }
@@ -265,6 +336,17 @@ fn pictures_of_the_library_page() {
         }
         let target = walk.target.clone();
         let name = format!("{dir}/book-{w}x{h}-{scale}.png");
+        shoot(&mut walk.app, target, &name);
+        let lore = &walk.sim().world.people().lore;
+        let titled = |b: &sim::Book| b.title == MEMOIR;
+        let memoir = lore.books.iter().position(titled).expect("a memoir") as u32;
+        walk.app.world_mut().resource_mut::<View>().site_page =
+            Some(crate::hud::SitePage::Book(memoir));
+        for _ in 0..10 {
+            walk.app.update();
+        }
+        let target = walk.target.clone();
+        let name = format!("{dir}/memoir-{w}x{h}-{scale}.png");
         shoot(&mut walk.app, target, &name);
     }
 }

@@ -2599,6 +2599,16 @@ mod tests {
         w.submit(off.unwrap());
         w.apply_pending();
         assert!(page(&w).contains(&switch("off")));
+        let switch = |on: &str| {
+            let label = format!("People write their own books: {on}");
+            vec![(Some(Action::ToggleOwnBooks), label)]
+        };
+        assert!(page(&w).contains(&switch("on")));
+        let off = view.world_command(Action::ToggleOwnBooks, &w);
+        assert_eq!(off, Some(Command::SetOwnBooks { on: false }));
+        w.submit(off.unwrap());
+        w.apply_pending();
+        assert!(page(&w).contains(&switch("off")));
     }
 
     #[test]
