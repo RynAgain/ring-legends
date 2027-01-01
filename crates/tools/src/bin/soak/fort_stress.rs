@@ -25,7 +25,7 @@ pub const MONTH_TICKS: u64 = RUN_YEAR / 12;
 const START_SUPPLIES: u16 = 150;
 const START_SEEDS: u16 = 20;
 
-pub const CSV_HEADER: &str = "seed,month,tick,citizens,rooms,built,levels_dug,workshops,items,beds,food,drink,deaths,causes,tantrums,phase,p50_us,p99_us,max_us,rss_mb\n";
+pub const CSV_HEADER: &str = "seed,month,tick,citizens,rooms,built,levels_dug,workshops,items,beds,food,drink,deaths,causes,tantrums,phase,p50_us,p99_us,max_us,rss_mb,wealth,rank,places\n";
 
 /// One run month of one run.
 pub struct Row {
@@ -49,12 +49,16 @@ pub struct Row {
     pub p99_us: f64,
     pub max_us: f64,
     pub rss_mb: f64,
+    pub wealth: u64,
+    pub rank: &'static str,
+    /// The places working now, split by `;`.
+    pub places: String,
 }
 
 impl Row {
     pub fn csv(&self) -> String {
         format!(
-            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{:.1},{:.1},{:.1},{:.0}\n",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{:.1},{:.1},{:.1},{:.0},{},{},{}\n",
             self.seed,
             self.month,
             self.tick,
@@ -75,6 +79,9 @@ impl Row {
             self.p99_us,
             self.max_us,
             self.rss_mb,
+            self.wealth,
+            self.rank,
+            self.places,
         )
     }
 }
@@ -343,6 +350,13 @@ impl Tally {
             p99_us: percentile(times, 0.99),
             max_us: times.last().copied().unwrap_or(0.0),
             rss_mb: peak_rss_bytes() as f64 / (1024.0 * 1024.0),
+            wealth: world.wealth(),
+            rank: world.rank().name(),
+            places: (sim::Place::ALL.into_iter())
+                .filter(|&p| world.place_works(p))
+                .map(sim::Place::name)
+                .collect::<Vec<_>>()
+                .join(";"),
         }
     }
 
@@ -431,6 +445,9 @@ pub fn run(seed: u64, args: &Args) -> Outcome {
         let row = tally.row(&world, seed, tick + 1, &mut month_times);
         month_times.clear();
         spot_shortage(&mut out, &row);
+        if args.measure {
+            eprint!("{}", row.csv());
+        }
         if row.p99_us / 1000.0 >= P99_FAIL_MS {
             out.failure.get_or_insert(format!(
                 "month {} tick p99 {:.2} ms is over {P99_FAIL_MS} ms",
@@ -445,7 +462,9 @@ pub fn run(seed: u64, args: &Args) -> Outcome {
                 "no growth and no phase change for {RUN_YEAR} ticks by tick {}",
                 tick + 1
             ));
-            break;
+            if !args.measure {
+                break;
+            }
         }
     }
     all_times.sort_by(f64::total_cmp);
@@ -578,6 +597,9 @@ mod tests {
             p99_us: 0.0,
             max_us: 0.0,
             rss_mb: 0.0,
+            wealth: 0,
+            rank: "",
+            places: String::new(),
         }
     }
 

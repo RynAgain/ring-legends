@@ -237,7 +237,9 @@ pub use needs_report::{
     BedsRow, DayCount, HISTORY_DAYS, MachinesRow, NeedsLog, NeedsReport, SeatsRow, StockRow,
     StoreRow, StoreTier, Trend, WaterRow, WorkshopRow,
 };
-pub use nobles::{Ask, DEMAND_DAYS, DEMAND_FAILED_STANDING, DEMAND_MET_STANDING, Demand, Rank};
+pub use nobles::{
+    Ask, DEMAND_DAYS, DEMAND_FAILED_STANDING, DEMAND_MET_STANDING, Demand, Place, Rank,
+};
 pub use perch::{CLIMB_TICKS, FLEE_TREE_STEPS, Perch, TREE_LEVELS, TREE_TOP};
 pub use plants::{
     BERRIES_PER_PICK, FRUIT_PER_TREE, Forage, PICK_TICKS, PICK_TRIPS_PER_PASS, Plant, PlantKind,

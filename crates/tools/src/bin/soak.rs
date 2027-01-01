@@ -31,7 +31,8 @@
 //! `--fort-stress true` runs the Full auto preset from a real embark (`--founders`,
 //! default 7; `--bare true` leaves out the pick, axe and building-goods kit; `--depth` chunks deep, default 4; `--years` of 20,000 ticks each, not game years, default 3) and logs
 //! one CSV row a month of 1,666 ticks. It fails if the fort dies, stalls for 20,000 ticks or breaks
-//! the 07 tick limits. See 07 "Fort stress".
+//! the 07 tick limits. See 07 "Fort stress". `--measure true` prints each
+//! row as it goes and does not stop a run that stalls.
 //! `--mechanisms true` places levers, bridges, spike traps and piston walls
 //! (reach, facing and safety set at random), links and
 //! pulls them every so often; a bridge that cannot finish rising or a
@@ -120,6 +121,8 @@ struct Args {
     fort_stress: bool,
     /// The fort stress founds its forts on dry sites, with no open water.
     dry: bool,
+    /// The fort stress prints each row as it goes and runs on past a stall.
+    measure: bool,
     fort_plan: bool,
     founders: u32,
     years: u64,
@@ -261,6 +264,7 @@ fn base_args() -> Args {
         perf: false,
         fort_stress: false,
         dry: false,
+        measure: false,
         fort_plan: false,
         founders: 7,
         years: 3,
@@ -310,6 +314,7 @@ fn parse_args() -> Result<Args, String> {
             "--cpu-time" => args.cpu_time = value.parse().map_err(|_| bad())?,
             "--fort-stress" => args.fort_stress = value.parse().map_err(|_| bad())?,
             "--dry" => args.dry = value.parse().map_err(|_| bad())?,
+            "--measure" => args.measure = value.parse().map_err(|_| bad())?,
             "--fort-plan" => args.fort_plan = value.parse().map_err(|_| bad())?,
             "--founders" => args.founders = value.parse().map_err(|_| bad())?,
             "--bare" => args.bare = value.parse().map_err(|_| bad())?,
@@ -2200,7 +2205,7 @@ fn main() -> ExitCode {
         Ok(a) => a,
         Err(e) => {
             eprintln!(
-                "{e}\nusage: soak [--seeds N] [--first-seed N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true] [--raids true] [--siege true [--siege-ballistas N]] [--background true] [--world-size N] [--mechanisms true] [--machines true] [--magic true] [--tailor true] [--auto-fort true] [--cpu-time true] [--perf true] [--fort-plan true [--founders N] [--years N]] [--fort-stress true [--founders N] [--years N] [--depth N] [--bare true] [--dry true]] (--years counts 20000 ticks each, not game years) [--water N] [--fires N]"
+                "{e}\nusage: soak [--seeds N] [--first-seed N] [--ticks N] [--citizens N] [--animals N] [--max-p99-ms F] [--save-every N] [--csv DIR] [--chunks N] [--births true] [--raids true] [--siege true [--siege-ballistas N]] [--background true] [--world-size N] [--mechanisms true] [--machines true] [--magic true] [--tailor true] [--auto-fort true] [--cpu-time true] [--perf true] [--fort-plan true [--founders N] [--years N]] [--fort-stress true [--founders N] [--years N] [--depth N] [--bare true] [--dry true] [--measure true]] (--years counts 20000 ticks each, not game years) [--water N] [--fires N]"
             );
             return ExitCode::from(2);
         }

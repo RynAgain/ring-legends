@@ -157,7 +157,7 @@ impl World {
 
     /// The books lying on the tiles of one library zone, with their
     /// quality as a number from 1.
-    fn zone_books(&self, zone: ZoneId) -> Vec<(BookId, u32)> {
+    pub(super) fn zone_books(&self, zone: ZoneId) -> Vec<(BookId, u32)> {
         let Some(z) = self.zones.get(zone) else {
             return Vec::new();
         };

@@ -160,7 +160,7 @@ pub use world::{
 };
 pub use world::{
     Ask, DEMAND_DAYS, DEMAND_FAILED_STANDING, DEMAND_MET_STANDING, DIRECTOR_LOG_CAP, Demand,
-    Difficulty, Rank, SiegeDig,
+    Difficulty, Place, Rank, SiegeDig,
 };
 pub use world::{BAG_SLOTS, Bag, Deed, Lack, Load};
 pub use world::{

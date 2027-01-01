@@ -95,6 +95,48 @@ impl Rank {
     }
 }
 
+/// A place the colony has to keep working to rise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    Tavern,
+    Temple,
+    /// A trade depot, with a broker to run it.
+    Depot,
+    /// A guild and its hall.
+    GuildHall,
+    /// A library with a book in it.
+    Library,
+    Hospital,
+    Barracks,
+    Vault,
+}
+
+impl Place {
+    pub const ALL: [Place; 8] = [
+        Place::Tavern,
+        Place::Temple,
+        Place::Depot,
+        Place::GuildHall,
+        Place::Library,
+        Place::Hospital,
+        Place::Barracks,
+        Place::Vault,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Place::Tavern => "tavern",
+            Place::Temple => "temple",
+            Place::Depot => "depot with a broker",
+            Place::GuildHall => "guildhall",
+            Place::Library => "library with a book",
+            Place::Hospital => "hospital",
+            Place::Barracks => "barracks",
+            Place::Vault => "vault",
+        }
+    }
+}
+
 /// What a noble asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Ask {
@@ -164,6 +206,26 @@ impl World {
                 .any(|(_, z)| z.kind == kind && z.area.positions().count() >= usize::from(tiles)),
             Ask::Make { kind, total } => self.items_of(kind) >= u32::from(total),
             Ask::NoExport { .. } => false,
+        }
+    }
+
+    /// Whether the place stands and can be used now.
+    pub fn place_works(&self, place: Place) -> bool {
+        let zone = |kind| {
+            self.zones
+                .iter()
+                .any(|(_, z)| z.kind == kind && z.area.positions().any(|p| self.map.walkable(p)))
+        };
+        match place {
+            Place::Tavern => zone(ZoneKind::Tavern),
+            Place::Temple => zone(ZoneKind::Temple),
+            Place::Depot => self.depot().is_some() && self.has_post(Post::Broker),
+            Place::GuildHall => self.guilds.iter().any(|g| g.hall),
+            Place::Library => (self.zones.iter())
+                .any(|(id, z)| z.kind == ZoneKind::Library && !self.zone_books(id).is_empty()),
+            Place::Hospital => zone(ZoneKind::Hospital),
+            Place::Barracks => zone(ZoneKind::Barracks),
+            Place::Vault => zone(ZoneKind::Vault),
         }
     }
 
@@ -355,6 +417,21 @@ const _: () = assert!(DEMAND_DAYS * crate::DAY_TICKS < SEASON_TICKS);
 mod tests {
     use super::*;
     use crate::world::testkit::hall;
+    use crate::{Area, Command, Pos};
+
+    #[test]
+    fn a_place_works_once_it_is_zoned() {
+        let mut w = hall();
+        assert!(Place::ALL.iter().all(|&p| !w.place_works(p)));
+        let at = Pos::new(2, 2, crate::world::testkit::Z);
+        w.submit(Command::SetZone {
+            area: Area::new(at, at),
+            zone: Some(ZoneKind::Tavern),
+        });
+        w.apply_pending();
+        assert!(w.place_works(Place::Tavern));
+        assert!(!w.place_works(Place::Temple));
+    }
 
     #[test]
     fn a_ban_on_metal_covers_a_bar_of_any_metal_and_no_other_good() {
