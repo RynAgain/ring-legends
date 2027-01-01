@@ -2,7 +2,7 @@
 
 use super::atlas::{Atlas, SIDE, Tex, uv};
 use super::cards::{Backs, Side, facing, frame, side, spot};
-use super::hands::hands;
+use super::hands::{Held, hands};
 use super::hud::{self, hud};
 use super::mesh::{self, Layer, Quads};
 use super::scene::{self, Chunk, Grid, LEVEL};
@@ -109,7 +109,7 @@ pub(super) struct Session {
     bar: Entity,
     /// Whether the player has let the pointer go, to click the buttons.
     /// Otherwise the mouse turns the head.
-    free: bool,
+    pub(super) free: bool,
     /// The citizen lives on their own, and the eye goes where they go.
     pub(super) auto: bool,
     /// The tile the body was last sent to.
@@ -119,6 +119,7 @@ pub(super) struct Session {
     pub(super) hud: Entity,
     /// The list of things to do, while it is open.
     pub(super) menu: Option<Entity>,
+    pub(super) held: Option<Held>,
     /// Notches the wheel has turned short of the next slot.
     pub(super) wheel: f32,
     /// Pictures for the slots.
@@ -425,6 +426,7 @@ fn start(commands: &mut Commands, sim: &Sim, who: CitizenId, stores: &mut Stores
         apart: 0.0,
         hud: hud::spawn(commands, camera),
         menu: None,
+        held: None,
         wheel: 0.0,
         icons: HashMap::new(),
         art: Box::new(Baked::new()),

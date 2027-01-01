@@ -1,6 +1,6 @@
 use super::atlas::Atlas;
 use super::cards::{Side, facing, side, turn_round};
-use super::hands::{Choice, Offer, aim};
+use super::hands::{Choice, Offer, Ring, aim};
 use super::hud::{Gauge, News, gauges};
 use super::mesh::{self, ChunkMesh};
 use super::scene::LEVEL;
@@ -972,7 +972,7 @@ fn a_click_takes_up_and_the_list_offers_the_rest() {
     let who = app.world().resource::<Session>().who;
     assert!(app.world().resource::<Sim>().world.asleep(who));
     // A step wakes them.
-    hold(&mut app, KeyCode::KeyW, true);
+    tap(&mut app, KeyCode::KeyW);
     frame(&mut app);
     frame(&mut app);
     assert!(!app.world().resource::<Sim>().world.asleep(who));
@@ -1052,4 +1052,147 @@ fn auto_keeps_the_slots_and_leaving_lays_them_down() {
     tap(&mut app, KeyCode::Escape);
     frame(&mut app);
     assert!(app.world().resource::<Sim>().world.bag().is_none());
+}
+
+/// Someone with a pick in hand, looking at a floor beside them that stairs
+/// can be dug in.
+fn with_a_pick() -> (App, Pos) {
+    let mut app = running();
+    let at = body(&app);
+    let mut sim = app.world_mut().resource_mut::<Sim>();
+    let (kind, material) = (sim::ItemKind::Pick, material::IRON_BAR);
+    sim.world
+        .submit(sim::Command::AddItem { at, kind, material });
+    let deed = sim::Deed::Take;
+    sim.world.submit(sim::Command::Do { at, deed });
+    sim.world.apply_pending();
+    let stairs = sim::Deed::Dig(sim::DigKind::Stair);
+    let (way, floor) = [(0, -1), (-1, 0), (0, 1), (1, 0)]
+        .into_iter()
+        .enumerate()
+        .map(|(turns, (x, y))| (turns as f32, at.offset(x, y, 0)))
+        .find(|&(_, p)| sim.world.deeds(p).contains(&stairs))
+        .expect("open floor beside");
+    let mut session = app.world_mut().resource_mut::<Session>();
+    session.yaw = way * std::f32::consts::FRAC_PI_2;
+    session.pitch = -0.5;
+    frame(&mut app);
+    (app, floor)
+}
+
+fn left(app: &mut App, down: bool) {
+    let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+    if down {
+        mouse.press(MouseButton::Left);
+    } else {
+        mouse.release(MouseButton::Left);
+    }
+    app.update();
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .clear();
+}
+
+fn at_work(app: &App) -> Option<(Pos, sim::Deed, f32)> {
+    app.world().resource::<Sim>().world.at_work()
+}
+
+fn ringed(app: &mut App) -> bool {
+    let mut rings = app.world_mut().query_filtered::<&Visibility, With<Ring>>();
+    *rings.single(app.world()).expect("one ring") == Visibility::Inherited
+}
+
+#[test]
+fn work_goes_on_while_the_button_is_down() {
+    use sim::{Command, Deed, DigKind, DigOrder};
+    let (mut app, floor) = with_a_pick();
+    assert_eq!(offer(&mut app), None, "nobody asked for stairs");
+    let area = sim::Area::single(floor);
+    let order = DigOrder::new(DigKind::Stair);
+    let mut sim = app.world_mut().resource_mut::<Sim>();
+    sim.world.submit(Command::Designate { area, order });
+    frame(&mut app);
+    assert_eq!(offer(&mut app).as_deref(), Some("Dig stairs"));
+    assert!(!ringed(&mut app));
+
+    left(&mut app, true);
+    for _ in 0..4 {
+        frame(&mut app);
+    }
+    let (at, deed, far) = at_work(&app).expect("digging");
+    assert_eq!((at, deed), (floor, Deed::Dig(DigKind::Stair)));
+    assert!(far > 0.0 && ringed(&mut app));
+    left(&mut app, false);
+    frame(&mut app);
+    assert_eq!(at_work(&app), None);
+    assert!(!ringed(&mut app));
+
+    left(&mut app, true);
+    for _ in 0..60 {
+        frame(&mut app);
+    }
+    let shape = app.world().resource::<Sim>().world.map().get(floor);
+    assert_eq!(shape.expect("inside").shape(), Shape::Stair);
+    assert_eq!(at_work(&app), None, "done, with the button still down");
+}
+
+#[test]
+fn work_from_the_list_goes_on_until_a_click() {
+    use sim::{Deed, DigKind};
+    let (mut app, floor) = with_a_pick();
+    let pick = |app: &mut App| {
+        click(app, MouseButton::Right);
+        let stairs = choices(app)
+            .into_iter()
+            .find(|o| o.1 == Deed::Dig(DigKind::Stair))
+            .expect("on the list")
+            .0;
+        app.world_mut().entity_mut(stairs).insert(Hovered(true));
+        click(app, MouseButton::Left);
+        for _ in 0..3 {
+            frame(app);
+        }
+    };
+    pick(&mut app);
+    assert_eq!(at_work(&app).expect("digging").0, floor);
+    assert!(ringed(&mut app));
+    // Nothing else to click on.
+    app.world_mut().resource_mut::<Session>().pitch = 0.5;
+    frame(&mut app);
+    click(&mut app, MouseButton::Left);
+    frame(&mut app);
+    assert_eq!(at_work(&app), None);
+}
+
+#[test]
+fn work_is_named_for_what_it_is_done_to() {
+    use super::hands::words;
+    use sim::{Command, Deed, DigKind, Furniture, Piece};
+    let (mut app, floor) = with_a_pick();
+    let area = sim::Area::single(floor);
+    let under = body(&app);
+    let world = &mut app.world_mut().resource_mut::<Sim>().world;
+    let down = Deed::Dig(DigKind::Deconstruct);
+    assert_eq!(words(world, floor, down), "Take down floor");
+    world.submit(Command::PlanWall {
+        area,
+        material: None,
+    });
+    world.submit(Command::AddGoods {
+        at: under,
+        material: material::BLOCK,
+        amount: 4,
+    });
+    let deed = Deed::TakeLoad;
+    world.submit(Command::Do { at: under, deed });
+    world.submit(Command::HoldSlot { slot: 1 });
+    world.apply_pending();
+    assert_eq!(world.sites()[&floor].piece, Piece::Wall);
+    assert_eq!(words(world, floor, Deed::Bring), "Add block to wall");
+    assert_eq!(words(world, floor, Deed::Build), "Build wall");
+    world.submit(Command::CancelDesignation { area });
+    let furniture = Furniture::Table;
+    world.submit(Command::PlaceFurniture { area, furniture });
+    world.apply_pending();
+    assert_eq!(words(world, floor, down), "Take down table");
 }

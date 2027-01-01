@@ -46,6 +46,7 @@ mod gate_m9;
 mod gather;
 mod gore;
 mod guilds;
+mod handwork;
 mod haul;
 mod heat;
 mod housing;
@@ -797,6 +798,9 @@ pub struct World {
     /// Wall and floor sites over an existing wall or floor, which the
     /// builder swaps for a new one once the new material is at the tile.
     replacing: BTreeSet<Pos>,
+    /// Not saved: who was at it goes on with it after a load.
+    #[serde(skip)]
+    handwork: Option<handwork::HandWork>,
     #[serde(skip)]
     scratch_path: Vec<Pos>,
     pending: Vec<Command>,
@@ -1003,6 +1007,7 @@ impl World {
             engrave: BTreeSet::new(),
             engravings: BTreeMap::new(),
             scrub: BTreeSet::new(),
+            handwork: None,
             scratch_path: Vec::new(),
             pending: Vec::new(),
             applying: Vec::new(),
@@ -1199,6 +1204,7 @@ impl World {
             // a need is urgent, not at every pause.
             self.update_alert();
             self.assign_squads();
+            self.settle_handwork();
             self.assign_work();
             self.walk_held_in();
             self.assign_housing();
@@ -1287,6 +1293,7 @@ impl World {
         self.carry_babies();
         self.move_animals();
         self.work();
+        self.settle_handwork();
         self.log_bench_ticks();
         self.update_mood();
         self.update_justice();
@@ -1505,6 +1512,7 @@ impl World {
             Command::Do { at, deed } => self.do_deed(at, deed),
             Command::LiveOn => self.live_on(),
             Command::HoldSlot { slot } => self.hold_slot(slot),
+            Command::LetGo => self.let_go(),
             Command::QueueAdd { at, recipe, count } => {
                 self.queue_add(self.bench_of(at), recipe, count)
             }
@@ -1686,19 +1694,25 @@ impl World {
         }
     }
 
+    /// Whether the tile has no job yet and can be dug this way.
+    fn takes_dig(&self, p: Pos, kind: DigKind) -> bool {
+        self.map.get(p).is_some_and(|tile| {
+            !tile.designated()
+                && kind.can_dig(tile.shape())
+                && (kind != DigKind::Deconstruct || self.can_take_down(p))
+                && (kind == DigKind::Deconstruct || !self.mechs.contains_key(&p))
+                && !self.in_piston_zone(p)
+                && !self.replacing.contains(&p)
+                && tile.material() != material::DEEP_ROCK
+        })
+    }
+
     /// Adds a job unless the tile already has one or cannot be dug this way.
     fn add_job(&mut self, p: Pos, order: DigOrder) -> bool {
-        let tile = self.map.get(p).expect("jobs are inside the map");
-        if tile.designated()
-            || !order.kind.can_dig(tile.shape())
-            || (order.kind == DigKind::Deconstruct && !self.can_take_down(p))
-            || (order.kind != DigKind::Deconstruct && self.mechs.contains_key(&p))
-            || self.in_piston_zone(p)
-            || self.replacing.contains(&p)
-            || tile.material() == material::DEEP_ROCK
-        {
+        if !self.takes_dig(p, order.kind) {
             return false;
         }
+        let tile = self.map.get(p).expect("jobs are inside the map");
         self.map.set(p, tile.with_designated(true));
         let job = self.jobs.insert(Job {
             target: p,

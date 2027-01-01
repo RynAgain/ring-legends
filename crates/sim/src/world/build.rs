@@ -477,6 +477,14 @@ pub struct Site {
 }
 
 impl Site {
+    pub(super) fn deliver(&mut self, m: MaterialId, amount: u16) {
+        let i = slot(m).expect("only building material is brought");
+        self.delivered[i] += amount;
+        if self.lead[i] == 0 {
+            self.lead[i] = m;
+        }
+    }
+
     pub fn brought(&self) -> u16 {
         self.delivered.iter().sum()
     }
@@ -1162,6 +1170,7 @@ impl World {
     pub(super) fn work_build(&mut self, cid: CitizenId) {
         let citizen = self.citizens.get(cid).expect("live");
         let (at, build) = (citizen.pos, citizen.build.expect("called for builders"));
+        let by_hand = citizen.played;
         if let Some(f) = build.item {
             self.work_build_item(cid, at, build, f);
             return;
@@ -1185,17 +1194,17 @@ impl World {
                     self.drop_build(cid);
                 }
             }
-            _ if !self.build_stands(&build).contains(&at) => self.drop_build(cid),
+            _ if !self.build_stands(&build).contains(&at)
+                && !(by_hand && self.builds_from(at, build.site)) =>
+            {
+                self.drop_build(cid)
+            }
             Some(fetch) => {
                 let site = self
                     .sites
                     .get_mut(&build.site)
                     .expect("builds keep their site");
-                let i = slot(fetch.material).expect("fetches carry building material");
-                site.delivered[i] += fetch.amount;
-                if site.lead[i] == 0 {
-                    site.lead[i] = fetch.material;
-                }
+                site.deliver(fetch.material, fetch.amount);
                 self.rooms_version += 1;
                 self.citizens.get_mut(cid).expect("live").build = Some(Build {
                     fetch: None,

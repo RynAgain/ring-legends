@@ -7,7 +7,7 @@
 use super::mechanism::Mech;
 use super::needs::{Errand, Stage};
 use super::{CitizenId, Furniture, MOVE_TICKS, Need, World, ZoneKind};
-use crate::{LifeStage, Pos, Shape, material};
+use crate::{DigKind, LifeStage, Pos, Shape, material};
 
 /// Steps the played citizen may be behind the player.
 const TRAIL: usize = 4;
@@ -34,6 +34,12 @@ pub enum Deed {
     DrinkHeld,
     /// Lays down what is in hand.
     Drop,
+    /// Digs the tile, or takes down what stands there.
+    Dig(DigKind),
+    Fell,
+    /// Puts what is in hand to a planned piece.
+    Bring,
+    Build,
 }
 
 impl World {
@@ -85,6 +91,7 @@ impl World {
         let Some(cid) = self.played() else {
             return;
         };
+        self.let_go();
         self.keep_tool(cid);
         let c = self.citizens.get_mut(cid).expect("live");
         c.played = false;
@@ -103,11 +110,14 @@ impl World {
         if c.errand.is_some() || !near {
             return deeds;
         }
+        let mut later = Vec::new();
+        self.work_deeds(cid, at, &mut deeds, &mut later);
         if at.z != c.pos.z {
             if at == c.pos.offset(at.x - c.pos.x, at.y - c.pos.y, -1) && self.draws_here(c.pos, at)
             {
                 deeds.push(Deed::Drink);
             }
+            deeds.append(&mut later);
             return deeds;
         }
         match self.mechs.get(&at) {
@@ -118,9 +128,9 @@ impl World {
             Some(Mech::Door(_) | Mech::Hatch(_)) if at != c.pos => deeds.push(Deed::Lock),
             _ => {}
         }
-        let mut later = Vec::new();
+        let mut sated = Vec::new();
         let mut offer = |need: Need, deed: Deed| match c.needs.stage(need) {
-            Stage::Fine => later.push(deed),
+            Stage::Fine => sated.push(deed),
             _ => deeds.push(deed),
         };
         if self.relief_at(Need::Hunger, at) {
@@ -139,6 +149,7 @@ impl World {
         if most > 1 {
             deeds.push(Deed::TakeOne);
         }
+        deeds.append(&mut sated);
         deeds.append(&mut later);
         if at == c.pos {
             if self.relief_in_hand(Need::Hunger).is_some() {
@@ -206,6 +217,10 @@ impl World {
         if !self.deeds(at).contains(&deed) {
             return;
         }
+        if deed.is_work() {
+            return self.set_to_work(cid, at, deed);
+        }
+        self.let_go();
         let here = self.citizens.get(cid).expect("live").pos;
         let (need, to) = match deed {
             Deed::Pull => {
@@ -227,6 +242,8 @@ impl World {
             Deed::EatHeld => return self.relieve_from_hand(cid, Need::Hunger),
             Deed::DrinkHeld => return self.relieve_from_hand(cid, Need::Thirst),
             Deed::Drop => return self.drop_hand(),
+            Deed::Bring => return self.bring_from_hand(at),
+            Deed::Dig(_) | Deed::Fell | Deed::Build => unreachable!("work"),
             Deed::Eat => (Need::Hunger, at),
             Deed::Drink if self.draws_here(here, at) => (Need::Thirst, here),
             Deed::Drink => (Need::Thirst, at),

@@ -106,11 +106,11 @@ impl World {
     }
 
     pub(super) fn hold_slot(&mut self, slot: u8) {
-        if let Some(bag) = &mut self.bag
-            && usize::from(slot) < BAG_SLOTS
-        {
-            bag.hand = slot;
+        if usize::from(slot) >= BAG_SLOTS || self.bag.as_ref().is_none_or(|b| b.hand == slot) {
+            return;
         }
+        self.let_go();
+        self.bag.as_mut().expect("has slots").hand = slot;
     }
 
     /// The played citizen lays down what is in hand.

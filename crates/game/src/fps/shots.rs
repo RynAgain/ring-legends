@@ -19,7 +19,7 @@ use super::mesh::Layer;
 use super::scene::{Grid, Kind, LEVEL};
 use super::view::{Door, Session, bevy_mesh};
 use super::walk::Eye;
-use sim::{Command, Deed, Pos};
+use sim::{Command, Deed, DigKind, Pos};
 
 fn out() -> PathBuf {
     let home = std::env::var_os("HOME").expect("home");
@@ -690,4 +690,29 @@ fn picture_of_the_words_over_it() {
         window: Entity::PLACEHOLDER,
     });
     walk.picture(at, middle(front), -0.9, "list.png");
+
+    let world = &walk.sim().world;
+    let pick = |load: &Option<sim::Load>| {
+        matches!(load, Some(sim::Load::Item(i))
+            if world.items().get(*i).is_some_and(|i| i.kind == sim::ItemKind::Pick))
+    };
+    let slots = &world.bag().expect("played").slots;
+    let slot = slots.iter().position(pick).expect("a pick") as u8;
+    give(&mut walk, Command::HoldSlot { slot });
+    walk.session().free = false;
+    give(
+        &mut walk,
+        Command::Do {
+            at: front,
+            deed: Deed::Dig(DigKind::Stair),
+        },
+    );
+    {
+        let mut sim = walk.app.world_mut().resource_mut::<crate::Sim>();
+        for _ in 0..sim::DIG_TICKS / 2 {
+            sim.world.step();
+        }
+        assert!(sim.world.at_work().is_some());
+    }
+    walk.picture(at, middle(front), -0.9, "work.png");
 }

@@ -1035,6 +1035,8 @@ pub enum Command {
     HoldSlot {
         slot: u8,
     },
+    /// The citizen the player is stops the work they are at.
+    LetGo,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]

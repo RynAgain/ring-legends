@@ -7,6 +7,7 @@ use super::view::Session;
 use super::walk::Eye;
 use crate::Sim;
 use crate::hud::item_text;
+use crate::names::piece_name;
 use crate::render::material_name;
 use crate::shell_spawn::{PANEL, button_color};
 use crate::ui::theme;
@@ -14,20 +15,30 @@ use crate::view::View;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
-use sim::{Command, Deed, Load, Mech, Pos, World};
+use sim::{Command, Deed, DigKind, Load, Mech, Piece, Pos, Shape, World};
+use std::f32::consts::TAU;
 
 /// Tiles from the eye that the hands reach.
 const ARM: f32 = 2.2;
 const STEP: f32 = 0.05;
 const DOT: f32 = 4.0;
+const RING: f32 = 26.0;
 
 /// The dot in the middle of the screen.
 #[derive(Component)]
 pub(super) struct Dot;
 
+/// Round the dot, filling up as the work in hand goes on.
+#[derive(Component)]
+pub(super) struct Ring;
+
 /// What the left button would do.
 #[derive(Component)]
 pub(super) struct Offer;
+
+/// Work the left button is held down on: where, what, and the tick it was
+/// last asked for.
+pub(super) type Held = (Pos, Deed, u64);
 
 #[derive(Component)]
 pub(super) struct Choice(pub(super) Pos, pub(super) Deed);
@@ -115,7 +126,65 @@ pub(super) fn words(world: &World, at: Pos, deed: Deed) -> String {
             Some(load) => format!("Drop {}", load_text(world, load)),
             None => "Drop".into(),
         },
+        Deed::Dig(kind) => match kind {
+            DigKind::Floor => "Dig".into(),
+            DigKind::Stair => "Dig stairs".into(),
+            DigKind::Channel => "Dig channel".into(),
+            DigKind::Ramp => "Dig ramp".into(),
+            DigKind::Remove | DigKind::Deconstruct => {
+                format!("Take down {}", standing(world, at))
+            }
+        },
+        Deed::Fell => "Fell tree".into(),
+        Deed::Bring => {
+            let what = match world.in_hand() {
+                Some(Load::Goods { material, .. }) => material_name(material).to_string(),
+                Some(Load::Item(i)) => world
+                    .items()
+                    .get(i)
+                    .map_or_else(String::new, |item| item_text(world, item)),
+                None => String::new(),
+            };
+            format!("Add {what} to {}", planned(world, at))
+        }
+        Deed::Build => format!("Build {}", planned(world, at)),
     }
+}
+
+fn planned(world: &World, at: Pos) -> &'static str {
+    world.sites().get(&at).map_or("", |s| piece_name(s.piece))
+}
+
+/// What a digger would take down at `at`.
+fn standing(world: &World, at: Pos) -> &'static str {
+    if let Some(&furniture) = world.furniture().get(&at) {
+        return piece_name(Piece::Furniture(furniture));
+    }
+    if let Some(mech) = world.mechanisms().get(&at) {
+        return piece_name(Piece::Mechanism(mech.kind()));
+    }
+    match world.map().get(at).map(sim::Tile::shape) {
+        Some(Shape::Wall) => "wall",
+        Some(Shape::Stair) => "stairs",
+        Some(Shape::Ramp) => "ramp",
+        _ => "floor",
+    }
+}
+
+/// A ring filled clockwise from the top, `done` of the way.
+fn ring(done: f32) -> BorderGradient {
+    let (full, back) = (Color::WHITE, Color::BLACK.with_alpha(0.5));
+    let turn = done.clamp(0.0, 1.0) * TAU;
+    ConicGradient::new(
+        UiPosition::CENTER,
+        vec![
+            AngularColorStop::new(full, 0.0),
+            AngularColorStop::new(full, turn),
+            AngularColorStop::new(back, turn),
+            AngularColorStop::new(back, TAU),
+        ],
+    )
+    .into()
 }
 
 fn label(text: String) -> impl Bundle {
@@ -129,7 +198,7 @@ fn label(text: String) -> impl Bundle {
     )
 }
 
-/// The dot and the offer under it, filling `root`.
+/// The dot, the ring and the offer under them, filling `root`.
 pub(super) fn spawn(root: &mut ChildSpawnerCommands) {
     let middle = |top: f32| Node {
         position_type: PositionType::Absolute,
@@ -149,6 +218,18 @@ pub(super) fn spawn(root: &mut ChildSpawnerCommands) {
         BackgroundColor(Color::WHITE),
         Outline::new(Val::Px(1.0), Val::Px(0.0), Color::BLACK),
         Dot,
+    ));
+    root.spawn(middle(-RING / 2.0)).with_child((
+        Node {
+            width: Val::Px(RING),
+            height: Val::Px(RING),
+            border: UiRect::all(Val::Px(4.0)),
+            border_radius: BorderRadius::MAX,
+            ..default()
+        },
+        ring(0.0),
+        Visibility::Hidden,
+        Ring,
     ));
     root.spawn(middle(16.0)).with_children(|row| {
         row.spawn((
@@ -208,7 +289,8 @@ pub(super) fn hands(
     session: Option<ResMut<Session>>,
     mut choices: Query<(&Hovered, &Choice, &mut BackgroundColor)>,
     mut offers: Query<(&mut Visibility, &Children), (With<Offer>, Without<Dot>)>,
-    mut dots: Query<&mut Visibility, With<Dot>>,
+    mut dots: Query<&mut Visibility, (With<Dot>, Without<Ring>)>,
+    mut rings: Query<(&mut Visibility, &mut BorderGradient), (With<Ring>, Without<Offer>)>,
     mut texts: Query<&mut Text>,
 ) {
     let Some(mut session) = session else {
@@ -232,21 +314,24 @@ pub(super) fn hands(
         commands.entity(menu).despawn();
     }
 
+    if session.held.is_some() && !(looking && mouse.pressed(MouseButton::Left)) {
+        session.held = None;
+        sim.world.submit(Command::LetGo);
+    }
+
     let world = &sim.world;
+    let way = (session.yaw, session.pitch);
+    let of_place = |p: Pos, d: Deed| !of_hand(d) && (d != Deed::Sleep || bed(world, p));
     let target = looking
         .then(|| {
-            let way = (session.yaw, session.pitch);
             aim(&session.grid, &session.eye, way, |p| {
-                world
-                    .deeds(p)
-                    .iter()
-                    .any(|&d| !of_hand(d) && (d != Deed::Sleep || bed(world, p)))
+                world.first_deed(p).is_some_and(|d| of_place(p, d))
             })
         })
         .flatten();
-    let deeds: Vec<Deed> = target.map_or_else(Vec::new, |at| world.deeds(at));
     let under = world.citizens().get(session.who).map(|c| c.pos);
-    let first = target.zip(deeds.first().copied()).or_else(|| {
+    let first = target.and_then(|at| Some((at, world.first_deed(at)?)));
+    let first = first.or_else(|| {
         let at = under.filter(|_| looking)?;
         let held = [Deed::EatHeld, Deed::DrinkHeld];
         let deed = world.deeds(at).into_iter().find(|d| held.contains(d))?;
@@ -274,13 +359,28 @@ pub(super) fn hands(
             Visibility::Hidden
         });
     }
+    let work = world.at_work();
+    for (mut shown, mut gradient) in &mut rings {
+        shown.set_if_neq(match work {
+            Some(_) if looking => Visibility::Inherited,
+            _ => Visibility::Hidden,
+        });
+        if let Some((.., done)) = work {
+            gradient.set_if_neq(ring(done));
+        }
+    }
     if !looking {
         return;
     }
     if mouse.just_pressed(MouseButton::Right) {
+        let target = target.or_else(|| {
+            aim(&session.grid, &session.eye, way, |p| {
+                world.deeds(p).iter().any(|&d| of_place(p, d))
+            })
+        });
         let mut all: Vec<(Pos, Deed)> = target
             .into_iter()
-            .flat_map(|at| deeds.iter().map(move |&d| (at, d)))
+            .flat_map(|at| world.deeds(at).into_iter().map(move |d| (at, d)))
             .collect();
         if let Some(under) = under {
             for deed in world.deeds(under) {
@@ -293,8 +393,21 @@ pub(super) fn hands(
         if !all.is_empty() {
             session.menu = Some(list(&mut commands, world, session.camera, &all));
         }
-    } else if clicked && let Some((at, deed)) = first {
-        sim.world.submit(Command::Do { at, deed });
+    } else if let Some((at, deed)) = first.filter(|(_, d)| d.is_work()) {
+        let tick = world.tick();
+        // Asked for again when it was broken off with the button down.
+        let asked = session
+            .held
+            .is_some_and(|(p, d, since)| (p, d) == (at, deed) && (work.is_some() || since == tick));
+        if clicked || session.held.is_some() && !asked {
+            session.held = Some((at, deed, tick));
+            sim.world.submit(Command::Do { at, deed });
+        }
+    } else if clicked {
+        sim.world.submit(match first {
+            Some((at, deed)) => Command::Do { at, deed },
+            None => Command::LetGo,
+        });
     }
 }
 

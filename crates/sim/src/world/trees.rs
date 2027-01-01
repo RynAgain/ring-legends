@@ -517,13 +517,15 @@ impl World {
     pub(super) fn work_fell(&mut self, cid: CitizenId) {
         let needed = self.work_ticks(cid, Labors::WOODCUTTING, FELL_TICKS);
         let citizen = self.citizens.get_mut(cid).expect("live");
-        let (at, fell) = (citizen.pos, citizen.fell.expect("called for woodcutters"));
-        if at != fell.tree {
+        let (here, fell) = (citizen.pos, citizen.fell.expect("called for woodcutters"));
+        let (at, by_hand) = (fell.tree, citizen.played);
+        if here != at && !(by_hand && here.touches_horizontally(at)) {
             self.drop_fell(cid);
             return;
         }
         let fruit = self.orchard.contains_key(&at);
-        let grown = fruit || self.trees.get(&at).is_some_and(Tree::grown);
+        // The player chops from the ground, which takes the whole time.
+        let grown = !by_hand && (fruit || self.trees.get(&at).is_some_and(Tree::grown));
         if grown && !self.reach_up(cid) {
             return;
         }
