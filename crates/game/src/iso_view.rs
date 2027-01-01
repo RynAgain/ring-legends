@@ -20,7 +20,7 @@ type Chunk = (i32, i32, i32);
 
 /// The map versions and the count of commands applied: burrows, say, move
 /// no version of their own, and a paused game moves no tick.
-type Versions = ([u64; 11], u64);
+type Versions = ([u64; 10], u64);
 
 /// Map versions, the view level and turn, and the chunks on screen and
 /// just off it, as last drawn.

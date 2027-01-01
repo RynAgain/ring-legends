@@ -52,7 +52,7 @@ fn headless() -> App {
 }
 
 /// Draws what the camera sees into `name`.
-fn shoot(app: &mut App, target: Handle<Image>, name: &str) {
+pub(crate) fn shoot(app: &mut App, target: Handle<Image>, name: &str) {
     let path = out().join(name);
     let _ = std::fs::remove_file(&path);
     for _ in 0..3 {
@@ -161,20 +161,24 @@ fn level_decor_over_every_level() {
     }
 }
 
-const W: u32 = 1280;
-const H: u32 = 720;
+pub(crate) const W: u32 = 1280;
+pub(crate) const H: u32 = 720;
 
 /// The real game, windowless, on the saved fort and looking through the
 /// eyes of its first adult into a picture.
-struct Walk {
-    app: App,
-    target: Handle<Image>,
+pub(crate) struct Walk {
+    pub(crate) app: App,
+    pub(crate) target: Handle<Image>,
 }
 
 impl Walk {
     /// `waits` holds a frame until its shaders are ready, so that a picture
     /// is whole; the game does not.
     fn new(waits: bool) -> Walk {
+        Walk::on(crate::Sim::running(mat()), waits)
+    }
+
+    pub(crate) fn on(mut sim: crate::Sim, waits: bool) -> Walk {
         let mut app = App::new();
         app.add_plugins(
             DefaultPlugins
@@ -193,7 +197,6 @@ impl Walk {
         .init_resource::<Taken>()
         .insert_state(crate::Screen::Playing)
         .add_plugins(crate::game);
-        let mut sim = crate::Sim::running(mat());
         sim.paused = true;
         app.insert_resource(sim);
         app.finish();
@@ -223,7 +226,7 @@ impl Walk {
 
     /// Goes in and waits for every level and chunk; returns each frame's
     /// time.
-    fn enter(&mut self) -> Vec<Duration> {
+    pub(crate) fn enter(&mut self) -> Vec<Duration> {
         let adult = crate::view::View::adults(&self.sim().world)[0];
         self.enter_as(adult)
     }
@@ -267,7 +270,7 @@ impl Walk {
         }
     }
 
-    fn picture(&mut self, at: Pos, toward: Vec2, pitch: f32, name: &str) {
+    pub(crate) fn picture(&mut self, at: Pos, toward: Vec2, pitch: f32, name: &str) {
         {
             let mut s = self.session();
             s.eye = Eye::at(at);

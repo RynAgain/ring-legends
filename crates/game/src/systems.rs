@@ -82,7 +82,7 @@ pub(crate) struct MapArt {
     pub(crate) cache: render::LevelCache,
     /// Era, then map, orders, goods, reach, rooms, trees and farms versions,
     /// and level last checked.
-    pub(crate) drawn: Option<([u64; 11], i32, bool)>,
+    pub(crate) drawn: Option<([u64; 10], i32, bool)>,
 }
 
 /// Sprite images for creatures, made once at start.
@@ -843,18 +843,6 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
             marks[(p.y * sx + p.x) as usize].cart = true;
         }
     }
-    if world.weather().falls() {
-        let weather = world.weather();
-        for y in 0..map.size().1 {
-            for x in 0..sx {
-                let p = Pos::new(x, y, z);
-                let covered = map.get(p).is_some_and(|t| t.shape() != Shape::Open);
-                if covered && world.open_sky(p) {
-                    marks[(y * sx + x) as usize].weather = Some(weather);
-                }
-            }
-        }
-    }
     for (p, &depth) in world.flowing_water() {
         if p.z == z {
             marks[(p.y * sx + p.x) as usize].water = depth;
@@ -1017,8 +1005,8 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
 }
 
 /// Era, then map, orders, goods, reach, rooms, trees, farms, plants,
-/// weather and plan setting: what a drawn map depends on besides the view.
-pub(crate) fn map_versions(sim: &Sim, view: &View) -> [u64; 11] {
+/// and plan setting: what a drawn map depends on besides the view.
+pub(crate) fn map_versions(sim: &Sim, view: &View) -> [u64; 10] {
     let world = &sim.world;
     [
         sim.era,
@@ -1030,7 +1018,6 @@ pub(crate) fn map_versions(sim: &Sim, view: &View) -> [u64; 11] {
         world.trees_version(),
         world.farms_version(),
         world.plants_version(),
-        world.weather() as u64,
         u64::from(view.feel.other_plans),
     ]
 }

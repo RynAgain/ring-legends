@@ -18,9 +18,7 @@ use super::{
     Around, Art, CitizenLook, Decor, Ghost, Goods, ItemLook, Mark, MechLook, MonsterLook,
     PlantLook, PlotLook, Pose, Rgb, TreeLook, citizen_frames, shore_banks,
 };
-use sim::{
-    Furniture, Map, MaterialId, Piece, Pos, Shape, Species, Tile, Weather, ZoneKind, material,
-};
+use sim::{Furniture, Map, MaterialId, Piece, Pos, Shape, Species, Tile, ZoneKind, material};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -56,7 +54,6 @@ enum Layer {
     Flood(u8),
     Lava(u8),
     Fire,
-    Sky(Weather),
     Zone(ZoneKind),
     Plot(PlotLook),
     Plant(PlantLook),
@@ -270,7 +267,6 @@ impl Art for Baked {
             (decor.water > 0).then_some(Layer::Flood(decor.water)),
             (decor.magma > 0).then_some(Layer::Lava(decor.magma)),
             decor.fire.then_some(Layer::Fire),
-            decor.weather.map(Layer::Sky),
             decor.zone.map(Layer::Zone),
             decor.plot.map(Layer::Plot),
             decor.plant.map(Layer::Plant),
@@ -383,17 +379,6 @@ fn shape(
     })
 }
 
-/// Falling rain as slanting streaks and snow as flecks, spread so no two
-/// neighbouring tiles repeat the same line.
-fn sky_pixel(weather: Weather, x: i32, y: i32) -> Option<(Rgb, u8)> {
-    match weather {
-        Weather::Clear => None,
-        Weather::Rain => ((x + 2 * y) % 11 == 0 && y % 3 != 0).then_some(([170, 200, 235], 150)),
-        Weather::Storm => ((x + 2 * y) % 7 == 0 && y % 3 != 0).then_some(([140, 170, 215], 190)),
-        Weather::Snow => ((x * 5 + y * 3) % 13 == 0).then_some(([245, 248, 255], 200)),
-    }
-}
-
 fn bake_layer(layer: Layer) -> Overlay {
     match layer {
         Layer::Shore(banks) => shore(banks),
@@ -411,7 +396,6 @@ fn bake_layer(layer: Layer) -> Overlay {
             let flame = (x * 3 + y * 5) % 7 < 3;
             Some((if flame { [255, 190, 40] } else { [220, 70, 20] }, 170))
         }),
-        Layer::Sky(weather) => overlay(move |x, y| sky_pixel(weather, x, y)),
         Layer::Flood(depth) => overlay(move |_, _| {
             // The colour falls faster than the cover rises, so each depth
             // is darker than the last over any floor, light or dark.

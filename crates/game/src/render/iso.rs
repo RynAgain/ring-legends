@@ -134,6 +134,16 @@ impl Frame {
         self.depth((tx as i32, ty as i32), z) + 0.7 + 0.25 * inside.clamp(0.0, 0.999)
     }
 
+    /// Draw order of a drop `up` levels above level 0, falling to `at` on
+    /// level `z`: a block hides it only where it stands nearer than the
+    /// drop, and whatever shares its landing tile never does.
+    pub fn drop_depth(self, at: (f32, f32), z: i32, up: f32) -> f32 {
+        let (rx, ry) = self.turn_f(at);
+        let (tx, ty) = (rx.floor(), ry.floor());
+        let through = tx + ty + ((rx - tx) + (ry - ty)) / 2.0 + up;
+        through.max(self.creature_depth(at, z))
+    }
+
     /// The sprite layer of a draw order, from 0 (far) to 4 (near), so all
     /// of it sits under the markers at 5 and up.
     pub fn layer(self, depth: f32, levels: i32) -> f32 {

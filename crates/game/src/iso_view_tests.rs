@@ -414,27 +414,26 @@ fn cold_colony() -> Sim {
 }
 
 #[test]
-fn kept_layers_follow_the_snow() {
-    let sim = cold_colony();
+fn snow_starting_or_stopping_bakes_no_layer() {
+    let mut sim = cold_colony();
+    let mut ticks = 0;
+    while sim.world.weather() != sim::Weather::Snow {
+        sim.world.step();
+        ticks += 1;
+        assert!(ticks < 40 * sim::DAY_TICKS, "it snowed");
+    }
     let at = sim.world.map().size();
     let at = sim.world.map().top(at.0 / 2, at.1 / 2).expect("ground");
     let mut app = iso_app(sim, at.z, at, (640, 360));
-    let step_until = |app: &mut App, snows: bool| {
-        let mut ticks = 0;
-        while (app.world().resource::<Sim>().world.weather() == sim::Weather::Snow) != snows {
-            app.world_mut().resource_mut::<Sim>().world.step();
-            ticks += 1;
-            assert!(ticks < 40 * sim::DAY_TICKS, "the weather turned");
-        }
-    };
-    step_until(&mut app, false);
-    let dry = same_as_rebuilt(&mut app, "dry");
-    step_until(&mut app, true);
-    let white = same_as_rebuilt(&mut app, "snow falling");
-    assert!(white != dry, "snow: nothing changed on screen");
-    step_until(&mut app, false);
-    let after = same_as_rebuilt(&mut app, "the snow over");
-    assert!(after != white, "thaw: nothing changed on screen");
+    settle(&mut app);
+    let white = picture(&mut app);
+    let world = &mut app.world_mut().resource_mut::<Sim>().world;
+    let mut map = world.world_map().clone();
+    map.climate = None;
+    world.set_world_map(map);
+    assert_eq!(world.weather(), sim::Weather::Clear);
+    assert_eq!(settle(&mut app), (0, 0, 0));
+    assert!(picture(&mut app) == white);
 }
 
 #[test]

@@ -32,7 +32,7 @@ pub use pixel::{BED_GHOST, MonsterLook, dig_color, piece_color, zone_color};
 use shapes::Part;
 use sim::{
     CHUNK, CropKind, DigKind, Furniture, ItemKind, LifeStage, Map, MaterialId, Piece, Pos,
-    Priority, Sex, Shape, Species, Tile, Weather, ZoneKind, material,
+    Priority, Sex, Shape, Species, Tile, ZoneKind, material,
 };
 
 /// A look for the map. Tiles and creatures are drawn only from what the
@@ -222,8 +222,6 @@ pub struct Decor {
     pub fire: bool,
     /// A minecart stands here.
     pub cart: bool,
-    /// Rain or snow falling on this tile, which is open to the sky.
-    pub weather: Option<Weather>,
     pub goods: Option<Goods>,
     pub piece: Option<Furniture>,
     /// Which tile of a bench or an engine stands here, and of one planned.
@@ -811,7 +809,7 @@ pub fn draw_chunk(
 
 /// How many levels down the deep view looks through open air, and what
 /// percent of its brightness the level found at 1, 2, ... levels down keeps.
-const DEEP_LEVELS: i32 = 4;
+pub(crate) const DEEP_LEVELS: i32 = 4;
 const DEEP_SHADE: [u32; DEEP_LEVELS as usize] = [78, 60, 46, 36];
 
 /// Paints each `(x, y, slot_x, slot_y)` tile into its slot of `out`, whose

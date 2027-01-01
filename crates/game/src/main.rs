@@ -24,6 +24,7 @@ mod panels;
 mod people_art;
 mod perf;
 mod planner;
+mod rain;
 mod render;
 mod roles;
 mod saves;
@@ -218,11 +219,12 @@ fn game(app: &mut App) {
         )
         .init_resource::<ui::map::Ping>()
         .init_resource::<IsoArt>()
+        .init_resource::<rain::Rain>()
         .init_resource::<Canopy>()
         .init_resource::<IsoBox>()
         .add_systems(Update, apply_ui_scale)
         .add_systems(OnEnter(Screen::Playing), setup)
-        .add_systems(OnExit(Screen::Playing), leave_play)
+        .add_systems(OnExit(Screen::Playing), (leave_play, rain::leave))
         .add_systems(
             Update,
             (
@@ -232,7 +234,7 @@ fn game(app: &mut App) {
                 (camera_controls, iso_camera).run_if(fps::in_fort),
                 pointer.run_if(fps::in_fort),
                 step_sim,
-                (draw_map, draw_iso, canopy),
+                (draw_map, draw_iso, canopy, rain::pass, rain::draw).chain(),
                 sync_citizens,
                 sync_animals,
                 (sync_raiders, sync_monsters),

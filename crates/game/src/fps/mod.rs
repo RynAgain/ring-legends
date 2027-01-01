@@ -14,7 +14,7 @@ mod view;
 mod walk;
 
 #[cfg(test)]
-mod shots;
+pub(crate) mod shots;
 #[cfg(test)]
 mod tests;
 
