@@ -467,7 +467,7 @@ impl World {
             return false;
         }
         let b = &self.people.lore.beasts[usize::from(beast)];
-        let (title, kind, lair) = (b.title(), b.kind, b.lair);
+        let (kind, lair) = (b.kind, b.lair);
         let Some(at) = self.entry(lair) else {
             return false;
         };
@@ -476,10 +476,35 @@ impl World {
             return true;
         }
         self.director_spend(spend, None);
+        self.beast_arrives(beast, at);
+        false
+    }
+
+    pub(super) fn beast_arrives(&mut self, beast: u16, at: Pos) {
+        let b = &self.people.lore.beasts[usize::from(beast)];
+        let (title, kind) = (b.title(), b.kind);
         let seed = self.world_map.history_seed;
         self.add_monster(Monster::megabeast(seed, beast, title, kind, at, self.tick));
         self.events.push(Event::BeastComes { at });
-        false
+    }
+
+    /// The woken beast a debug call brings: one in reach of the colony if
+    /// any is, and the ground it walks in on.
+    pub(super) fn beast_to_call(&self) -> Option<(u16, Pos)> {
+        let site = self.world_map.site;
+        let mut loose: Vec<(bool, u16, (u32, u32))> = self
+            .people
+            .lore
+            .beasts
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.slain.is_none() && b.loose())
+            .map(|(i, b)| (cells_apart(b.lair, site) > BEAST_REACH, i as u16, b.lair))
+            .collect();
+        loose.sort_unstable();
+        loose
+            .into_iter()
+            .find_map(|(_, i, lair)| Some((i, self.entry(lair)?)))
     }
 
     /// A freed or held beast the director turns away waits for the
@@ -590,7 +615,31 @@ impl World {
         }
     }
 
-    fn wake_demon(&mut self, at: Pos) {
+    /// Whether the demon of the deep may still come.
+    pub(super) fn demon_sleeps(&self) -> bool {
+        !self.monsters.deep_broken
+            && !self
+                .monsters
+                .held
+                .iter()
+                .any(|h| matches!(h, Held::Demon(_)))
+    }
+
+    /// Open ground in the deep over the sleeping demon's realm.
+    pub(super) fn deep_ground(&self) -> Option<Pos> {
+        let (sx, sy, sz) = self.map.size();
+        (0..=DEEP_LEVELS.min(sz - 1))
+            .flat_map(|z| (0..sy).flat_map(move |y| (0..sx).map(move |x| Pos::new(x, y, z))))
+            .find(|&p| {
+                self.map.walkable(p)
+                    && self
+                        .map
+                        .get(Pos::new(p.x, p.y, 0))
+                        .is_some_and(|t| t.material() == material::DEEP_ROCK)
+            })
+    }
+
+    pub(super) fn wake_demon(&mut self, at: Pos) {
         self.monsters.deep_broken = true;
         let mut rng = Rng::mixed(self.tick ^ DEEP_SALT);
         let m = Monster::demon(self.world_map.history_seed, &mut rng, at, self.tick);

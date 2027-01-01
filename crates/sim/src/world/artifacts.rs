@@ -364,13 +364,23 @@ impl World {
             return;
         }
         let mut rng = Rng::mixed(self.tick ^ MOOD_SALT);
+        for (citizen, person) in self.mood_candidates() {
+            if !rng.next_u64().is_multiple_of(INSPIRE_ONE_IN) {
+                continue;
+            }
+            self.strike_mood(citizen, person, &mut rng);
+            return;
+        }
+    }
+
+    /// Who a strange mood may strike today.
+    pub(super) fn mood_candidates(&self) -> Vec<(CitizenId, PersonId)> {
         let level_of = |c: &super::Citizen| {
             c.skills
                 .level(Labors::SMITHING)
                 .max(c.skills.level(Labors::CRAFTING))
         };
-        let moved: Vec<(CitizenId, PersonId, u8)> = self
-            .citizens
+        self.citizens
             .iter()
             .filter_map(|(id, c)| Some((id, c.person?, level_of(c))))
             .filter(|&(id, p, level)| {
@@ -382,22 +392,21 @@ impl World {
                         .get(&p)
                         .is_none_or(|&t| self.tick >= t + YEAR_TICKS)
             })
-            .collect();
-        for (citizen, person, _) in moved {
-            if !rng.next_u64().is_multiple_of(INSPIRE_ONE_IN) {
-                continue;
-            }
-            let work = Work::ALL[rng.range_i32(0, Work::ALL.len() as i32) as usize];
-            self.relics.inspired.insert(person, self.tick);
-            self.relics.strange = Some(Strange {
-                citizen,
-                person,
-                work,
-                until: self.tick + INSPIRE_WAIT,
-            });
-            self.events.push(Event::InspirationStruck { citizen });
-            return;
-        }
+            .map(|(id, p, _)| (id, p))
+            .collect()
+    }
+
+    /// A strange mood takes `citizen`, who now waits for a material.
+    pub(super) fn strike_mood(&mut self, citizen: CitizenId, person: PersonId, rng: &mut Rng) {
+        let work = Work::ALL[rng.range_i32(0, Work::ALL.len() as i32) as usize];
+        self.relics.inspired.insert(person, self.tick);
+        self.relics.strange = Some(Strange {
+            citizen,
+            person,
+            work,
+            until: self.tick + INSPIRE_WAIT,
+        });
+        self.events.push(Event::InspirationStruck { citizen });
     }
 
     fn answer_strange(&mut self, strange: Strange) {

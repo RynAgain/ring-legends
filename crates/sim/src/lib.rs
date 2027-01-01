@@ -95,7 +95,7 @@ pub use pos::Pos;
 pub use replay::Replay;
 pub use rng::Rng;
 pub use road::{ROAD_REACH, Road, TOUCH_REACH};
-pub use save::{LoadError, SAVE_VERSION};
+pub use save::{LoadError, SAVE_VERSION, save_debug_used};
 pub use settings::{
     BEAST_CHOICES, MOST_BEASTS, MOST_VOLCANOES, MOST_WARRENS, VOLCANO_CHOICES, WARREN_CHOICES,
     WARREN_ROOM_CHOICES, WorldSettings,
@@ -195,6 +195,7 @@ pub use world::{
     SKILLED_LEVEL,
 };
 pub use world::{DISTRICT_NAME_MAX, DISTRICT_SPARE_MAX, DistrictBeds};
+pub use world::{DebugAction, DebugEvent};
 pub use world::{FLOOD_WARNING, NEAR_MAGMA, StampPlan, StepCounts};
 pub use world::{FORT_TIMEOUT, FORT_TREE_HOLDS, FortFit, FortHold, FortRun};
 pub use world::{FRAYED_AT, Feelings, Mood, STRAINED_AT, STRESS_MAX, Thought, ThoughtKind};

@@ -212,40 +212,45 @@ impl World {
         let (done, walking): (Vec<Party>, Vec<Party>) =
             parties.into_iter().partition(|p| p.arrived());
         self.world_map.parties = walking;
-        for mut party in done {
-            let colony_bound = party.bound_for_colony();
-            if party.purpose == Purpose::Raid {
-                self.raid_arrives(party);
-            } else if let Purpose::Sneak(threat) = party.purpose {
-                self.sneak_arrives(party, threat);
-            } else if let Purpose::Defectors(destination) = party.purpose {
-                self.finish_defector_leg(party, destination);
-            } else if party.purpose == Purpose::Envoy && !colony_bound {
-                self.envoy_at_town(&mut party);
-                self.world_map.parties.push(party);
-            } else if matches!(party.purpose, Purpose::Mission(_)) && !colony_bound {
-                self.mission_arrives(party);
-            } else if !colony_bound {
-                self.settle_party(&party);
-            } else if self.under_raid()
-                && !matches!(party.purpose, Purpose::Envoy | Purpose::Mission(_))
-            {
-                if matches!(
-                    party.purpose,
-                    Purpose::Caravan | Purpose::Noble | Purpose::Visitor(_)
-                ) {
-                    party.turn_back(&self.world_map);
-                    self.world_map.parties.push(party);
-                } else {
-                    self.pass_by(party);
-                }
-            } else if let Some(at) = self.welcome_entry(party.last_step()) {
-                self.welcome_arrival(party, at);
-            } else {
+        for party in done {
+            self.arrive_party(party);
+        }
+    }
+
+    /// What a party at the end of its route does.
+    pub(super) fn arrive_party(&mut self, mut party: Party) {
+        let colony_bound = party.bound_for_colony();
+        if party.purpose == Purpose::Raid {
+            self.raid_arrives(party);
+        } else if let Purpose::Sneak(threat) = party.purpose {
+            self.sneak_arrives(party, threat);
+        } else if let Purpose::Defectors(destination) = party.purpose {
+            self.finish_defector_leg(party, destination);
+        } else if party.purpose == Purpose::Envoy && !colony_bound {
+            self.envoy_at_town(&mut party);
+            self.world_map.parties.push(party);
+        } else if matches!(party.purpose, Purpose::Mission(_)) && !colony_bound {
+            self.mission_arrives(party);
+        } else if !colony_bound {
+            self.settle_party(&party);
+        } else if self.under_raid()
+            && !matches!(party.purpose, Purpose::Envoy | Purpose::Mission(_))
+        {
+            if matches!(
+                party.purpose,
+                Purpose::Caravan | Purpose::Noble | Purpose::Visitor(_)
+            ) {
                 party.turn_back(&self.world_map);
-                self.events.push(Event::PartyTurnedBack { party: party.id });
                 self.world_map.parties.push(party);
+            } else {
+                self.pass_by(party);
             }
+        } else if let Some(at) = self.welcome_entry(party.last_step()) {
+            self.welcome_arrival(party, at);
+        } else {
+            party.turn_back(&self.world_map);
+            self.events.push(Event::PartyTurnedBack { party: party.id });
+            self.world_map.parties.push(party);
         }
     }
 

@@ -10,7 +10,7 @@ use sim::{Command, ItemKind, Pos, Species, material};
 
 const GOODS_AMOUNT: u16 = 200;
 const MAGIC_ITEMS: [ItemKind; 3] = [ItemKind::MagicRing, ItemKind::Amulet, ItemKind::Book];
-const ANIMALS: [Species; 14] = [
+pub(crate) const ANIMALS: [Species; 14] = [
     Species::Fernstag,
     Species::Burrowhop,
     Species::Tuskhog,

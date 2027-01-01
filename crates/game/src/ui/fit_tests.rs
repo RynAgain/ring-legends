@@ -149,6 +149,11 @@ fn hub_pages(sim: &Sim, fails: &mut Vec<String>, tag: &str) {
         });
         views.push((format!("Assign {kind:?}"), view));
     }
+    let mut picked = test_view();
+    picked.panel = Some(Panel::Debug);
+    picked.selected = sim.world.citizens().iter().next().map(|c| c.0);
+    picked.act(Action::Cheat(Cheat::Jump(sim::YEAR_TICKS)));
+    views.push(("Debug with a citizen".to_string(), picked));
     let mut menu = test_view();
     menu.panel = Some(Panel::StampPick);
     for n in 0..40 {

@@ -1,6 +1,6 @@
 //! Saved colonies on disk. Pure code, no Bevy types.
 
-use std::io;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -73,6 +73,21 @@ pub fn read(dir: &Path, name: &str) -> Result<World, String> {
 pub struct Saved {
     pub name: String,
     pub written: SystemTime,
+    /// A debug action was used in this fort.
+    pub debug: bool,
+}
+
+fn marked(path: &Path) -> bool {
+    let read = || -> io::Result<bool> {
+        let mut file = std::fs::File::open(path)?;
+        let mut head = [0; 8];
+        let mut last = [0; 1];
+        file.read_exact(&mut head)?;
+        file.seek(SeekFrom::End(-1))?;
+        file.read_exact(&mut last)?;
+        Ok(sim::save_debug_used(&head, last[0]))
+    };
+    read().unwrap_or(false)
 }
 
 /// Saves in `dir`, newest first. A missing folder holds none.
@@ -88,6 +103,7 @@ pub fn list(dir: &Path) -> Vec<Saved> {
             Some(Saved {
                 name: path.file_stem()?.to_str()?.to_owned(),
                 written: e.metadata().ok()?.modified().ok()?,
+                debug: marked(&path),
             })
         })
         .collect();

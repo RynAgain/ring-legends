@@ -50,6 +50,8 @@ pub(crate) enum Panel {
     StampPick,
     /// Every unit on the map, to find and follow.
     Units,
+    /// Its tab shows only when the setting asks for it.
+    Debug,
 }
 
 /// Units one press changes a standing order by.
@@ -585,6 +587,10 @@ pub(crate) enum Action {
     PrevUiScale,
     /// Clears the help's find text.
     ClearHelpFilter,
+    /// A button of the Debug panel.
+    Cheat(crate::panels::Cheat),
+    /// Shows or hides the Debug panel's tab.
+    ToggleDebugPanel,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1080,6 +1086,10 @@ pub(crate) fn dispatch(view: &mut View, sim: &mut Sim, action: Action) {
                     view.engine_pick = None;
                 }
                 sim.world.submit(command);
+                // A jump is both an order and a clock to run.
+                if let Action::Cheat(_) = action {
+                    view.act(action);
+                }
             }
             None => {
                 view.act(action);

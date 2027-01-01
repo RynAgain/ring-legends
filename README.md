@@ -4,7 +4,7 @@ A colony simulation game in a living, simulated world, written in Rust. Run a se
 
 Ring Legends started in the spirit of Dwarf Fortress. The aim is to be friendlier to play than DF, to go further than it, and to grow into its own game.
 
-> **Status: early development.** M2 to M10 are done: the colony loop, living people, the world and its history, society, books and knowledge, war, machines and fluids, artifacts and magic, and the polish pass. The game runs, but it is not yet a finished game, and save formats change often (save version 86). The stable release is 0.3.0; 0.4.0 is in beta. See [Releases](#releases), [In development](#in-development) and [Roadmap](#roadmap).
+> **Status: early development.** M2 to M10 are done: the colony loop, living people, the world and its history, society, books and knowledge, war, machines and fluids, artifacts and magic, and the polish pass. The game runs, but it is not yet a finished game, and save formats change often (save version 89). The stable release is 0.3.0; 0.4.0 is in beta. See [Releases](#releases), [In development](#in-development) and [Roadmap](#roadmap).
 
 ## Releases
 
@@ -152,7 +152,7 @@ The title screen starts a **New world**: pick a seed and a world size, then a si
 | Shift `=` / `-`, Shift `]` / `[` | Workshop queue count of the last line, keep line of the recipe worked (the workshop page edits every line) |
 | Shift `J`, Shift `K` / `L` | Workshop profile; link input or product stockpiles |
 | `F5`, `F9` | Quicksave, load the quicksave. The game also autosaves every 5,000 ticks (about 8 minutes at normal speed). Worlds and their colonies live in `~/.ring-legends/worlds/` |
-| `N` | Spawn a citizen (debug) |
+| `N` | Arena only: spawn a citizen |
 
 ## Build and test
 

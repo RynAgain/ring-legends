@@ -1073,6 +1073,8 @@ pub enum Command {
     RefusePostDemand {
         post: crate::Post,
     },
+    /// An action of the Debug panel. It marks the fort's save.
+    Debug(crate::DebugAction),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]

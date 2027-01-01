@@ -58,6 +58,12 @@ pub const CREDITS: &[&str] = &[
     "under the SIL Open Font License 1.1.",
 ];
 
+/// A save's name in a list.
+fn listed(s: &saves::Saved) -> String {
+    let mark = if s.debug { " (debug used)" } else { "" };
+    format!("{}{mark}", label(&s.name))
+}
+
 /// The buttons on a page, top to bottom. Continue and Load only show when
 /// there is something to carry on from.
 pub fn entries(page: &Page, known: &[Known], now: SystemTime) -> Vec<(Choice, String)> {
@@ -70,7 +76,7 @@ pub fn entries(page: &Page, known: &[Known], now: SystemTime) -> Vec<(Choice, St
                     Choice::Load(world.dir.clone(), save.name.clone()),
                     format!(
                         "Continue ({} in {}, {})",
-                        label(&save.name),
+                        listed(save),
                         world.name,
                         ago(save.written)
                     ),
@@ -132,7 +138,7 @@ pub fn entries(page: &Page, known: &[Known], now: SystemTime) -> Vec<(Choice, St
                 .chain(world.saves.iter().map(|s| {
                     (
                         Choice::Load(dir.clone(), s.name.clone()),
-                        format!("{}, {}", label(&s.name), ago(s.written)),
+                        format!("{}, {}", listed(s), ago(s.written)),
                     )
                 }))
                 .chain([
@@ -156,7 +162,7 @@ pub fn entries(page: &Page, known: &[Known], now: SystemTime) -> Vec<(Choice, St
                 .map(|s| {
                     (
                         Choice::Open(Page::Confirm(dir.clone(), Some(s.name.clone()))),
-                        format!("Delete {}, {}", label(&s.name), ago(s.written)),
+                        format!("Delete {}, {}", listed(s), ago(s.written)),
                     )
                 })
                 .chain([
@@ -600,6 +606,7 @@ mod tests {
             .map(|&(name, ago)| saves::Saved {
                 name: name.into(),
                 written: now - Duration::from_secs(ago),
+                debug: false,
             })
             .collect();
         Known {

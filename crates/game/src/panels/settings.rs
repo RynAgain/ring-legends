@@ -43,6 +43,14 @@ pub(crate) fn settings_page(feel: &feel::Feel, debug: bool) -> Page {
                     feel.other_plans == 1,
                     Action::ToggleOtherPlans,
                 )]),
+                Block::Line(vec![widgets::toggle(
+                    &format!(
+                        "Debug panel: {}",
+                        if feel.debug_panel == 1 { "On" } else { "Off" }
+                    ),
+                    feel.debug_panel == 1,
+                    Action::ToggleDebugPanel,
+                )]),
                 Block::Line(vec![Cell::new(Some(Action::KeysPage), "Keys")]),
             ],
         ),

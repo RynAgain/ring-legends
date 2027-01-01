@@ -8,6 +8,9 @@ mod burrows;
 mod citizens;
 #[cfg(test)]
 mod colony_world_tests;
+pub(crate) mod debug;
+#[cfg(test)]
+mod debug_tests;
 mod help;
 mod history;
 mod justice;
@@ -25,6 +28,7 @@ mod world;
 pub(crate) use auto_fort::*;
 pub(crate) use burrows::*;
 pub(crate) use citizens::*;
+pub(crate) use debug::{Cheat, DebugTool, debug_page};
 pub(crate) use help::*;
 pub(crate) use history::*;
 pub(crate) use justice::*;
@@ -72,6 +76,9 @@ pub(crate) fn panel_lines(sim: &Sim, panel: Panel) -> Vec<(Option<Action>, Strin
         Panel::News => rows_as_lines(news_page(&sim.watch, true).flatten()),
         Panel::Settings => rows_as_lines(settings_rows(&feel::Feel::default(), false)),
         Panel::Storyteller => rows_as_lines(storyteller_rows(&sim.world)),
+        Panel::Debug => {
+            rows_as_lines(debug_page(&sim.world, &Default::default(), Tool::Select, None).flatten())
+        }
         Panel::AutoFort => rows_as_lines(auto_fort_rows(&sim.world)),
         Panel::Needs => rows_as_lines(planner::rows(None, None)),
         Panel::Housing => rows_as_lines(homes::rows(&sim.world)),
@@ -171,6 +178,9 @@ pub(crate) fn side_page(sim: &Sim, view: &View) -> Page {
         }
         Some(Panel::Settings) => return settings_page(&view.feel, view.debug),
         Some(Panel::Storyteller) => return storyteller_page(&sim.world),
+        Some(Panel::Debug) => {
+            return debug_page(&sim.world, &view.cheats, view.tool, view.selected);
+        }
         Some(Panel::AutoFort) => return auto_fort_page(&sim.world),
         Some(Panel::Needs) => return needs_page(view.needs.as_ref(), view.fix_row),
         Some(Panel::World) => {

@@ -209,6 +209,27 @@ impl World {
         }
     }
 
+    pub(super) fn pour_magma(&mut self, area: Area, on: bool) {
+        let Some(area) = area.clamped(self.map.size()) else {
+            return;
+        };
+        for p in area.positions() {
+            let Some(tile) = self.map.get(p) else {
+                continue;
+            };
+            if !on {
+                self.drain_tile(p);
+            } else if holds_fluid(tile.shape()) && !self.shut_out(Liquid::Magma, p) {
+                if self.water_depth(p) > 0 {
+                    self.quench(p);
+                } else {
+                    self.fluid.magma.insert(p, MAX_DEPTH);
+                    self.wake_around(Liquid::Magma, p);
+                }
+            }
+        }
+    }
+
     /// Takes the water and magma off a tile that became a wall.
     pub(super) fn drain_tile(&mut self, p: Pos) {
         self.seep_stop(p);

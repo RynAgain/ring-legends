@@ -331,6 +331,7 @@ pub(crate) fn setup(
         stamp_material: None,
         well_up: 0,
         well_down: 0,
+        cheats: Default::default(),
         selected: None,
         first_person: None,
         follow: false,

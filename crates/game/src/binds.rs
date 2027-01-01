@@ -484,7 +484,7 @@ pub(crate) const KEYS: [Bind; 83] = [
         When::Always,
         KeyCode::KeyN,
         Action::SpawnCitizen,
-        "Spawn a citizen under the pointer (debug)",
+        "Spawn a citizen under the pointer (Arena)",
     ),
 ];
 

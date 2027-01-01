@@ -322,7 +322,7 @@ impl World {
 
     /// Takes a dead animal off the map: its hunters stand down, and its
     /// carcass and hide drop where it fell.
-    fn kill_animal(&mut self, id: AnimalId) -> (Species, Pos) {
+    pub(super) fn kill_animal(&mut self, id: AnimalId) -> (Species, Pos) {
         let animal = self.animals.remove(id).expect("live");
         let party: Vec<CitizenId> = self
             .citizens

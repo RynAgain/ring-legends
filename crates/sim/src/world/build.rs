@@ -1341,117 +1341,144 @@ impl World {
                 if site.progress < needed {
                     return;
                 }
-                let (piece, item, made) = (site.piece, site.item, site.made());
-                let parts = site.parts_made();
-                let floor = super::floor::floor_material(site);
-                if piece == Piece::Floor
-                    && !self.floor_held(build.site)
-                    && !self.replacing.contains(&build.site)
-                {
-                    self.drop_site(build.site);
-                    return;
-                }
-                if piece == Piece::Floor
-                    && !self.replacing.contains(&build.site)
-                    && self.seals_in(build.site, Tile::new(floor, Shape::Floor), None)
-                {
-                    self.drop_site(build.site);
-                    return;
-                }
-                if let Piece::Furniture(f @ (Furniture::Workshop(_) | Furniture::Ballista)) = piece
-                    && (!self.room_around(build.site, f)
-                        || !self.trees_in_way(build.site, piece).is_empty())
-                {
-                    self.drop_site(build.site);
-                    return;
-                }
-                let landing = match piece {
-                    Piece::Wall if self.replacing.contains(&build.site) => None,
-                    Piece::Wall if build.up.is_some() => build.up,
-                    Piece::Wall | Piece::Mechanism(MechKind::Piston) => {
-                        match self.landing_beside(build.site) {
-                            Some(landing)
-                                if piece == Piece::Wall
-                                    && self.seals_in(
-                                        build.site,
-                                        Tile::new(made, Shape::Wall).with_built(true),
-                                        Some(landing),
-                                    ) =>
-                            {
-                                // Raising it would shut a pocket on someone.
-                                self.drop_site(build.site);
-                                return;
-                            }
-                            Some(landing) => Some(landing),
-                            None => {
-                                // Raising it would wall someone in.
-                                self.drop_site(build.site);
-                                return;
-                            }
-                        }
-                    }
-                    Piece::Furniture(_)
-                    | Piece::Mechanism(_)
-                    | Piece::Floor
-                    | Piece::Stair
-                    | Piece::Ramp => None,
-                };
-                self.sites.remove(&build.site);
-                let replaced = self.replacing.remove(&build.site);
-                self.rooms_version += 1;
-                self.citizens.get_mut(cid).expect("live").build = None;
-                match piece {
-                    Piece::Furniture(furniture) => {
-                        self.furniture.insert(build.site, furniture);
-                        self.add_workshop(build.site, furniture);
-                        self.add_bin(build.site, furniture);
-                        self.add_engine(build.site, furniture);
-                        self.power_changed(furniture);
-                        if let Some(item) = item {
-                            self.placed.insert(build.site, item);
-                            self.part_made.remove(&build.site);
-                        } else {
-                            self.part_made.insert(build.site, parts);
-                        }
-                    }
-                    Piece::Wall if replaced => {
-                        self.swap_wall(build.site, at, made);
-                    }
-                    Piece::Wall => self.raise_wall(build.site, landing.expect("found above"), made),
-                    Piece::Floor => {
-                        if replaced {
-                            self.drop_old_floor(build.site);
-                        }
-                        self.lay_floor(build.site, floor);
-                    }
-                    Piece::Stair | Piece::Ramp => {
-                        let shape = if piece == Piece::Stair {
-                            Shape::Stair
-                        } else {
-                            Shape::Ramp
-                        };
-                        self.raise_slope(build.site, shape, made);
-                    }
-                    Piece::Mechanism(kind) => {
-                        if let Some(item) = item {
-                            self.items.remove(item);
-                            self.goods_version += 1;
-                        }
-                        self.install_mechanism(build.site, kind);
-                        if matches!(kind, MechKind::Door | MechKind::Hatch) {
-                            self.door_made.insert(build.site, made);
-                        }
-                    }
-                }
-                if !self.planned_roofs.is_empty() || !self.planned_sites.is_empty() {
-                    self.settle_roofs();
-                }
-                self.events.push(Event::Built {
-                    at: build.site,
-                    piece,
-                });
+                self.complete_site(build.site, at, build.up);
             }
         }
+    }
+
+    /// Puts up the supplied site at `pos`, worked from `at` or, up a
+    /// climb, from `up`. A site that may no longer stand is given up.
+    pub(super) fn complete_site(&mut self, pos: Pos, at: Pos, up: Option<Pos>) {
+        let site = &self.sites[&pos];
+        let (piece, item, made) = (site.piece, site.item, site.made());
+        let builder = site.builder;
+        let parts = site.parts_made();
+        let floor = super::floor::floor_material(site);
+        if piece == Piece::Floor && !self.floor_held(pos) && !self.replacing.contains(&pos) {
+            self.drop_site(pos);
+            return;
+        }
+        if piece == Piece::Floor
+            && !self.replacing.contains(&pos)
+            && self.seals_in(pos, Tile::new(floor, Shape::Floor), None)
+        {
+            self.drop_site(pos);
+            return;
+        }
+        if let Piece::Furniture(f @ (Furniture::Workshop(_) | Furniture::Ballista)) = piece
+            && (!self.room_around(pos, f) || !self.trees_in_way(pos, piece).is_empty())
+        {
+            self.drop_site(pos);
+            return;
+        }
+        let landing = match piece {
+            Piece::Wall if self.replacing.contains(&pos) => None,
+            Piece::Wall if up.is_some() => up,
+            Piece::Wall | Piece::Mechanism(MechKind::Piston) => {
+                match self.landing_beside(pos) {
+                    Some(landing)
+                        if piece == Piece::Wall
+                            && self.seals_in(
+                                pos,
+                                Tile::new(made, Shape::Wall).with_built(true),
+                                Some(landing),
+                            ) =>
+                    {
+                        // Raising it would shut a pocket on someone.
+                        self.drop_site(pos);
+                        return;
+                    }
+                    Some(landing) => Some(landing),
+                    None => {
+                        // Raising it would wall someone in.
+                        self.drop_site(pos);
+                        return;
+                    }
+                }
+            }
+            Piece::Furniture(_)
+            | Piece::Mechanism(_)
+            | Piece::Floor
+            | Piece::Stair
+            | Piece::Ramp => None,
+        };
+        self.sites.remove(&pos);
+        let replaced = self.replacing.remove(&pos);
+        self.rooms_version += 1;
+        if let Some(cid) = builder {
+            self.citizens.get_mut(cid).expect("live").build = None;
+        }
+        match piece {
+            Piece::Furniture(furniture) => {
+                self.furniture.insert(pos, furniture);
+                self.add_workshop(pos, furniture);
+                self.add_bin(pos, furniture);
+                self.add_engine(pos, furniture);
+                self.power_changed(furniture);
+                if let Some(item) = item {
+                    self.placed.insert(pos, item);
+                    self.part_made.remove(&pos);
+                } else {
+                    self.part_made.insert(pos, parts);
+                }
+            }
+            Piece::Wall if replaced => {
+                self.swap_wall(pos, at, made);
+            }
+            Piece::Wall => self.raise_wall(pos, landing.expect("found above"), made),
+            Piece::Floor => {
+                if replaced {
+                    self.drop_old_floor(pos);
+                }
+                self.lay_floor(pos, floor);
+            }
+            Piece::Stair | Piece::Ramp => {
+                let shape = if piece == Piece::Stair {
+                    Shape::Stair
+                } else {
+                    Shape::Ramp
+                };
+                self.raise_slope(pos, shape, made);
+            }
+            Piece::Mechanism(kind) => {
+                if let Some(item) = item {
+                    self.items.remove(item);
+                    self.goods_version += 1;
+                }
+                self.install_mechanism(pos, kind);
+                if matches!(kind, MechKind::Door | MechKind::Hatch) {
+                    self.door_made.insert(pos, made);
+                }
+            }
+        }
+        if !self.planned_roofs.is_empty() || !self.planned_sites.is_empty() {
+            self.settle_roofs();
+        }
+        self.events.push(Event::Built { at: pos, piece });
+    }
+
+    /// Supplies and puts up the site at `pos` at once, bringing what it
+    /// lacks from nowhere. For the Debug panel.
+    pub(super) fn finish_site(&mut self, pos: Pos) {
+        let Some(builder) = self.sites.get(&pos).map(|s| s.builder) else {
+            return;
+        };
+        if let Some(cid) = builder {
+            self.drop_build(cid);
+        }
+        let site = self.sites.get_mut(&pos).expect("still there");
+        for m in BUILD_MATERIALS {
+            let short = site.wanted(m);
+            if short > 0 {
+                site.deliver(m, short);
+            }
+        }
+        if let (Some(kind), None) = (site.piece.item(), site.item) {
+            let item = self.make_item(pos, kind, material::WOOD, 0, None);
+            self.lift_item(item);
+            self.sites.get_mut(&pos).expect("still there").item = Some(item);
+        }
+        self.complete_site(pos, pos, None);
     }
 
     /// Picks up or delivers the item a builder fetches.

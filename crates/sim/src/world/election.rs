@@ -68,6 +68,12 @@ impl World {
         self.election.next = Some(next);
     }
 
+    /// Votes today and counts the year to the next vote from now.
+    pub(super) fn elect_now(&mut self) {
+        self.election.next = Some(self.tick / DAY_TICKS + ELECTION_DAYS);
+        self.hold_election();
+    }
+
     fn hold_election(&mut self) {
         let voters: Vec<CitizenId> = self
             .citizens

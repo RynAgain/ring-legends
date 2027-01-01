@@ -43,7 +43,7 @@ pub struct Climate {
     pub rain: u8,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Weather {
     Clear,
     Rain,
@@ -151,6 +151,9 @@ impl World {
     }
 
     pub fn weather(&self) -> Weather {
+        if let Some(forced) = self.debug.sky_on(self.tick / DAY_TICKS) {
+            return forced;
+        }
         let (Some(climate), Some(degrees)) = (self.climate(), self.temperature()) else {
             return Weather::Clear;
         };

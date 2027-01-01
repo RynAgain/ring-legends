@@ -324,15 +324,7 @@ impl World {
             })
             .collect();
         for (mother, person, e) in due {
-            self.citizens.get_mut(mother).expect("live").expecting = None;
-            let baby = self.people.birth(person, e.father, rng);
-            let at = self.citizens.get(mother).expect("live").pos;
-            let citizen = self.add_citizen(at, Some(baby));
-            self.events.push(Event::CitizenBorn {
-                citizen,
-                mother,
-                at,
-            });
+            self.deliver_baby(mother, person, e, rng);
         }
         let citizen_of = |p: PersonId| folk.iter().find(|f| f.1 == p).map(|f| f.0);
         let single: Vec<PersonId> = folk
@@ -383,6 +375,24 @@ impl World {
                 });
             }
         }
+    }
+
+    pub(super) fn deliver_baby(
+        &mut self,
+        mother: CitizenId,
+        person: PersonId,
+        e: Expecting,
+        rng: &mut Rng,
+    ) {
+        self.citizens.get_mut(mother).expect("live").expecting = None;
+        let baby = self.people.birth(person, e.father, rng);
+        let at = self.citizens.get(mother).expect("live").pos;
+        let citizen = self.add_citizen(at, Some(baby));
+        self.events.push(Event::CitizenBorn {
+            citizen,
+            mother,
+            at,
+        });
     }
 
     /// The mother carrying a baby, when both are in the colony.

@@ -304,8 +304,19 @@ impl World {
         if self.steal_book(cid, at) {
             return;
         }
-        let target = self
-            .piles
+        let target = self.theft_target(at);
+        let Some(p) = target else {
+            return;
+        };
+        self.piles.get_mut(&p).expect("just found").amount -= 1;
+        self.goods_version += 1;
+        self.prune(p);
+        self.commit_crime(CrimeKind::Theft, cid, None);
+    }
+
+    /// The stored goods a thief standing at `at` would take.
+    pub(super) fn theft_target(&self, at: Pos) -> Option<Pos> {
+        self.piles
             .iter()
             .filter(|(p, pile)| {
                 self.stockpile.contains(p)
@@ -315,14 +326,7 @@ impl World {
                     && (p.x - at.x).abs().max((p.y - at.y).abs()) <= THEFT_RANGE
             })
             .min_by_key(|(p, _)| ((p.x - at.x).abs() + (p.y - at.y).abs(), **p))
-            .map(|(&p, _)| p);
-        let Some(p) = target else {
-            return;
-        };
-        self.piles.get_mut(&p).expect("just found").amount -= 1;
-        self.goods_version += 1;
-        self.prune(p);
-        self.commit_crime(CrimeKind::Theft, cid, None);
+            .map(|(&p, _)| p)
     }
 
     /// One theft in four takes a loose book in reach, if any lies outside a
@@ -355,6 +359,20 @@ impl World {
         true
     }
 
+    /// Whom `cid`, standing at `at`, would strike.
+    pub(super) fn victim_near(&self, cid: CitizenId, at: Pos) -> Option<CitizenId> {
+        self.citizens
+            .iter()
+            .filter(|&(id, c)| {
+                id != cid
+                    && !c.body.needs_care()
+                    && c.pos.z == at.z
+                    && (c.pos.x - at.x).abs().max((c.pos.y - at.y).abs()) <= HIT_RANGE
+            })
+            .min_by_key(|(id, c)| ((c.pos.x - at.x).abs() + (c.pos.y - at.y).abs(), id.index()))
+            .map(|(id, _)| id)
+    }
+
     /// A tantrum with nothing to smash hits the nearest person who is not
     /// already hurt. Each death makes everyone near it stressed, so blows
     /// that bled people out, again and again, spread tantrums until the
@@ -366,17 +384,7 @@ impl World {
         let Some(at) = self.citizens.get(cid).map(|c| c.pos) else {
             return false;
         };
-        let victim = self
-            .citizens
-            .iter()
-            .filter(|&(id, c)| {
-                id != cid
-                    && !c.body.needs_care()
-                    && c.pos.z == at.z
-                    && (c.pos.x - at.x).abs().max((c.pos.y - at.y).abs()) <= HIT_RANGE
-            })
-            .min_by_key(|(id, c)| ((c.pos.x - at.x).abs() + (c.pos.y - at.y).abs(), id.index()))
-            .map(|(id, _)| id);
+        let victim = self.victim_near(cid, at);
         let Some(victim) = victim else {
             return false;
         };

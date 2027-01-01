@@ -126,6 +126,8 @@ pub(crate) struct View {
     pub(crate) build_find: String,
     /// Debug details show in the hover box and citizen card.
     pub(crate) debug: bool,
+    /// What the Debug panel has picked.
+    pub(crate) cheats: crate::panels::debug::State,
     pub(crate) panel: Option<Panel>,
     /// Where the reader of the history panel is.
     pub(crate) legends: legends::State,
@@ -349,6 +351,7 @@ impl View {
             Tool::Water(on) => Command::PourWater { area, on },
             Tool::Fire(on) => Command::LightFire { area, on },
             Tool::Cart(on) => Command::PlaceCart { at: area.min(), on },
+            Tool::Debug(tool) => tool.command(area),
             Tool::AutoArea => Command::SetAutoArea {
                 part: self.auto_part?,
                 area: Some(area),
@@ -461,7 +464,11 @@ impl View {
             }
             Action::Hub(hub) => {
                 let open = self.panel.filter(|&p| Hub::of(p) == Some(hub));
-                self.apply(Action::Panel(open.unwrap_or(self.last_tab[hub.index()])));
+                let last = match self.last_tab[hub.index()] {
+                    Panel::Debug if self.feel.debug_panel == 0 => hub.tabs()[0],
+                    last => last,
+                };
+                self.apply(Action::Panel(open.unwrap_or(last)));
             }
             Action::Chip(chip) => {
                 if self.panel != Some(chip.panel()) {
@@ -782,6 +789,17 @@ impl View {
             Action::BuildGroup(group) => self.build_group = group,
             Action::ClearBuildFind => self.build_find.clear(),
             Action::ToggleDebug => self.debug = !self.debug,
+            Action::Cheat(cheat) => self.cheats.apply(cheat),
+            Action::ToggleDebugPanel => {
+                self.feel.debug_panel = 1 - self.feel.debug_panel.min(1);
+                if self.feel.debug_panel == 0 {
+                    self.cheats.jump = None;
+                    if matches!(self.tool, Tool::Debug(_)) {
+                        self.tool = Tool::Select;
+                    }
+                }
+                self.keep_feel();
+            }
             Action::Reclaim | Action::QuickSave | Action::QuickLoad | Action::ToTitle => {}
             Action::FortPhase(_) | Action::FortReset => {}
             Action::Goto(p) => {
@@ -796,6 +814,7 @@ impl View {
     pub(crate) fn world_command(&self, action: Action, world: &World) -> Option<Command> {
         match action {
             Action::Reclaim => world.lost().then(reclaim),
+            Action::Cheat(cheat) => self.cheats.command(cheat, self.selected),
             Action::Answer(party, accept) => Some(Command::AnswerPetition { party, accept }),
             Action::AnswerAll(accept) => Some(Command::AnswerAllPetitions { accept }),
             Action::RingAnswer(give) => Some(Command::AnswerRingDemand { give }),
@@ -1334,6 +1353,7 @@ impl View {
     pub(crate) fn shown(&self, world: &World, action: Action) -> bool {
         let tool = self.tool;
         match action {
+            Action::Panel(Panel::Debug) if self.feel.debug_panel == 0 => false,
             Action::Panel(p) => Hub::of(p).is_none_or(|h| self.panel.and_then(Hub::of) == Some(h)),
             Action::Pick(t) => {
                 self.category.is_some_and(|c| t.listed_in(c))
@@ -1448,6 +1468,7 @@ impl View {
                 self.tool == Tool::Stamp && self.stamp == i
             }
             Action::ToggleDebug => self.debug,
+            Action::ToggleDebugPanel => self.feel.debug_panel == 1,
             Action::Back
             | Action::Reclaim
             | Action::Goto(_)
@@ -1468,6 +1489,7 @@ impl View {
             | Action::ZoomKeyIn
             | Action::ZoomKeyOut
             | Action::SpawnCitizen
+            | Action::Cheat(_)
             | Action::Undo
             | Action::Stamp(_)
             | Action::KeysPage

@@ -28,6 +28,8 @@ pub struct Feel {
     /// Whether dig and build plans on other levels show on the viewed one:
     /// 0 off, 1 on.
     pub other_plans: u32,
+    /// Whether the Debug panel's tab shows: 0 off, 1 on.
+    pub debug_panel: u32,
 }
 
 impl Default for Feel {
@@ -38,6 +40,7 @@ impl Default for Feel {
             ui_scale: 100,
             name_tags: 0,
             other_plans: 0,
+            debug_panel: 0,
         }
     }
 }
@@ -103,8 +106,13 @@ impl Feel {
 
     pub fn to_text(self) -> String {
         format!(
-            "zoom_step {}\ntrackpad_pixels {}\nui_scale {}\nname_tags {}\nother_plans {}\n",
-            self.zoom_step, self.trackpad_pixels, self.ui_scale, self.name_tags, self.other_plans
+            "zoom_step {}\ntrackpad_pixels {}\nui_scale {}\nname_tags {}\nother_plans {}\ndebug_panel {}\n",
+            self.zoom_step,
+            self.trackpad_pixels,
+            self.ui_scale,
+            self.name_tags,
+            self.other_plans,
+            self.debug_panel
         )
     }
 
@@ -127,6 +135,7 @@ impl Feel {
                 "ui_scale" if UI_SCALES.contains(&value) => out.ui_scale = value,
                 "name_tags" if NAME_TAGS.contains(&value) => out.name_tags = value,
                 "other_plans" if value <= 1 => out.other_plans = value,
+                "debug_panel" if value <= 1 => out.debug_panel = value,
                 _ => {}
             }
         }
@@ -201,6 +210,7 @@ mod tests {
             ui_scale: 150,
             name_tags: 2,
             other_plans: 1,
+            debug_panel: 1,
         };
         f.save(&dir).unwrap();
         assert_eq!(Feel::load(&dir), f);

@@ -27,9 +27,11 @@ mod colony;
 mod compost;
 mod craft;
 mod curses;
+mod debug;
 mod digorder;
 mod diplomacy;
 mod director;
+pub use debug::{DebugAction, DebugEvent};
 mod election;
 mod engines;
 mod engrave;
@@ -935,6 +937,7 @@ pub struct World {
     election: election::Election,
     /// What post holders ask for now.
     post_demands: Vec<nobles::PostDemand>,
+    debug: debug::DebugState,
 }
 
 impl World {
@@ -997,6 +1000,7 @@ impl World {
             line_kinds: BTreeMap::new(),
             election: Default::default(),
             post_demands: Vec::new(),
+            debug: Default::default(),
             housing: Housing::default(),
             roles: roles::starter_roles(),
             next_role: roles::starter_roles().len() as RoleId,
@@ -1351,6 +1355,7 @@ impl World {
 
     fn apply(&mut self, command: Command) {
         match command {
+            Command::Debug(action) => self.debug_act(action),
             Command::SpawnCitizen { at } => {
                 if self.map.walkable(at) {
                     let citizen = self.add_citizen(at, None);

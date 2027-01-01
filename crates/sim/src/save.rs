@@ -11,7 +11,8 @@ pub(crate) const MAGIC: &[u8; 4] = b"RLSV";
 /// instead of misread.
 /// 88: five ranks, saved by position, so the four old ones load as
 /// Settlement, Village, Town and City; open demands of posts.
-pub const SAVE_VERSION: u32 = 88;
+/// 89: forced weather and the debug mark, last in the world.
+pub const SAVE_VERSION: u32 = 89;
 /// The oldest save still read; its labor experience counts on the old
 /// curve.
 pub(crate) const OLD_CURVE_VERSION: u32 = 74;
@@ -36,6 +37,8 @@ const JUDGE_VERSION: u32 = 86;
 pub(crate) const ELECTION_VERSION: u32 = 87;
 /// The first version that saves what post holders ask for.
 const POST_DEMAND_VERSION: u32 = 88;
+/// The first version that saves the debug mark, the last byte of a save.
+const DEBUG_VERSION: u32 = 89;
 pub(crate) const HEADER: usize = MAGIC.len() + 4;
 const ATLAS_MAGIC: &[u8; 4] = b"RLWD";
 pub const ATLAS_VERSION: u32 = 25;
@@ -64,6 +67,15 @@ impl fmt::Display for LoadError {
 
 impl std::error::Error for LoadError {}
 
+/// Whether a save that starts with `head` and ends with `last` is of a
+/// fort where a debug action was used, without reading the world.
+pub fn save_debug_used(head: &[u8], last: u8) -> bool {
+    head.len() >= HEADER
+        && head.starts_with(MAGIC)
+        && u32::from_le_bytes(head[MAGIC.len()..HEADER].try_into().unwrap()) >= DEBUG_VERSION
+        && last == 1
+}
+
 impl World {
     pub fn save_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(HEADER);
@@ -78,6 +90,10 @@ impl World {
     pub(crate) fn save_bytes_as(&self, version: u32) -> Vec<u8> {
         let mut bytes = self.save_bytes();
         bytes[MAGIC.len()..HEADER].copy_from_slice(&version.to_le_bytes());
+        if version < DEBUG_VERSION {
+            assert_eq!(bytes.pop(), Some(0), "no debug action was used");
+            assert_eq!(bytes.pop(), Some(0), "no weather is forced");
+        }
         if version < POST_DEMAND_VERSION {
             assert_eq!(bytes.pop(), Some(0), "no post asks for anything");
         }
@@ -164,6 +180,10 @@ impl World {
         if version < POST_DEMAND_VERSION {
             // No post asks for anything.
             body.to_mut().push(0);
+        }
+        if version < DEBUG_VERSION {
+            // No forced weather, no debug action used.
+            body.to_mut().extend_from_slice(&[0, 0]);
         }
         let (mut world, rest): (World, _) =
             postcard::take_from_bytes(&body).map_err(|e| LoadError::Corrupt(e.to_string()))?;

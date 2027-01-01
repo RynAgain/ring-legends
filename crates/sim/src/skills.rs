@@ -170,6 +170,15 @@ impl Skills {
             && (!gifted || self.arcane >= MAX_LEVEL)
     }
 
+    /// Sets the level of the labor at `index` of [`LABORS`], its experience
+    /// starting over.
+    pub fn set_level(&mut self, index: usize, level: u8) {
+        if let Some(l) = self.level.get_mut(index) {
+            *l = level.min(MAX_LEVEL);
+            self.xp[index] = 0;
+        }
+    }
+
     /// One tick of work at `labor` earns a point.
     pub fn practice(&mut self, labor: Labors) {
         let i = Self::index(labor);

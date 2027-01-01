@@ -60,6 +60,8 @@ pub(crate) enum Tool {
     Cart(bool),
     /// A click on the map gives the picked squad an order or a station.
     Squad(squads::Aim),
+    /// A map tool of the Debug panel.
+    Debug(crate::panels::DebugTool),
 }
 
 impl Tool {
@@ -253,6 +255,7 @@ impl Tool {
             Tool::Fire(false) => "Put out fire",
             Tool::Cart(true) => "Set cart",
             Tool::Cart(false) => "Remove cart",
+            Tool::Debug(t) => t.label(),
         }
     }
 
@@ -587,6 +590,7 @@ pub(crate) fn tool_group(tool: Tool) -> &'static str {
         Tool::Burrow(_) => "Burrows",
         Tool::Squad(_) => "Squads",
         Tool::Water(_) | Tool::Fire(_) => "Elements",
+        Tool::Debug(_) => "Debug",
         Tool::Cart(_) | Tool::Build(_) | Tool::Convert | Tool::Replace => {
             build_group(tool).map_or("", BuildGroup::name)
         }

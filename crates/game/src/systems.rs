@@ -259,7 +259,10 @@ pub(crate) fn ui_buttons(
     }
     match clicked {
         Some(Action::ToTitle) => match sim.autosave() {
-            Ok(_) => next.set(Screen::Title),
+            Ok(_) => {
+                view.cheats.jump = None;
+                next.set(Screen::Title);
+            }
             Err(e) => view.status = Some(format!("Could not save, so staying: {e}")),
         },
         Some(action) => dispatch(&mut view, &mut sim, action),
@@ -416,6 +419,7 @@ pub(crate) fn keyboard(
     keys: Res<ButtonInput<KeyCode>>,
     mut view: ResMut<View>,
     mut sim: ResMut<Sim>,
+    arena: Option<Res<crate::arena::Arena>>,
 ) {
     if view.keys_taken {
         return;
@@ -446,7 +450,9 @@ pub(crate) fn keyboard(
             view.step_level(if way == Way::Up { 1 } else { -1 }, levels);
         }
         Some(Action::SpawnCitizen) => {
-            if let Some(at) = view.hover {
+            if arena.is_some()
+                && let Some(at) = view.hover
+            {
                 sim.world.submit(Command::SpawnCitizen { at });
             }
         }
@@ -710,13 +716,22 @@ pub(crate) fn paint(view: &mut View, sim: &mut Sim, from: Pos, to: Pos, more: bo
 /// that kind of news to pause, the game pauses.
 pub(crate) fn advance(sim: &mut Sim, view: &mut View) {
     sim.world.step();
-    sim.watch.observe(&sim.world);
+    if sim.world.tick().is_multiple_of(AUTOSAVE_TICKS) {
+        autosave(sim, view);
+    }
+    observe(sim, view);
+}
+
+fn autosave(sim: &Sim, view: &mut View) {
     if sim.dir.is_some()
-        && sim.world.tick().is_multiple_of(AUTOSAVE_TICKS)
         && let Err(e) = sim.autosave()
     {
         view.status = Some(format!("Autosave failed: {e}"));
     }
+}
+
+fn observe(sim: &mut Sim, view: &mut View) {
+    sim.watch.observe(&sim.world);
     for e in sim.world.events() {
         if let Some(line) = life_news(&sim.world, e) {
             view.status = Some(line);
@@ -745,7 +760,10 @@ pub(crate) fn pause_for_news(sim: &mut Sim, view: &mut View) {
 pub(crate) fn step_sim(time: Res<Time>, mut sim: ResMut<Sim>, mut view: ResMut<View>) {
     let sim = &mut *sim;
     sim.world.apply_pending();
-    if !sim.paused {
+    if view.cheats.jump.is_some() {
+        sim.accumulator = 0.0;
+        jump_ahead(sim, &mut view, JUMP_FRAME);
+    } else if !sim.paused {
         sim.accumulator += time.delta_secs().min(MAX_CATCH_UP) * SPEEDS[sim.speed];
         while sim.accumulator >= 1.0 {
             sim.accumulator -= 1.0;
@@ -760,6 +778,37 @@ pub(crate) fn step_sim(time: Res<Time>, mut sim: ResMut<Sim>, mut view: ResMut<V
         .is_some_and(|id| !sim.world.citizens().contains(id))
     {
         view.selected = None;
+    }
+}
+
+/// How long a frame may spend running time ahead.
+const JUMP_FRAME: std::time::Duration = std::time::Duration::from_millis(40);
+
+/// Runs one frame's share of the ticks asked for, at least one. News may
+/// pause the game meanwhile; the jump goes on and leaves it paused. One
+/// autosave follows the last tick.
+pub(crate) fn jump_ahead(sim: &mut Sim, view: &mut View, budget: std::time::Duration) {
+    let Some(mut jump) = view.cheats.jump else {
+        return;
+    };
+    if *jump.era.get_or_insert(sim.era) != sim.era {
+        view.cheats.jump = None;
+        return;
+    }
+    let start = std::time::Instant::now();
+    while jump.left > 0 {
+        sim.world.step();
+        observe(sim, view);
+        jump.left -= 1;
+        if start.elapsed() >= budget {
+            break;
+        }
+    }
+    view.cheats.jump = (jump.left > 0).then_some(jump);
+    if jump.left == 0 {
+        autosave(sim, view);
+    } else {
+        view.status = Some(jump.words());
     }
 }
 
@@ -1959,6 +2008,8 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
         | Action::ToggleFollow
         | Action::WearMagic(..)
         | Action::TakeOffMagic(..)
+        | Action::Cheat(_)
+        | Action::ToggleDebugPanel
         | Action::WorkCell(..)
         | Action::WorkCellLower(..)
         | Action::NewBurrow

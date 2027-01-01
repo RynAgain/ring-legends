@@ -111,7 +111,7 @@ impl World {
         self.raise_petition(party, at);
     }
 
-    fn ask(&mut self, index: usize) {
+    pub(super) fn ask(&mut self, index: usize) {
         let p = &mut self.petitions[index];
         p.days_left = PETITION_DAYS;
         if p.visitor.is_none() {
