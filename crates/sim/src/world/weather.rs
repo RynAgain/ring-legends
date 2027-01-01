@@ -10,13 +10,24 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{AnimalId, CitizenId, Furniture, Mech, World};
 use crate::path::for_each_step;
-use crate::{DAY_TICKS, Map, Pos, Rng, Season, Shape, Tile, material};
+use crate::{DAY_TICKS, DAYS_PER_YEAR, Map, Pos, Rng, Season, Shape, Tile, material};
 
 const SALT: u64 = 0x7e47_4e12_5ca1_0d33;
+const SPELL_SALT: u64 = 0x31c9_a80b_66d2_f417;
 /// Degrees added to the site's yearly average in each season.
 const SEASON_WARMTH: [i32; 4] = [0, 10, 0, -12];
-/// Days vary by up to this many degrees either way.
-const SWING: i32 = 4;
+/// Hundredths of a degree in the middle of each season. A little past
+/// [`SEASON_WARMTH`], as the days near the next season lean toward it and
+/// the average of the whole season must come out the same.
+const MID_WARMTH: [i64; 4] = [12, 1102, 12, -1325];
+/// Days before and after the first of a season over which the warmth turns.
+const TURN_DAYS: i64 = 10;
+/// Days from the middle of a warm or cold spell to that of the next, and
+/// the most hundredths of a degree it adds or takes.
+const SPELL_DAYS: u64 = 4;
+const SPELL: i32 = 500;
+/// A day's own hundredths of a degree on top, either way.
+const SWING: i32 = 120;
 /// Lakes freeze on a day this cold or colder, and thaw on one this warm.
 const FREEZE_AT: i32 = -3;
 const THAW_AT: i32 = 3;
@@ -41,6 +52,57 @@ pub struct Climate {
     pub temperature: i8,
     /// 0 (none) to 100 (soaked).
     pub rain: u8,
+}
+
+impl Climate {
+    /// Hundredths of a degree on a day counted from the founding.
+    fn hundredths_on(self, day: u64) -> i32 {
+        let year = (day % DAYS_PER_YEAR) as i64;
+        let long = (DAYS_PER_YEAR / 4) as i64;
+        let season = (year / long) as usize;
+        // Twice the days since the season began, at noon.
+        let noon = year % long * 2 + 1;
+        // How far from the middle of `season` to that of `beside` the turn
+        // is, in parts of `whole`.
+        let (beside, past, whole) = if noon < TURN_DAYS * 2 {
+            ((season + 3) % 4, TURN_DAYS * 2 - noon, TURN_DAYS * 4)
+        } else if noon > (long - TURN_DAYS) * 2 {
+            let past = noon - (long - TURN_DAYS) * 2;
+            ((season + 1) % 4, past, TURN_DAYS * 4)
+        } else {
+            (season, 0, TURN_DAYS * 4)
+        };
+        let far = MID_WARMTH[beside] - MID_WARMTH[season];
+        // Slow, fast, slow.
+        let eased = past * past * (3 * whole - 2 * past);
+        let warmth = MID_WARMTH[season] + far * eased / whole.pow(3);
+
+        let spell = |n: u64| Rng::mixed(n ^ SPELL_SALT).range_i32(-SPELL, SPELL + 1);
+        let (n, on) = (day / SPELL_DAYS, (day % SPELL_DAYS) as i32);
+        let days = SPELL_DAYS as i32;
+        let spell = (spell(n) * (days - on) + spell(n + 1) * on) / days;
+        let swing = Rng::mixed(day ^ SALT).range_i32(-SWING, SWING + 1);
+        i32::from(self.temperature) * 100 + warmth as i32 + spell + swing
+    }
+
+    /// Degrees on a day counted from the founding.
+    pub(super) fn degrees_on(self, day: u64) -> i32 {
+        (self.hundredths_on(day) + 50).div_euclid(100)
+    }
+
+    pub(super) fn weather_on(self, day: u64) -> Weather {
+        let degrees = self.degrees_on(day);
+        let mut rng = Rng::mixed(day ^ SALT ^ 1);
+        if !rng.chance(f32::from(self.rain) / 100.0 * WETTEST) {
+            Weather::Clear
+        } else if degrees <= 0 {
+            Weather::Snow
+        } else if rng.chance(STORMY) {
+            Weather::Storm
+        } else {
+            Weather::Rain
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -143,30 +205,25 @@ impl World {
 
     /// Degrees on the day the tick falls in, if the site has a climate.
     pub fn temperature(&self) -> Option<i32> {
+        self.climate().map(|c| c.degrees_on(self.tick / DAY_TICKS))
+    }
+
+    /// Hundredths of a degree the last days had on average, the `days`
+    /// before today and today, if the site has a climate.
+    pub fn warmth_lately(&self, days: u64) -> Option<i32> {
         let climate = self.climate()?;
-        let season = Season::at(self.tick) as usize;
-        let mut rng = Rng::mixed((self.tick / DAY_TICKS) ^ SALT);
-        let swing = rng.range_i32(-SWING, SWING + 1);
-        Some(i32::from(climate.temperature) + SEASON_WARMTH[season] + swing)
+        let today = self.tick / DAY_TICKS;
+        let from = today.saturating_sub(days);
+        let sum: i32 = (from..=today).map(|d| climate.hundredths_on(d)).sum();
+        Some(sum / (today - from + 1) as i32)
     }
 
     pub fn weather(&self) -> Weather {
-        if let Some(forced) = self.debug.sky_on(self.tick / DAY_TICKS) {
-            return forced;
-        }
-        let (Some(climate), Some(degrees)) = (self.climate(), self.temperature()) else {
-            return Weather::Clear;
-        };
-        let mut rng = Rng::mixed((self.tick / DAY_TICKS) ^ SALT ^ 1);
-        if !rng.chance(f32::from(climate.rain) / 100.0 * WETTEST) {
-            Weather::Clear
-        } else if degrees <= 0 {
-            Weather::Snow
-        } else if rng.chance(STORMY) {
-            Weather::Storm
-        } else {
-            Weather::Rain
-        }
+        let day = self.tick / DAY_TICKS;
+        self.debug.sky_on(day).unwrap_or_else(|| {
+            self.climate()
+                .map_or(Weather::Clear, |climate| climate.weather_on(day))
+        })
     }
 
     /// The wind on the day the tick falls in. Storms are always gales.
@@ -584,12 +641,74 @@ mod tests {
         assert_eq!(
             temps,
             [
-                14, 12, 6, 11, 6, 13, 10, 14, 10, 8, 8, 10, 13, 14, 13, 7, 14, 14, 10, 6, 19, 23,
-                16, 24, 17, 20, 16, 20, 19, 23, 19, 18, 17, 19, 17, 20, 18, 16, 16, 18, 6, 10, 13,
-                7, 9, 9, 9, 9, 12, 12, 11, 6, 13, 13, 9, 7, 8, 12, 10, 12, -4, 1, -3, -2, -2, -1,
-                0, -6, -3, -4, -4, -5, -3, -3, -3, -5, -2, -4, -5, 0
+                -2, 5, 10, 8, 8, 5, 5, 10, 15, 10, 7, 8, 5, 7, 6, 11, 14, 13, 11, 11, 10, 14, 19,
+                22, 25, 24, 21, 22, 23, 22, 22, 22, 17, 19, 18, 21, 22, 21, 20, 16, 15, 11, 11, 11,
+                13, 13, 14, 11, 10, 9, 6, 10, 11, 9, 8, 6, 6, 7, 9, 6, 3, -1, -1, 0, 0, -2, -7, -6,
+                -4, -5, -2, -5, -7, -8, -9, -4, 0, -3, -3, 2
             ]
         );
+    }
+
+    #[test]
+    fn each_season_is_as_warm_as_it_was_and_none_begins_with_a_jump() {
+        let climate = Climate::default();
+        let years = 200;
+        for (season, warmth) in (0..).zip(SEASON_WARMTH) {
+            let days = (0..years).flat_map(|y| (0..40).map(move |d| (y * 4 + season) * 40 + d));
+            let sum: i64 = days.map(|d| i64::from(climate.hundredths_on(d))).sum();
+            let off = sum as f64 / (years * 4000) as f64 - f64::from(warmth);
+            assert!(off.abs() < 0.15, "season {season} is off by {off}");
+        }
+        for day in 1..years * DAYS_PER_YEAR {
+            let (was, is) = (climate.hundredths_on(day - 1), climate.hundredths_on(day));
+            assert!(was.abs_diff(is) < 700, "day {day}: {was} to {is}");
+        }
+    }
+
+    /// Days a year that are cold or warm enough to matter stay about as many.
+    #[test]
+    fn as_many_days_freeze_as_when_each_season_had_one_warmth() {
+        const YEARS: u64 = 40;
+        println!(
+            "land mean rain: snow days, frozen days, frozen in spring, a year, before and after"
+        );
+        for (land, temperature, rain) in [
+            ("Tundra", -10, 30),
+            ("Tundra", -6, 40),
+            ("Mountains", -2, 50),
+            ("Mountains", 2, 50),
+            ("Hills", 6, 50),
+            ("Forest", 8, 60),
+            ("Meadow", 10, 50),
+            ("Meadow", 13, 50),
+            ("Wetland", 14, 80),
+            ("Steppe", 16, 25),
+            ("Desert", 24, 8),
+        ] {
+            let climate = Climate { temperature, rain };
+            let mut counts = [(0u64, 0u64, 0u64); 2];
+            let mut frozen = [false; 2];
+            for day in 0..YEARS * DAYS_PER_YEAR {
+                let season = (day / 40 % 4) as usize;
+                let swing = Rng::mixed(day ^ SALT).range_i32(-4, 5);
+                let was = i32::from(temperature) + SEASON_WARMTH[season] + swing;
+                let wet = climate.weather_on(day).falls();
+                for (i, degrees) in [was, climate.degrees_on(day)].into_iter().enumerate() {
+                    frozen[i] = degrees <= FREEZE_AT || frozen[i] && degrees < THAW_AT;
+                    counts[i].0 += u64::from(wet && degrees <= 0);
+                    counts[i].1 += u64::from(frozen[i]);
+                    counts[i].2 += u64::from(frozen[i] && season == 0);
+                }
+            }
+            let a_year = |n: u64| n as f64 / YEARS as f64;
+            let [(snow, ice, spring), (snow_now, ice_now, spring_now)] =
+                counts.map(|(s, i, f)| (a_year(s), a_year(i), a_year(f)));
+            println!(
+                "{land} {temperature} {rain}: {snow:.1} -> {snow_now:.1}, {ice:.1} -> {ice_now:.1}, {spring:.1} -> {spring_now:.1}"
+            );
+            assert!((snow - snow_now).abs() < 5.0, "{land} {temperature}");
+            assert!((ice - ice_now).abs() < 20.0, "{land} {temperature}");
+        }
     }
 
     #[test]
@@ -597,12 +716,12 @@ mod tests {
         let mut w = climate_world(10, 100);
         assert_eq!(
             letters(&mut w, 160),
-            "crcrcctcctrcccccccrccrccrcrcrcrctrccrrtrtrrrrcccrcrrrctccccrrrrtrrcccrtrtccrccrrcrctrcccrccrrrtcrcrctrrcrcrrccrrrrrrcrcrcsrscsssssstcsssccscsssssssscssccccccssc"
+            "crcrcctcctrcccccccrccrccrcrcrcrctrccrrtrtrrrrcccrcrrrctccccrrrrtrrcccrtrtccrccrrcrctrcccrccrrrtcrcrctrrcrcrrccrrrrrrcrcrcrsscssssssscsssccscsssssssscssccccccsrc"
         );
         let mut w = climate_world(-5, 50);
         assert_eq!(
             letters(&mut w, 160),
-            "cccsccsccccccccccccccsccsccccccccsccccssccrrccccccrcccccccccrrctcrcccrtccccccccrcsccccccsccscsccscscccsccccsccscsccscccscscscsscscsscccccccccssscscsccsccccccscc"
+            "cccsccsccccccccccccccsccsccccccccsccccssccsrccccccrcccccccccrrctcrcccrtccccccccscsccccccsccscsccscscccsccccsccscsccscccscscscsscscsscccccccccssscscsccsccccccscc"
         );
         let mut w = climate_world(10, 0);
         assert!(letters(&mut w, 160).chars().all(|c| c == 'c'));
