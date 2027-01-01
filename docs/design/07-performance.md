@@ -109,6 +109,20 @@ Measured headless and offscreen on an Apple M4, 1920x1080, test build at opt-lev
 | Layer images at first view, MB | 48 / 161 / 461 | 53 / 169 / 463 |
 | Pieces held after panning | 2,880 / 9,838 / 28,307 sprites | 6,571 / 16,681 / 28,609 quads |
 
+### Moving water (#225)
+
+Waves are worked out in the shader from a small picture of the water's kind, depth and shore, and one of noise. Both are kept until the map changes; each frame only the clock is sent. Measured offscreen on an Apple M4, release build: whole frame in ms, lower quarter of 30 rounds on a busy machine. At the coast water fills most of the screen; inland there is none.
+
+| View | Coast: before | after | Inland: before | after |
+|---|---|---|---|---|
+| Flat | 1.61 | 1.65 (+2.7%) | 1.64 | 1.67 (+2.1%) |
+| Iso | 1.61 | 1.70 (+5.5%) | 1.67 | 1.71 (+2.5%) |
+| Flat, far out | 1.61 | 1.69 (+4.9%) | 1.64 | 1.68 (+2.6%) |
+| Iso, far out | 1.90 | 1.85 (-2.4%) | 1.98 | 2.02 (+1.9%) |
+| First person | 2.29 | 2.38 (+3.6%) | 2.17 | 2.22 (+2.3%) |
+
+Near views cost the same with a shader that paints one flat colour, so what is left there is the fixed cost of two more kinds of material, not the waves.
+
 ## Why DF slows down, and our answer
 
 | Cause in DF (as widely reported by players) | Our answer |
