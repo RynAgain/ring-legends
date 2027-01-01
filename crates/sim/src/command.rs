@@ -1092,6 +1092,10 @@ pub enum Command {
         citizen: CitizenId,
         item: ItemId,
     },
+    /// Lets the librarian ask for copies and translations, or stops them.
+    SetLibraryOrders {
+        on: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]

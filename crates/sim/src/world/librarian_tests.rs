@@ -1,7 +1,10 @@
 use super::super::World;
 use super::super::testkit::{citizen, folk, hall};
 use super::super::{ItemId, ItemKind, Need, ZoneKind};
-use crate::{Area, Command, Event, Folk, Furniture, Knowledge, Labors, Medium, Pos, Post};
+use crate::{
+    Area, Command, Event, Folk, Furniture, Knowledge, Labors, Medium, Pos, Post, WorkshopKind,
+    WriteKind,
+};
 
 const LIBRARIAN: Post = Post::Librarian;
 
@@ -208,4 +211,173 @@ fn books_come_before_the_librarians_own_work() {
     w.dismiss(LIBRARIAN);
     w.assign_work();
     assert!(w.citizens.get(cid).expect("live").job.is_some());
+}
+
+fn skilled(w: &mut World, x: i32, labors: &[Labors]) -> super::CitizenId {
+    let cid = citizen(w, x, 9);
+    let c = w.citizens.get_mut(cid).expect("live");
+    for &labor in labors {
+        c.skills.set_level(crate::skills::labor_index(labor), 20);
+    }
+    cid
+}
+
+const BENCH: (i32, i32) = (25, 5);
+
+/// A librarian, a scribe, and a scriptorium with `n` times what a codex
+/// takes beside it.
+fn scriptorium(n: u16) -> World {
+    use crate::material::{BINDING, INK, PAPER};
+    let (mut w, _) = staffed();
+    let shop = Furniture::Workshop(WorkshopKind::Scriptorium);
+    w.furniture.insert(at(BENCH.0, BENCH.1), shop);
+    w.add_workshop(at(BENCH.0, BENCH.1), shop);
+    skilled(&mut w, 24, &[Labors::WRITING, Labors::CRAFTING]);
+    for (y, goods, each) in [(10, PAPER, 2), (11, INK, 1), (12, BINDING, 1)] {
+        w.add_goods(at(26, y), goods, n * each);
+    }
+    w
+}
+
+fn old(w: &mut World, language: Folk, tells: u32) -> crate::BookId {
+    let words = vec![Knowledge::History(tells)];
+    let item = w.write_book(
+        at(10, 2),
+        "Old".into(),
+        None,
+        Medium::Codex,
+        language,
+        words,
+    );
+    w.items.get(item).expect("live").book.expect("a book")
+}
+
+fn writes(w: &World) -> Vec<WriteKind> {
+    let shop = &w.workshops[&at(BENCH.0, BENCH.1)];
+    shop.writes.iter().map(|o| o.kind).collect()
+}
+
+fn lone(w: &World) -> Option<WriteKind> {
+    w.find_library_order().map(|(_, o)| o.kind)
+}
+
+#[test]
+fn the_only_book_of_its_kind_gets_one_copy() {
+    let mut w = scriptorium(6);
+    let b = old(&mut w, Folk::Men, 0);
+    w.run_library_orders();
+    assert_eq!(writes(&w), [WriteKind::Copy(b)]);
+    w.run_library_orders();
+    assert_eq!(writes(&w).len(), 1, "one at a time");
+    for _ in 0..3000 {
+        w.step();
+    }
+    let lore = &w.people.lore.books;
+    let copies = lore.iter().filter(|c| c.copy_of.is_some()).count();
+    assert_eq!(copies, 1);
+    assert_eq!((w.librarian.order, writes(&w).len()), (None, 0));
+    assert_eq!(w.check_invariants(), Ok(()));
+}
+
+#[test]
+fn a_cheap_book_a_twin_and_one_with_a_copy_here_are_left() {
+    let mut w = scriptorium(6);
+    book(&mut w, at(10, 2));
+    assert_eq!(lone(&w), None, "worth too little");
+    let b = old(&mut w, Folk::Men, 0);
+    assert_eq!(lone(&w), Some(WriteKind::Copy(b)));
+    w.copy_book(at(10, 2), b, None, 20);
+    // A slip of the pen makes it tell another tale.
+    w.people.lore.books.last_mut().expect("the copy").contents = vec![Knowledge::History(1)];
+    w.book_state.notes = Default::default();
+    w.note_books();
+    assert!(!w.book_copied(b));
+    assert_eq!(lone(&w), None, "a copy with slips is one too");
+}
+
+#[test]
+fn no_order_without_the_post_the_switch_or_enough_to_spare() {
+    let mut w = scriptorium(1);
+    old(&mut w, Folk::Men, 0);
+    assert_eq!(lone(&w), None, "what there is makes one book");
+    let mut w = scriptorium(6);
+    old(&mut w, Folk::Men, 0);
+    w.submit(Command::SetLibraryOrders { on: false });
+    w.apply_pending();
+    w.run_library_orders();
+    assert_eq!(writes(&w), []);
+    w.librarian.orders = true;
+    let held = w.librarian.holder.take();
+    w.run_library_orders();
+    assert_eq!(writes(&w), [], "no librarian");
+    w.librarian.holder = held;
+    w.run_library_orders();
+    assert_eq!(writes(&w).len(), 1);
+    w.librarian.orders = false;
+    w.run_library_orders();
+    assert_eq!(writes(&w), [], "turned off");
+}
+
+#[test]
+fn the_players_orders_go_before_the_librarians() {
+    let bench = at(BENCH.0, BENCH.1);
+    let mut w = scriptorium(6);
+    let b = old(&mut w, Folk::Men, 0);
+    w.queue_write(bench, WriteKind::Lore, Medium::Codex);
+    w.run_library_orders();
+    assert_eq!(writes(&w), [WriteKind::Lore], "the queue is not empty");
+    w.clear_writes(bench);
+    w.run_library_orders();
+    w.assign_writers();
+    assert!(w.workshops[&bench].worker.is_some());
+    w.queue_write(bench, WriteKind::Lore, Medium::Codex);
+    assert_eq!(writes(&w), [WriteKind::Lore], "even one begun gives way");
+    assert_eq!(w.workshops[&bench].worker, None);
+    w.clear_writes(bench);
+    w.run_library_orders();
+    assert_eq!(writes(&w), [WriteKind::Copy(b)]);
+    w.queue_add(bench, 0, 3);
+    w.run_library_orders();
+    assert_eq!(writes(&w), [], "and so for paper");
+    assert_eq!(w.check_invariants(), Ok(()));
+}
+
+#[test]
+fn an_order_nobody_can_write_any_more_is_dropped() {
+    let mut w = scriptorium(6);
+    let b = old(&mut w, Folk::Men, 0);
+    w.run_library_orders();
+    assert_eq!(writes(&w).len(), 1);
+    w.lose_book(b, crate::LossReason::Fire);
+    w.run_library_orders();
+    assert_eq!((writes(&w).len(), w.librarian.order), (0, None));
+}
+
+#[test]
+fn a_book_few_here_read_is_put_in_the_tongue_most_read() {
+    let mut w = scriptorium(6);
+    let b = old(&mut w, Folk::Elf, 0);
+    w.copy_book(at(10, 2), b, None, 20);
+    assert_eq!(lone(&w), None, "nobody reads both tongues");
+    let scribe = w.citizens.iter().map(|(id, _)| id).last().expect("one");
+    for x in 0..3 {
+        citizen(&mut w, x, 14);
+    }
+    let c = w.citizens.get_mut(scribe).expect("live");
+    c.languages.push(Folk::Elf);
+    let wanted = WriteKind::Translate(b, Folk::Men);
+    assert_eq!(lone(&w), Some(wanted));
+    w.translate_book(at(10, 2), b, Folk::Men, "Old (in Men)".into(), None, 20);
+    assert_eq!(lone(&w), None, "once is enough");
+}
+
+#[test]
+fn a_book_half_the_fort_reads_is_not_translated() {
+    let mut w = scriptorium(6);
+    let b = old(&mut w, Folk::Elf, 0);
+    w.copy_book(at(10, 2), b, None, 20);
+    let scribe = w.citizens.iter().map(|(id, _)| id).last().expect("one");
+    let c = w.citizens.get_mut(scribe).expect("live");
+    c.languages.push(Folk::Elf);
+    assert_eq!(lone(&w), None);
 }

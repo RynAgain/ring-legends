@@ -100,6 +100,9 @@ impl World {
             }
             _ => medium,
         };
+        if self.librarian.order.is_some_and(|(p, _)| p == at) {
+            self.withdraw_library_order();
+        }
         let Some(shop) = self.workshops.get_mut(&at) else {
             return;
         };
@@ -112,6 +115,7 @@ impl World {
 
     /// Ends every write order of the scriptorium at `at`, and its scribe.
     pub(super) fn clear_writes(&mut self, at: Pos) {
+        self.library_order_done(at);
         let Some(shop) = self.workshops.get_mut(&at) else {
             return;
         };
@@ -134,7 +138,7 @@ impl World {
 
     /// Whether `cid` may write at the bench at `at`: an adult with the
     /// writing labor and some crafting skill, whom its profile admits.
-    fn can_write(&self, cid: CitizenId, at: Pos) -> bool {
+    pub(super) fn can_write(&self, cid: CitizenId, at: Pos) -> bool {
         let Some(c) = self.citizens.get(cid) else {
             return false;
         };
@@ -150,7 +154,7 @@ impl World {
     }
 
     /// Only those with the gift can write or copy arcane books.
-    fn can_write_arcane(&self, cid: CitizenId, kind: WriteKind) -> bool {
+    pub(super) fn can_write_arcane(&self, cid: CitizenId, kind: WriteKind) -> bool {
         let arcane = |book: BookId| {
             self.people
                 .lore
@@ -292,15 +296,20 @@ impl World {
         }
     }
 
-    /// Where the materials for a book of `medium` lie: the unreserved
+    /// Where the materials for `books` books of `medium` lie: the unreserved
     /// piles in the bench's region it may take from, or none if the
     /// colony is short of any.
-    fn plan_inputs(&self, at: Pos, medium: Medium) -> Option<Vec<(Pos, u16)>> {
+    pub(super) fn plan_inputs(
+        &self,
+        at: Pos,
+        medium: Medium,
+        books: u16,
+    ) -> Option<Vec<(Pos, u16)>> {
         let region = self.reach.region(&self.map, at)?;
         let limit = self.input_limit(at);
         let mut plan = Vec::new();
         for &(options, count) in write_needs(medium) {
-            let mut left = count;
+            let mut left = count * books;
             for (&p, pile) in &self.piles {
                 if left == 0 {
                     break;
@@ -357,7 +366,7 @@ impl World {
         }) {
             return Some("Nothing known to write");
         }
-        if self.plan_inputs(at, order.medium).is_none() {
+        if self.plan_inputs(at, order.medium, 1).is_none() {
             return Some("Short of materials");
         }
         None
@@ -385,7 +394,7 @@ impl World {
             let Some(region) = self.reach.region(&self.map, p) else {
                 continue;
             };
-            if !waiting.any_in(region) || self.plan_inputs(p, order.medium).is_none() {
+            if !waiting.any_in(region) || self.plan_inputs(p, order.medium, 1).is_none() {
                 continue;
             }
             let fits: BTreeSet<CitizenId> = self
@@ -439,7 +448,7 @@ impl World {
         }
         let known = self.colony_known();
         let book = self.book_for(&known, cid, order.kind);
-        let plan = self.plan_inputs(craft.shop, order.medium);
+        let plan = self.plan_inputs(craft.shop, order.medium, 1);
         let (Some((title, words)), Some(plan)) = (book, plan) else {
             // The words or the materials went missing; the order waits.
             self.drop_craft(cid);
@@ -450,6 +459,7 @@ impl World {
         shop.writes.remove(0);
         shop.write_progress = 0;
         shop.worker = None;
+        self.library_order_done(craft.shop);
         self.rooms_version += 1;
         self.citizens.get_mut(cid).expect("live").craft = None;
         let person = self.citizens.get(cid).and_then(|c| c.person);

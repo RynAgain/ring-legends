@@ -1457,6 +1457,7 @@ impl World {
             Command::RefusePostDemand { post } => self.refuse_post_demand(post),
             Command::SetStoreBins { at, bin, count } => self.set_store_bins(at, bin, count),
             Command::AllowBans { on } => self.set_allow_bans(on),
+            Command::SetLibraryOrders { on } => self.librarian.orders = on,
             Command::SetDifficulty { difficulty } => self.set_difficulty(difficulty),
             Command::SetSiegeDig { mode } => self.set_siege_dig(mode),
             Command::PauseThreats { on } => self.set_threats_paused(on),
@@ -1910,6 +1911,7 @@ impl World {
         self.advance_flattens();
         self.assign_pulls();
         self.assign_loaders();
+        self.run_library_orders();
         self.assign_librarian();
         self.assign_tools();
         self.settle_remains();

@@ -1,8 +1,16 @@
 //! The librarian: a post that looks after the library.
 
-use super::writing::WriteOrder;
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
+
+use super::writing::{WriteKind, WriteOrder};
 use super::{CitizenId, World};
-use crate::Pos;
+use crate::{BookId, Folk, LifeStage, Medium, Pos, WorkshopKind};
+
+/// Ticks between two looks for a book to copy.
+const LOOK_PERIOD: u64 = 50;
+/// What a book must be worth on a shelf to be copied.
+const WORTH_COPYING: u32 = 20;
 
 /// The post and what its holder has in hand.
 #[derive(Debug, Clone, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
@@ -46,6 +54,169 @@ impl World {
             && !self.due_on_post(cid)
             && !self.raider_near(c.pos);
         free.then_some(cid)
+    }
+
+    /// Whether the librarian asks for copies and translations.
+    pub fn library_orders(&self) -> bool {
+        self.librarian.orders
+    }
+
+    /// Keeps the librarian's one order behind everything the player wants
+    /// written or made, and looks now and then for the next.
+    pub(super) fn run_library_orders(&mut self) {
+        let post = &self.librarian;
+        let wanted = post.holder.is_some() && post.orders;
+        let look = self.tick.is_multiple_of(LOOK_PERIOD);
+        if let Some((at, _)) = post.order {
+            let stuck = || {
+                let shop = self.workshops.get(&at);
+                shop.is_none_or(|w| w.worker.is_none() && self.write_blocker(at).is_some())
+            };
+            if !wanted || self.player_waits(Some(at)) || look && stuck() {
+                self.withdraw_library_order();
+            }
+        } else if wanted
+            && look
+            && let Some((at, order)) = self.find_library_order()
+        {
+            self.queue_write(at, order.kind, order.medium);
+            self.librarian.order = Some((at, order));
+        }
+    }
+
+    /// Whether an order of the player's waits at the librarian's bench
+    /// `ours`, or for a scribe at another.
+    fn player_waits(&self, ours: Option<Pos>) -> bool {
+        self.workshops.iter().any(|(&p, w)| {
+            if Some(p) == ours {
+                w.writes.len() > 1 || w.orders > 0 || !w.queue.is_empty()
+            } else {
+                !w.writes.is_empty() && w.worker.is_none()
+            }
+        })
+    }
+
+    /// The order at `at` is written or gone, if it was the librarian's.
+    pub(super) fn library_order_done(&mut self, at: Pos) {
+        self.librarian.order.take_if(|(p, _)| *p == at);
+    }
+
+    /// Takes the librarian's order, always the first at its bench, off it.
+    /// What was written of it is lost; no paper was spent yet.
+    pub(super) fn withdraw_library_order(&mut self) {
+        let Some((at, _)) = self.librarian.order.take() else {
+            return;
+        };
+        let Some(shop) = self.workshops.get_mut(&at).filter(|w| !w.writes.is_empty()) else {
+            return;
+        };
+        shop.writes.remove(0);
+        shop.write_progress = 0;
+        let worker = shop.worker;
+        self.rooms_version += 1;
+        if let Some(cid) = worker.filter(|&c| self.is_scribe(c)) {
+            self.drop_craft(cid);
+        }
+    }
+
+    /// The worthiest book with no other of its kind to copy, else the
+    /// worthiest to translate, at a free scriptorium where somebody can
+    /// write it and where what it is made of is there twice over, and once
+    /// more for each other bench with a book in work.
+    fn find_library_order(&self) -> Option<(Pos, WriteOrder)> {
+        let mut benches = Vec::new();
+        let mut spare = 2;
+        for (&p, w) in &self.workshops {
+            if w.kind != WorkshopKind::Scriptorium {
+                continue;
+            }
+            if !w.writes.is_empty() {
+                spare += 1;
+            } else if w.worker.is_none() && w.orders == 0 && w.queue.is_empty() {
+                benches.push(p);
+            }
+        }
+        if benches.is_empty() || self.player_waits(None) {
+            return None;
+        }
+        let ready = [Medium::Scroll, Medium::Codex, Medium::Slab].map(|medium| {
+            let stocked = |p: &Pos| self.plan_inputs(*p, medium, spare).is_some();
+            (medium, benches.iter().copied().find(stocked))
+        });
+        if ready.iter().all(|(_, bench)| bench.is_none()) {
+            return None;
+        }
+        let bench_for = |medium| {
+            let found = ready.iter().find(|(m, _)| *m == medium);
+            found.and_then(|&(_, bench)| bench)
+        };
+        // The tongues each text is here in, by the first book of it.
+        let mut texts: BTreeMap<BookId, Vec<Folk>> = BTreeMap::new();
+        let mut books: Vec<(Reverse<u32>, BookId)> = Vec::new();
+        for (_, item) in self.items.iter() {
+            let Some(id) = item.book else {
+                continue;
+            };
+            let text = texts.entry(self.first_of(id)).or_default();
+            text.push(self.people.lore.books[id as usize].language);
+            let worth = self.full_worth(id, item).unwrap_or(0);
+            if item.carrier.is_none() && !self.book_wet(id) {
+                books.push((Reverse(worth), id));
+            }
+        }
+        books.sort_unstable();
+        let here = |id: BookId| &texts[&self.first_of(id)];
+        let only = |&(_, id): &(_, BookId)| !self.book_copied(id) && here(id).len() == 1;
+        let dear = |b: &&(Reverse<u32>, BookId)| b.0.0 >= WORTH_COPYING;
+        let copies = books.iter().filter(dear).filter(|b| only(b));
+        let tongue = self.widest_tongue();
+        let foreign = books.iter().filter_map(|&(_, id)| {
+            let (to, known) = tongue.as_ref()?;
+            let book = &self.people.lore.books[id as usize];
+            let few = !known.contains(&book.language) && !here(id).contains(to);
+            let few = few && !book.contents.is_empty();
+            few.then_some((id, WriteKind::Translate(id, *to)))
+        });
+        let known = self.colony_known();
+        copies
+            .map(|&(_, id)| (id, WriteKind::Copy(id)))
+            .chain(foreign)
+            .find_map(|(id, kind)| {
+                let medium = self.people.lore.books[id as usize].medium;
+                let at = bench_for(medium)?;
+                let scribe = self.citizens.iter().any(|(cid, _)| {
+                    self.can_write(cid, at)
+                        && self.can_write_arcane(cid, kind)
+                        && self.book_for(&known, cid, kind).is_some()
+                });
+                scribe.then_some((at, WriteOrder { kind, medium }))
+            })
+    }
+
+    /// The book that `id` is a copy of a copy of.
+    fn first_of(&self, mut id: BookId) -> BookId {
+        while let Some(from) = self.people.lore.books[id as usize].copy_of {
+            id = from;
+        }
+        id
+    }
+
+    /// The tongue most adults read, and those half of them or more do.
+    fn widest_tongue(&self) -> Option<(Folk, Vec<Folk>)> {
+        let adults: Vec<CitizenId> = (self.citizens.iter())
+            .map(|(id, _)| id)
+            .filter(|&id| self.stage_of(id) >= LifeStage::Adult)
+            .collect();
+        let readers = |f: Folk| adults.iter().filter(|&&id| self.reads(id, f)).count();
+        let tongues: Vec<(Folk, usize)> = (self.tongues().into_iter())
+            .map(|f| (f, readers(f)))
+            .collect();
+        let most = tongues.iter().map(|t| t.1).max()?;
+        let widest = tongues.iter().find(|t| t.1 == most)?.0;
+        let known = tongues.iter().filter(|t| t.1 * 2 >= adults.len());
+        let mut known: Vec<Folk> = known.map(|t| t.0).collect();
+        known.push(widest);
+        Some((widest, known))
     }
 }
 

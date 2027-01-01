@@ -111,7 +111,13 @@ impl World {
         if shelved { full } else { full / LOOSE }
     }
 
-    fn full_worth(&self, id: BookId, item: &Item) -> Option<u32> {
+    /// Whether another living book in the world tells the same.
+    pub(super) fn book_copied(&self, id: BookId) -> bool {
+        let copied = &self.book_state.notes.copied;
+        copied.get(id as usize).is_some_and(|&c| c)
+    }
+
+    pub(super) fn full_worth(&self, id: BookId, item: &Item) -> Option<u32> {
         let book = self.people.lore.books.get(id as usize)?;
         let notes = &self.book_state.notes;
         let tells = |k| book.contents.iter().any(|c: &Knowledge| c.kind() == k);
@@ -136,11 +142,7 @@ impl World {
             .get(&id)
             .map_or(0, |y| self.people.year.saturating_sub(*y).max(0) as u32)
             .min(MOST_AGE);
-        let only = if notes.copied.get(id as usize).is_some_and(|&c| c) {
-            0
-        } else {
-            ONLY
-        };
+        let only = if self.book_copied(id) { 0 } else { ONLY };
         let percent = subject + author + age + only;
         Some(QUALITY_WORTH[item.quality as usize] * percent / 100)
     }
