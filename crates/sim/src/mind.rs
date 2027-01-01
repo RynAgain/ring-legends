@@ -235,6 +235,11 @@ impl Mind {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_for_tests(&mut self, attribute: Attribute, to: u8) {
+        self.attributes[attribute as usize] = to;
+    }
+
     pub fn attribute(&self, attribute: Attribute) -> i32 {
         i32::from(self.attributes[attribute as usize])
     }

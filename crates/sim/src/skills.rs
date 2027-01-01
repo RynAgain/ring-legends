@@ -192,6 +192,16 @@ impl Skills {
         }
     }
 
+    /// What a book adds to `labor`: as many ticks of practice as `points`,
+    /// none at an earned level of `cap` or more.
+    pub(crate) fn study(&mut self, labor: Labors, points: u32, cap: u8) {
+        for _ in 0..points {
+            if self.level[Self::index(labor)] < cap {
+                self.practice(labor);
+            }
+        }
+    }
+
     /// Carries labor experience saved on the old curve, the one fighting and
     /// arcane still use, over to the new one: levels stay, and each labor
     /// keeps the same share of the way to its next.

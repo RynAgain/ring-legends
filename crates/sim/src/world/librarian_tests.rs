@@ -381,3 +381,86 @@ fn a_book_half_the_fort_reads_is_not_translated() {
     c.languages.push(Folk::Elf);
     assert_eq!(lone(&w), None);
 }
+
+fn skill_of_librarian(w: &mut World, cid: super::CitizenId, writing: u8, wits: u8) {
+    let c = w.citizens.get_mut(cid).expect("live");
+    c.skills
+        .set_level(crate::skills::labor_index(Labors::WRITING), writing);
+    c.mind.set_for_tests(crate::Attribute::Wits, wits);
+}
+
+/// Reads `book` to the end where they stand.
+fn read(w: &mut World, cid: super::CitizenId, book: crate::BookId) {
+    let c = w.citizens.get_mut(cid).expect("live");
+    let at = c.pos;
+    c.reading = Some(crate::Reading { at, book, left: 1 });
+    w.work_reading(cid);
+}
+
+#[test]
+fn readers_learn_more_with_a_better_librarian() {
+    let (mut w, cid) = staffed();
+    let mut given = Vec::new();
+    for (writing, wits) in [(0, 1), (10, 10), (20, 20)] {
+        skill_of_librarian(&mut w, cid, writing, wits);
+        given.push(w.reading_help());
+    }
+    assert_eq!(given, [5, 20, 35]);
+    let craft = book(&mut w, at(3, 10));
+    let craft = w.items.get(craft).expect("live").book.expect("one");
+    let tale = old(&mut w, Folk::Men, 0);
+    let mining = |w: &World, cid| w.citizens.get(cid).expect("live").skills;
+    let reader = citizen(&mut w, 14, 2);
+    let start = mining(&w, reader);
+    read(&mut w, reader, craft);
+    let mut expected = start;
+    (0..35).for_each(|_| expected.practice(Labors::MINING));
+    assert_eq!(mining(&w, reader), expected, "35 ticks of work");
+    read(&mut w, reader, craft);
+    assert_eq!(mining(&w, reader), expected, "only the first time");
+    read(&mut w, reader, tale);
+    (0..35).for_each(|_| expected.practice(Labors::WRITING));
+    assert_eq!(
+        mining(&w, reader),
+        expected,
+        "another book helps them write"
+    );
+    let other = citizen(&mut w, 15, 2);
+    w.dismiss(LIBRARIAN);
+    let start = mining(&w, other);
+    read(&mut w, other, craft);
+    assert_eq!(mining(&w, other), start, "nothing without a librarian");
+}
+
+#[test]
+fn no_librarian_makes_a_master() {
+    let mut skills = crate::Skills::default();
+    skills.study(Labors::MINING, 35, 12);
+    assert!(skills.level(Labors::MINING) <= 2, "one book");
+    skills.study(Labors::MINING, 100_000, 12);
+    assert_eq!(skills.level(Labors::MINING), 12);
+    skills.set_level(0, 15);
+    let master = skills;
+    skills.study(Labors::MINING, 1000, 12);
+    assert_eq!(skills, master);
+}
+
+#[test]
+fn scholars_are_asked_for_books_not_here() {
+    let (mut w, _) = staffed();
+    let here = old(&mut w, Folk::Men, 0);
+    w.copy_book(at(10, 2), here, None, 20);
+    let there = w.people.lore.books.len() as crate::BookId;
+    let mut far = w.people.lore.books[here as usize].clone();
+    far.copy_of = None;
+    w.people.lore.books.push(far);
+    let town = vec![here, here + 1, there];
+    assert_eq!(w.new_to_the_library(town.clone()), [there]);
+    assert_eq!(
+        w.new_to_the_library(vec![here + 1]),
+        [here + 1],
+        "nothing newer"
+    );
+    w.dismiss(LIBRARIAN);
+    assert_eq!(w.new_to_the_library(town.clone()), town);
+}

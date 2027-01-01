@@ -396,12 +396,16 @@ impl World {
         let c = self.citizens.get_mut(cid).expect("live");
         c.feelings.think(ThoughtKind::Read(read_cheer(value)), now);
         let c = self.citizens.get_mut(cid).expect("live");
-        if !c.had_read.contains(&reading.book) {
+        let first = !c.had_read.contains(&reading.book);
+        if first {
             c.had_read.push(reading.book);
         }
         self.mark_read(reading.book);
         self.learn_from_arcane_book(cid, reading.book);
         self.learn_from_guild_book(cid, reading.book);
+        if first {
+            self.learn_by_librarian(cid, reading.book);
+        }
     }
 
     fn value_at(&self, p: Pos) -> u32 {

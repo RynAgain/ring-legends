@@ -1,11 +1,13 @@
 //! The librarian: a post that looks after the library.
 
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use super::guilds::BOOK_LEVEL_CAP;
 use super::writing::{WriteKind, WriteOrder};
 use super::{CitizenId, World};
-use crate::{BookId, Folk, LifeStage, Medium, Pos, WorkshopKind};
+use crate::skills::LABORS;
+use crate::{Attribute, BookId, Folk, Knowledge, Labors, LifeStage, Medium, Pos, WorkshopKind};
 
 /// Ticks between two looks for a book to copy.
 const LOOK_PERIOD: u64 = 50;
@@ -54,6 +56,47 @@ impl World {
             && !self.due_on_post(cid)
             && !self.raider_near(c.pos);
         free.then_some(cid)
+    }
+
+    /// What a reader learns from a book new to them by the librarian's
+    /// help, in ticks of practice: more with their writing and wits.
+    pub fn reading_help(&self) -> u32 {
+        let librarian = self.librarian.holder.and_then(|cid| self.citizens.get(cid));
+        librarian.map_or(0, |c| {
+            let wits = c.mind.attribute(Attribute::Wits).max(0) as u32;
+            5 + u32::from(c.skills.level(Labors::WRITING)) + wits / 2
+        })
+    }
+
+    /// A book of a craft helps its reader at that craft, any other at
+    /// writing.
+    pub(super) fn learn_by_librarian(&mut self, cid: CitizenId, book: BookId) {
+        let help = self.reading_help();
+        let Some(b) = self.people.lore.books.get(book as usize) else {
+            return;
+        };
+        let craft = b.contents.iter().find_map(|k| match k {
+            Knowledge::Lore(slot) => LABORS.get(usize::from(*slot)),
+            _ => None,
+        });
+        let labor = *craft.unwrap_or(&Labors::WRITING);
+        let c = self.citizens.get_mut(cid).expect("live");
+        c.skills.study(labor, help, BOOK_LEVEL_CAP);
+    }
+
+    /// With a librarian in the post, those of `books` no copy of whose text
+    /// is here; all of them if there are none such.
+    pub(super) fn new_to_the_library(&self, books: Vec<BookId>) -> Vec<BookId> {
+        if self.librarian.holder.is_none() {
+            return books;
+        }
+        let here: BTreeSet<BookId> = (self.items.iter())
+            .filter_map(|(_, item)| item.book)
+            .map(|id| self.first_of(id))
+            .collect();
+        let new = books.iter().copied();
+        let new: Vec<BookId> = new.filter(|&b| !here.contains(&self.first_of(b))).collect();
+        if new.is_empty() { books } else { new }
     }
 
     /// Whether the librarian asks for copies and translations.

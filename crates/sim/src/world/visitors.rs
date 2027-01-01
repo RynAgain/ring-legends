@@ -302,7 +302,8 @@ impl World {
     }
 
     /// A copy of one of the books of the scholars' own town, if it keeps
-    /// any that still stand. It is offered over a freshly written one.
+    /// any that still stand, sooner one the librarian has not. It is offered
+    /// over a freshly written one.
     fn library_offer(&self, town: SettlementId, rng: &mut Rng) -> Option<BookOffer> {
         let lore = &self.people.lore;
         let held: Vec<crate::BookId> = lore
@@ -314,6 +315,7 @@ impl World {
         if held.is_empty() {
             return None;
         }
+        let held = self.new_to_the_library(held);
         let id = held[rng.range_i32(0, held.len() as i32) as usize];
         let book = &lore.books[id as usize];
         Some(BookOffer {
