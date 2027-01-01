@@ -294,7 +294,7 @@ pub enum Command {
         party: PartyId,
         accept: bool,
     },
-    /// The answer to an envoy who asks the colony for The One.
+    /// The answer to an envoy who asks the colony for the First Star.
     AnswerRingDemand {
         give: bool,
     },
@@ -339,7 +339,7 @@ pub enum Command {
         citizen: CitizenId,
         labors: Labors,
     },
-    /// The citizen picks up The One, wherever it lies free, and puts it on.
+    /// The citizen picks up the First Star, wherever it lies free, and puts it on.
     PutOnRing {
         citizen: CitizenId,
     },
@@ -354,12 +354,12 @@ pub enum Command {
         citizen: CitizenId,
         item: ItemId,
     },
-    /// The wearer takes The One off and sets it down. After weeks they
+    /// The wearer takes the First Star off and sets it down. After weeks they
     /// refuse; see [`Command::ForceOffRing`].
     TakeOffRing {
         citizen: CitizenId,
     },
-    /// The One is wrenched from a wearer who will not give it up. It
+    /// The First Star is wrenched from a wearer who will not give it up. It
     /// shakes them, the more the longer it was worn.
     ForceOffRing {
         citizen: CitizenId,
@@ -1572,7 +1572,7 @@ pub enum Event {
     PostEmpty {
         post: crate::Post,
     },
-    /// An envoy came to ask for The One.
+    /// An envoy came to ask for the First Star.
     RingDemanded {
         realm: crate::FactionId,
         from: crate::SettlementId,

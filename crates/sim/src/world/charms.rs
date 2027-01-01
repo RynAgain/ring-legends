@@ -16,7 +16,7 @@
 //!
 //! Carrying has no matching number: hauling loads are one constant for every
 //! hauler (`CARRY`), so the trait is held in the item and does nothing.
-//! The item leaves the ground as The One does and is set down where the
+//! The item leaves the ground as the First Star does and is set down where the
 //! wearer stands when they take it off, die or go.
 
 use super::{CitizenId, Item, ItemId, ItemKind, Store, World};

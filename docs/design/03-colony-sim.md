@@ -115,7 +115,7 @@ A bulk good becomes a unique item only when something makes it special: a master
 | Stone yard and wood yard | Stone or logs | Very large, outdoor, multi-tile | M2 |
 | Cellar and cold store | Food and drink. Uses the temperature sim to slow rot | Large, multi-tile | M3 |
 | Armory, wardrobe | Weapons and armor, clothing | Racks and stands per tile | M7 (armory), M3 (wardrobe) |
-| Vault | Valuables, artifacts, The One. Lockable, guarded, tracked by thieves | Small | M5 |
+| Vault | Valuables, artifacts, the First Star. Lockable, guarded, tracked by thieves | Small | M5 |
 | Warehouse | Mixed. A building whose interior counts as one store with one filter: a kind of goods, or silver, gold, syluvel thread or coins of one metal | Large, multi-tile | M8 (with conveyors and lifts) |
 
 Every store has a **filter** (category, material, quality, condition) and a **priority** (critical, high, normal, low). Haulers move goods from lower to higher priority stores when there is room. A store's inspect panel shows what it holds, what it accepts and why an item was refused.
@@ -223,7 +223,7 @@ The colony is a fortress and will be besieged, so it needs ways to hold.
 
 ## Threats and combat
 
-- Raids, sieges and monsters are driven by history: who hates you, who wants your artifacts, who knows where The One is.
+- Raids, sieges and monsters are driven by history: who hates you, who wants your artifacts, who knows where the First Star is.
 - Monsters of every kind, megabeasts included, hunt only citizens they can see: within 8 tiles on the same level with no wall between. A great monster with no one in sight roams the map and turns on a citizen only once one comes within sight. Citizens react (fight or run) only to a monster they can see the same way. The "Beast comes" announcement stays fort-wide.
 - A **storyteller** paces events (RimWorld-style) but only picks from what the world state allows. It never spawns threats from nothing.
 - Combat is part-targeted with materials (DF-style), and the log is readable and collapsible.

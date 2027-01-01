@@ -46,7 +46,7 @@ Book {
 
 ### Keeper books
 
-Keepers of The One (see 05) write often and unpredictably: rare arcane books, histories of what they have witnessed, and many banal ones about trivial subjects. Banal books are real items with near-zero knowledge value. They fill the knowledge need only a little, but collectors and historians value them as records of a Keeper's life.
+Keepers of the First Star (see 05) write often and unpredictably: rare arcane books, histories of what they have witnessed, and many banal ones about trivial subjects. Banal books are real items with near-zero knowledge value. They fill the knowledge need only a little, but collectors and historians value them as records of a Keeper's life.
 
 ## Libraries
 

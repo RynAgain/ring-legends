@@ -1,4 +1,4 @@
-//! The One in the wider world (see 05). Realms hear, by rumour, that the
+//! The First Star in the wider world (see 05). Realms hear, by rumour, that the
 //! colony holds it, and want it: one that stands well with the colony
 //! sends an envoy to ask for it, and one that was refused, or stands
 //! badly, sends thieves and armies. The ring comes to the colony only by
@@ -32,7 +32,7 @@ const TRY_EVERY: u64 = 20;
 /// Odds in a hundred that a scholar carries a rumour of the ring.
 const RUMOUR_BOOK_PERCENT: u64 = 50;
 
-/// An envoy at the edge, asking for The One.
+/// An envoy at the edge, asking for the First Star.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RingDemand {
     pub realm: FactionId,
@@ -65,7 +65,7 @@ impl World {
     /// force: it was refused, or it stands badly.
     pub fn ring_wanted_by(&self, realm: FactionId) -> bool {
         let word = &self.ring_word;
-        self.the_one.item.is_some()
+        self.first_star.item.is_some()
             && word.told.contains(&realm)
             && (word.refused.contains(&realm)
                 || self.world_map.standing[usize::from(realm)] <= RAID_STANDING)
@@ -77,7 +77,7 @@ impl World {
             && person == self.people.ring
             && !self.people.ring_lost
             && !self.people.ring_colony;
-        if holds && self.place_the_one(at).is_some() {
+        if holds && self.place_first_star(at).is_some() {
             self.people.ring_colony = true;
         }
     }
@@ -117,7 +117,7 @@ impl World {
 
     /// A squad that won back the ring from `town` sets it down at home.
     pub(super) fn bring_ring_home(&mut self, town: SettlementId, at: Pos) {
-        if !self.ring_lies_at(town) || self.place_the_one(at).is_none() {
+        if !self.ring_lies_at(town) || self.place_first_star(at).is_none() {
             return;
         }
         self.people.ring_lost = false;
@@ -135,7 +135,7 @@ impl World {
 
     /// Once a day: word of the ring spreads, and an envoy may come.
     pub(super) fn run_ring_world(&mut self) {
-        if self.lost || self.the_one.item.is_none() {
+        if self.lost || self.first_star.item.is_none() {
             self.ring_word = RingWord::default();
             return;
         }
@@ -153,7 +153,7 @@ impl World {
     }
 
     fn spread_ring_word(&mut self) {
-        let worn = if self.the_one.wearer.is_some() {
+        let worn = if self.first_star.wearer.is_some() {
             3.0
         } else {
             1.0
@@ -245,7 +245,7 @@ impl World {
         let standing = &mut self.world_map.standing[usize::from(realm)];
         if give {
             *standing = standing.saturating_add(GIVE_STANDING).min(100);
-            if let Some(wearer) = self.the_one.wearer {
+            if let Some(wearer) = self.first_star.wearer {
                 self.force_off_ring(wearer);
             }
             self.ring_leaves(demand.from, demand.envoy);
@@ -258,7 +258,7 @@ impl World {
     /// The ring passes to the realm of `from`: its ruler holds it from now.
     pub(super) fn ring_leaves(&mut self, from: SettlementId, by: PersonId) {
         let realm = self.world_map.settlements[usize::from(from)].faction;
-        if let Some(item) = self.the_one.item.take() {
+        if let Some(item) = self.first_star.item.take() {
             self.lift_item(item);
             self.items.remove(item);
         }
@@ -293,8 +293,8 @@ impl World {
 
     /// Where the ring is: at the wearer's side (true) or where it lies.
     fn ring_spot(&self) -> Option<(Pos, bool)> {
-        let item = self.the_one.item?;
-        match self.the_one.wearer {
+        let item = self.first_star.item?;
+        match self.first_star.wearer {
             Some(w) => Some((self.citizens.get(w)?.pos, true)),
             None => Some((self.items.get(item)?.at, false)),
         }
@@ -314,13 +314,13 @@ impl World {
 
     /// The raider carries the ring and makes for the edge.
     pub(super) fn ring_into_loot(&mut self, id: RaiderId) {
-        let Some(item) = self.the_one.item.take() else {
+        let Some(item) = self.first_star.item.take() else {
             return;
         };
         self.lift_item(item);
         self.items.remove(item);
         let r = self.raiders.get_mut(id).expect("live");
-        r.loot = Some(Loot::TheOne);
+        r.loot = Some(Loot::FirstStar);
         r.leaving = true;
         r.path.clear();
     }
@@ -361,7 +361,7 @@ impl World {
     }
 
     fn ring_thief_takes(&mut self, id: RaiderId, band: usize, pos: Pos) {
-        let Some(wearer) = self.the_one.wearer else {
+        let Some(wearer) = self.first_star.wearer else {
             self.ring_into_loot(id);
             self.sneak_retreat(band);
             return;

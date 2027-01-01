@@ -304,7 +304,7 @@ pub(crate) enum Action {
     Answer(sim::PartyId, bool),
     /// The same answer to every family that has asked to join.
     AnswerAll(bool),
-    /// Give The One to the envoy, or refuse.
+    /// Give the First Star to the envoy, or refuse.
     RingAnswer(bool),
     /// The wealth meter in the top bar; a click opens the stock panel.
     WealthMeter,
@@ -405,7 +405,7 @@ pub(crate) enum Action {
     ClearFilter,
     /// Makes the selected citizen a doctor, or not.
     ToggleDoctor,
-    /// The selected citizen puts on The One, or takes it off.
+    /// The selected citizen puts on the First Star, or takes it off.
     WearRing,
     /// The citizen puts on a magic ring or amulet lying free.
     WearMagic(CitizenId, ItemId),

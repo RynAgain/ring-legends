@@ -262,7 +262,7 @@ impl World {
             offers.insert(
                 0,
                 BookOffer {
-                    title: "Where The One Lies".to_owned(),
+                    title: "Where the First Star Lies".to_owned(),
                     author: Some(scholar),
                     medium: Medium::Scroll,
                     language,

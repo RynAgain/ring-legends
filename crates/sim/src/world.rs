@@ -277,7 +277,7 @@ pub use power::{
 pub use pump::{
     CISTERN_CAPACITY, CRANK_PERCENT, PUMP_LIFT, PUMP_UNITS, PumpInfo, SCREW_LIFT, SCREW_PUMP_UNITS,
 };
-pub use ring::{RingMark, RingWish, TheOne, WornStage};
+pub use ring::{FirstStar, RingMark, RingWish, WornStage};
 pub use ring_world::{GIVE_STANDING, REFUSE_STANDING, RING_DEMAND_DAYS, RingDemand, RingWord};
 pub use roles::{MAX_ROLES, Role, RoleId};
 pub use rooms::{BED_REST_PER_TICK, Furniture, WAREHOUSE_TILES, Zone, ZoneId, ZoneKind, ZoneNeed};
@@ -430,7 +430,7 @@ pub struct Citizen {
     pub strain: leycharge::Strain,
     /// Spells learned; see [`spells`].
     pub spells: crate::Spells,
-    /// What The One has done to them; see [`ring`].
+    /// What the First Star has done to them; see [`ring`].
     pub ring_mark: ring::RingMark,
     /// The magic rings and amulets they wear; see [`charms`].
     pub charms: Vec<ItemId>,
@@ -761,8 +761,8 @@ pub struct World {
     /// Floors ordered to be spread with soil, and who is on the way.
     soil_orders: BTreeMap<Pos, Option<CitizenId>>,
     items: Store<Item>,
-    /// The ring called The One, once it is in the colony.
-    the_one: ring::TheOne,
+    /// The ring called the First Star, once it is in the colony.
+    first_star: ring::FirstStar,
     /// What realms know of the ring, and any envoy waiting at the edge.
     ring_word: ring_world::RingWord,
     /// What the colony has done with the artifacts it keeps.
@@ -1033,7 +1033,7 @@ impl World {
             scraps: BTreeMap::new(),
             soil_orders: BTreeMap::new(),
             items: Store::new(),
-            the_one: ring::TheOne::default(),
+            first_star: ring::FirstStar::default(),
             ring_word: ring_world::RingWord::default(),
             relics: artifacts::Relics::default(),
             animals: Store::new(),
@@ -3663,7 +3663,7 @@ impl World {
         h.write(self.people.pantheon.len() as u64);
         h.write(self.people.arts.len() as u64);
         self.hash_mechs(&mut h);
-        self.hash_the_one(&mut h);
+        self.hash_first_star(&mut h);
         self.hash_ring_world(&mut h);
         self.hash_relics(&mut h);
         self.hash_postings(&mut h);

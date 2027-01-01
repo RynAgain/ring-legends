@@ -17,7 +17,7 @@ Run a settlement in a world with real history. Every book your scholars write, e
 
 Supporting systems that add depth and long-term goals:
 - **Books and knowledge** (see 04): skills, history and magic travel in books that can be lost forever.
-- **Rare, learned magic and artifacts** (see 05), including The One, an indestructible ring every world begins with.
+- **Rare, learned magic and artifacts** (see 05), including the First Star, an indestructible ring every world begins with.
 
 ## What we take from each inspiration
 
@@ -44,4 +44,4 @@ Ring Legends plans feature parity with DF fortress mode. Every DF system is list
 
 ## IP rules
 
-Ring Legends is original work. We borrow genre mechanics, which are not protected, but never names, text, art, sounds or data from Dwarf Fortress, RimWorld, Tolkien's works or any other property. Never decompile or copy another game's code or data files. Generated names come from our own syllable and grammar tables. "The One" is a generic phrase and is fine. Do not use the exact phrase "One Ring" or any Tolkien text.
+Ring Legends is original work. We borrow genre mechanics, which are not protected, but never names, text, art, sounds or data from Dwarf Fortress, RimWorld, Tolkien's works or any other property. Never decompile or copy another game's code or data files. Generated names come from our own syllable and grammar tables. "The First Star" (elvish Anisylu, from our own roots) is our own name for the ring. Do not use any name or text from Tolkien or another author's world.

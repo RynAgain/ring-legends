@@ -1320,7 +1320,7 @@ pub(crate) fn fill_join_card(
 /// Room the join card leaves for its own header and another alert.
 const JOIN_HEADER: f32 = 130.0;
 
-/// The envoy asking for The One: give it, or refuse and bear the cost.
+/// The envoy asking for the First Star: give it, or refuse and bear the cost.
 pub(crate) fn ring_card(commands: &mut Commands, world: &World, text: &str) -> Entity {
     let buttons = [
         (Action::RingAnswer(true), hud::ring_give_label()),

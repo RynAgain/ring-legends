@@ -512,7 +512,7 @@ pub struct WorldMap {
     pub relations: Relations,
     /// How each faction stands with the colony, -100 to 100.
     pub standing: Vec<i8>,
-    /// The ruler of the first elf realm, who holds The One at the start of
+    /// The ruler of the first elf realm, who holds the First Star at the start of
     /// history (see 05); none in a world with no elf realm.
     pub first_elven_king: Option<PersonId>,
     /// Years of history worldgen ran and the seed it ran from.

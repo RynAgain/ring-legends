@@ -77,7 +77,7 @@ pub enum Threat {
     Snatcher,
     /// Lies in wait at the edge and strikes whoever passes.
     Ambush,
-    /// Slips in for The One, from the wearer's hand or where it lies.
+    /// Slips in for the First Star, from the wearer's hand or where it lies.
     RingThief,
 }
 

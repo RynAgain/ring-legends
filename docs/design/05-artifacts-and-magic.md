@@ -2,7 +2,7 @@
 
 Magic is rare, learned, predictable and costly. It flavours the world and gives late-game goals, but the colony loop stays the main game (see 00).
 
-Status: built (M9). Aptitude, Arcane as the tenth skill slot, four schools and their foundations, 20 spells (5 per school) with cost and risk shown before casting, learning from an idle gifted teacher within 3 tiles or an arcane book, a ley charge pool shared by casters, strain with injury risk, corruption and Wardings cures, forging tiers 1 to 4 with 12 traits and rings and amulets, lore artifacts as items (unidentified until studied in a library, legend growth capped by material tier), strange moods, The One as an item (worn, skill lift and lock, decline, recovery, longing, theft, ring in the wider world), Keepers, master wizards and their order, curses and Rot thralls with faction opinion of casters. Not built: towers, wizards' apprentices and magic limbs, cursed history figures and raiders, werebeast and vampire day-night behaviour. Spells all centre on the caster (no targeting). Hunting needs no weapon.
+Status: built (M9). Aptitude, Arcane as the tenth skill slot, four schools and their foundations, 20 spells (5 per school) with cost and risk shown before casting, learning from an idle gifted teacher within 3 tiles or an arcane book, a ley charge pool shared by casters, strain with injury risk, corruption and Wardings cures, forging tiers 1 to 4 with 12 traits and rings and amulets, lore artifacts as items (unidentified until studied in a library, legend growth capped by material tier), strange moods, the First Star as an item (worn, skill lift and lock, decline, recovery, longing, theft, ring in the wider world), Keepers, master wizards and their order, curses and Rot thralls with faction opinion of casters. Not built: towers, wizards' apprentices and magic limbs, cursed history figures and raiders, werebeast and vampire day-night behaviour. Spells all centre on the caster (no targeting). Hunting needs no weapon.
 
 ## Design rules
 
@@ -62,7 +62,7 @@ Only a citizen with **both** a high craft skill (Smithing, Jewelcrafting, Carvin
 
 ### Wearing magic items
 
-A citizen can put on a magic ring or amulet that lies free (`Command::WearMagic`; `RemoveMagic` sets it down where they stand). They wear up to two rings and one amulet, besides The One. The item leaves the ground while worn, and drops where the wearer stands if they die, leave, or lose it to the same routes that drop The One. Each trait works at the item's power while it is worn, and the powers of all worn items add up (`world/charms.rs`):
+A citizen can put on a magic ring or amulet that lies free (`Command::WearMagic`; `RemoveMagic` sets it down where they stand). They wear up to two rings and one amulet, besides the First Star. The item leaves the ground while worn, and drops where the wearer stands if they die, leave, or lose it to the same routes that drop the First Star. Each trait works at the item's power while it is worn, and the powers of all worn items add up (`world/charms.rs`):
 
 | Trait | What it changes |
 |---|---|
@@ -105,9 +105,9 @@ A master craftsman may fall into a strange mood and ask for material. Any work c
 
 An artifact's full nature is hidden until an arcane citizen studies it or someone reads a book about it.
 
-## The One
+## The First Star
 
-Every world begins with exactly one ancient ring called **The One**. At the start of history it is held by the **First Elven King**, the ruler of the first elf realm (15, Rulers). It stays with him until something in history changes that: his death, a theft, a loss, or giving it away. From then on, history decides who holds it and where it is at embark. If he dies and his realm still holds the ring, it passes to the next ruler of that realm (Ryan). A world with no elves has no First Elven King, and history alone places the ring. Status: built as a holder field only (`Register.ring`, no item yet); `RingPassed` is recorded when the holder dies and a successor is seated.
+Every world begins with exactly one ancient ring called **the First Star**. At the start of history it is held by the **First Elven King**, the ruler of the first elf realm (15, Rulers). It stays with him until something in history changes that: his death, a theft, a loss, or giving it away. From then on, history decides who holds it and where it is at embark. If he dies and his realm still holds the ring, it passes to the next ruler of that realm (Ryan). A world with no elves has no First Elven King, and history alone places the ring. Status: built as a holder field only (`Register.ring`, no item yet); `RingPassed` is recorded when the holder dies and a successor is seated.
 
 | Property | Rule |
 |---|---|
@@ -130,13 +130,13 @@ Worn time accumulates and never fully resets.
 
 Taking the ring off is possible early and gets harder over time.
 
-### The One and old age
+### The First Star and old age
 
-While an elven ruler holds The One, elves do not die of old age (`Register::ring_keeps_elves`, used by the yearly lineage pass and the colony's daily deaths). They can still die any other way. The heir takes the ring the same day the ruler dies, and a holder who died this year still counts, so there is no gap in which old elves die off. The effect ends when the ring is lost, in the colony's hands, held by a ruler of another folk, or its dead holder has no heir seated by the next year.
+While an elven ruler holds the First Star, elves do not die of old age (`Register::ring_keeps_elves`, used by the yearly lineage pass and the colony's daily deaths). They can still die any other way. The heir takes the ring the same day the ruler dies, and a holder who died this year still counts, so there is no gap in which old elves die off. The effect ends when the ring is lost, in the colony's hands, held by a ruler of another folk, or its dead holder has no heir seated by the next year.
 
 ### Lesser rings of the elements
 
-There are four lesser rings, fire, water, earth and air. Each is given to an elven prince or princess (a grown elf child of a living elven ruler) and passes to the holder's eldest living child when the holder dies; with no living child it is written lost and given to another prince or princess (`lesser.rs`, run with the succession). Giving, passing and losing are in the history (`LesserRingGiven`, `LesserRingPassed`, `LesserRingLost`). Each ring has two traits rolled once, from the world seed and the element, out of the twelve artifact traits at tier 3; the roll is stored in `Register.lesser_magic`, fixed for life and passes unchanged to heirs. The traits are shown on the "given" history line. A holder who is, or joins as, a colonist carries the ring in: it becomes a gold magic ring item in the colony with the stored `Magic` unchanged (`holder_brings_lesser_rings` in `ring_world.rs`, called whenever a person becomes a citizen, the one route The One's founder uses; the ring has no place where it lies lost, so there is no squad route). `Register.lesser_colony` records it and `LesserRingArrived` writes it in the history. While the colony has it, the ring is neither passed to an heir nor given to a prince again. Its traits are those of any magic item (see Forging magic items); they are not themed by element, and they work once a citizen wears it.
+There are four lesser rings, fire, water, earth and air. Each is given to an elven prince or princess (a grown elf child of a living elven ruler) and passes to the holder's eldest living child when the holder dies; with no living child it is written lost and given to another prince or princess (`lesser.rs`, run with the succession). Giving, passing and losing are in the history (`LesserRingGiven`, `LesserRingPassed`, `LesserRingLost`). Each ring has two traits rolled once, from the world seed and the element, out of the twelve artifact traits at tier 3; the roll is stored in `Register.lesser_magic`, fixed for life and passes unchanged to heirs. The traits are shown on the "given" history line. A holder who is, or joins as, a colonist carries the ring in: it becomes a gold magic ring item in the colony with the stored `Magic` unchanged (`holder_brings_lesser_rings` in `ring_world.rs`, called whenever a person becomes a citizen, the one route the First Star's founder uses; the ring has no place where it lies lost, so there is no squad route). `Register.lesser_colony` records it and `LesserRingArrived` writes it in the history. While the colony has it, the ring is neither passed to an heir nor given to a prince again. Its traits are those of any magic item (see Forging magic items); they are not themed by element, and they work once a citizen wears it.
 
 ### Keepers
 
@@ -147,7 +147,7 @@ An untouched wearer is a **Keeper**: the one kind of person the ring cannot corr
 - A Keeper has no special protection. They can be beaten, robbed or killed, so the ring is safe with them only as long as they are.
 
 **In history and play:**
-- Keepers are natural guardians of The One, because it has no hold on them and they never want to use it.
+- Keepers are natural guardians of the First Star, because it has no hold on them and they never want to use it.
 - Factions who want the ring may send thieves, envoys or tricksters, or simply an army.
 - A Keeper who dies leaves the ring wherever they fell, which usually starts a scramble.
 
@@ -160,7 +160,7 @@ The mix is weighted by the Keeper's skills and recent events, so it is driven by
 
 ### Master wizards
 
-A **master wizard** is a member of the order of master wizards. Meeting the requirements is not enough: a wizard becomes a master wizard only when an existing master wizard names them one, and only once their arcane skill is at the maximum. So a wizard at the maximum who is never named stays a wizard. Worldgen founds the order with its first few master wizards, and history decides who names whom after that. The order cannot die out. If the last master wizard dies, the living wizard with the highest arcane skill becomes a master wizard the same day and founds a new order (the oldest of them if several share that skill). If no wizard is alive, the first person whose arcane skill rises above zero founds it. A new order keeps no ties to the old one, which history records as a founding. The One has no power over a master wizard's mind: no decline, no longing, no breakdown when it is taken off. Unlike a Keeper, a master wizard still gets the ring's skill boost, so a master wizard holding the ring is a real power that factions fear and want to stop. Master wizards are very rare: the arcane skill needs aptitude, a foundation skill, a source of knowledge and a lifetime of practice, and then a master wizard must choose them.
+A **master wizard** is a member of the order of master wizards. Meeting the requirements is not enough: a wizard becomes a master wizard only when an existing master wizard names them one, and only once their arcane skill is at the maximum. So a wizard at the maximum who is never named stays a wizard. Worldgen founds the order with its first few master wizards, and history decides who names whom after that. The order cannot die out. If the last master wizard dies, the living wizard with the highest arcane skill becomes a master wizard the same day and founds a new order (the oldest of them if several share that skill). If no wizard is alive, the first person whose arcane skill rises above zero founds it. A new order keeps no ties to the old one, which history records as a founding. The First Star has no power over a master wizard's mind: no decline, no longing, no breakdown when it is taken off. Unlike a Keeper, a master wizard still gets the ring's skill boost, so a master wizard holding the ring is a real power that factions fear and want to stop. Master wizards are very rare: the arcane skill needs aptitude, a foundation skill, a source of knowledge and a lifetime of practice, and then a master wizard must choose them.
 
 ### Recovery
 
@@ -172,11 +172,11 @@ This is the trade-off: a master smith or general today, a broken person later.
 
 ### Why it works for emergent stories
 
-The One links worldgen history, books, factions and a single citizen's mind. Wars over it, scholars tracing it, and a once-great wearer falling apart all come out of the simulation, never a script.
+The First Star links worldgen history, books, factions and a single citizen's mind. Wars over it, scholars tracing it, and a once-great wearer falling apart all come out of the simulation, never a script.
 
 ## v1 scope
 
 - Aptitude, 4 schools, 5 spells each, strain, one corruption path (Rot).
 - Magic item forging with tiers 1 to 4, 12 traits.
-- The One with the full decline curve.
+- The First Star with the full decline curve.
 - Ley lines and sites of power in worldgen.

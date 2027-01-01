@@ -350,6 +350,16 @@ pub fn realm_meaning(tongue: Tongue, name: &str) -> Option<String> {
     meaning(tongue, Role::Realm, rest)
 }
 
+/// The elvish name of the First Star.
+pub fn first_star() -> String {
+    capital(format!("{}{}", elf::ANI.word, elf::SYLU.word))
+}
+
+/// What [`first_star`] means.
+pub fn first_star_meaning() -> String {
+    format!("{} {}", elf::ANI.mean, elf::SYLU.mean)
+}
+
 /// Every root word of every tongue, for the tests of the blocked list.
 #[cfg(test)]
 pub(crate) fn all_root_words() -> Vec<String> {
@@ -369,6 +379,7 @@ pub(crate) fn all_root_words() -> Vec<String> {
         }
     }
     out.extend(goblin::all_words().map(str::to_ascii_lowercase));
+    out.push(elf::ANI.word.to_owned());
     out
 }
 
@@ -394,6 +405,13 @@ mod tests {
             assert!(!blocked(&town) && !blocked(&land), "{town} {land}");
             assert!(!blocked(&format!("{land}{town}")), "{land}{town}");
         }
+    }
+
+    #[test]
+    fn the_first_star_is_named_from_elvish_roots() {
+        assert_eq!(first_star_meaning(), "first star");
+        assert!(crate::FIRST_STAR_TITLE.starts_with(&first_star()));
+        assert!(!blocked(&first_star()));
     }
 
     #[test]

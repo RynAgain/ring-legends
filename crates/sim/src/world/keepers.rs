@@ -1,5 +1,5 @@
 //! Keepers and master wizards in the colony (see 05). A Keeper is a
-//! wearer of The One whose every skill is at the top: the ring has no
+//! wearer of the First Star whose every skill is at the top: the ring has no
 //! hold on them, they never fight first, and they write books, often.
 //! A master wizard is named by the order; the ring lifts their skill but
 //! has no hold on their mind.
@@ -58,10 +58,10 @@ impl World {
             .is_some_and(|p| self.people.is_master_wizard(p))
     }
 
-    /// The citizen wears The One with every skill at the top, so it has
+    /// The citizen wears the First Star with every skill at the top, so it has
     /// no hold on them.
     pub fn is_keeper(&self, cid: CitizenId) -> bool {
-        self.the_one.wearer == Some(cid)
+        self.first_star.wearer == Some(cid)
             && self
                 .citizens
                 .get(cid)
@@ -90,7 +90,7 @@ impl World {
     /// saw, or a banal one, weighted by their skill and the recent
     /// events. The title is the same kind for all three.
     pub(super) fn run_keepers(&mut self) {
-        let Some(cid) = self.the_one.wearer.filter(|&c| self.is_keeper(c)) else {
+        let Some(cid) = self.first_star.wearer.filter(|&c| self.is_keeper(c)) else {
             return;
         };
         let Some(person) = self.citizens.get(cid).and_then(|c| c.person) else {

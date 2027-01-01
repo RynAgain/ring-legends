@@ -50,7 +50,7 @@ Each faction has a **succession law**, set at worldgen. A faction usually takes 
 |---|---|---|
 | Men | Bloodline | An adult of a founding family of the seat |
 | Dwarves | Elders choose | As for Men |
-| Elves | Named heir | An elven king or queen. The ruler of the first elf realm is the **First Elven King**, who holds The One at the start of history (05) |
+| Elves | Named heir | An elven king or queen. The ruler of the first elf realm is the **First Elven King**, who holds the First Star at the start of history (05) |
 | Orcs | The strongest takes it | As for Men |
 | Goblins | The strongest takes it, once the demon is gone | A **demon**: one named being that does not age and dies only by violence. A goblin realm exists because a demon rules it. A demon is not a folk that realms are founded by. A goblin realm's law never changes while the demon rules |
 | Wildblood | Elders choose | As for Men |
@@ -61,7 +61,7 @@ A succession is not fought over yet: the heir takes over the same day. Rival cla
 
 **Why a ruler was betrayed (issue 112).** A `Happened::Betrayal` carries a `Motive` and a `Method`, chosen in `deeds::betrayals` from what is true that year, never at random. Odds of a betrayal are unchanged; only the story is told, from its own stream (`hash(history_seed, 69, year, traitor)`), so the rest of the history is the same as before. Motives, each listed only when its fact holds: the **named heir** (`Faction.named_heir` is the traitor); **passed over** (a `RivalCrowned` grudge against the victim, naming the ruler the victim followed on the seat); **avenging** kin (a `KinSlain` grudge); **lost battle** (the realm lost a battle in the last 10 years, naming the town); **bribed** (the realm is at war, naming the enemy realm); and **ambition** when none of those holds. One is picked from those that hold. Methods: poison at a feast, a knife in the night, **open revolt** with the people of the traitor's own town (only if that is not the seat), and **in the camp** (only while the realm is at war). The sentence names both people and the realm, adds "his brother" and the like when the traitor is kin, and a second sentence for the motive, all linked to their pages. Save version 63. Not built: a plot that fails (the traitor caught or exiled), a regent usurping a young ruler (rulers are always grown).
 
-Worldgen always makes at least one elf realm when the world has two or more factions, so the First Elven King always exists in those worlds. In a world with a single faction there is no First Elven King, and The One is placed by history alone (05).
+Worldgen always makes at least one elf realm when the world has two or more factions, so the First Elven King always exists in those worlds. In a world with a single faction there is no First Elven King, and the First Star is placed by history alone (05).
 
 ## Envoys
 

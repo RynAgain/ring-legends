@@ -29,7 +29,7 @@ pub enum Subject {
     Artifact(u16),
     /// A megabeast, by its index in `Lore.beasts`.
     Beast(u16),
-    /// The ring called The One.
+    /// The ring called the First Star.
     Ring,
     /// A book, by its id in `Lore.books`.
     Book(u32),
@@ -82,24 +82,24 @@ pub enum Happened {
         by: PersonId,
         people: u16,
     },
-    /// The ring called The One was in `holder`'s hand when history began.
+    /// The ring called the First Star was in `holder`'s hand when history began.
     RingHeld {
         realm: FactionId,
         holder: PersonId,
     },
-    /// The holder of The One died with no heir to take the seat, so the
+    /// The holder of the First Star died with no heir to take the seat, so the
     /// ring has no hand until the realm seats a ruler.
     RingLost {
         realm: FactionId,
         old: PersonId,
     },
-    /// The ring called The One went to the next ruler when its holder died.
+    /// The ring called the First Star went to the next ruler when its holder died.
     RingPassed {
         realm: FactionId,
         old: PersonId,
         new: PersonId,
     },
-    /// The holder of The One died at `at`, and the ring lay where they fell.
+    /// The holder of the First Star died at `at`, and the ring lay where they fell.
     RingFell {
         old: PersonId,
         at: SettlementId,
@@ -110,33 +110,33 @@ pub enum Happened {
         by: PersonId,
         at: SettlementId,
     },
-    /// Thieves or raiders carried The One out of the colony to a realm.
+    /// Thieves or raiders carried the First Star out of the colony to a realm.
     RingStolen {
         realm: FactionId,
         by: PersonId,
     },
-    /// A squad of the colony brought The One home from a place.
+    /// A squad of the colony brought the First Star home from a place.
     RingRecovered {
         place: SettlementId,
     },
-    /// A realm heard that the colony holds The One.
+    /// A realm heard that the colony holds the First Star.
     RingRumour {
         realm: FactionId,
     },
-    /// The colony answered an envoy who asked for The One.
+    /// The colony answered an envoy who asked for the First Star.
     RingAnswered {
         realm: FactionId,
         gave: bool,
     },
-    /// A colonist put on The One.
+    /// A colonist put on the First Star.
     RingWorn {
         person: PersonId,
     },
-    /// A colonist took off The One, or let it go on leaving the colony.
+    /// A colonist took off the First Star, or let it go on leaving the colony.
     RingRemoved {
         person: PersonId,
     },
-    /// Raiders or thieves slew the colonist wearing The One and took it.
+    /// Raiders or thieves slew the colonist wearing the First Star and took it.
     RingTaken {
         person: PersonId,
     },
@@ -169,7 +169,7 @@ pub enum Happened {
         by: PersonId,
         person: PersonId,
     },
-    /// A colonist wore The One and it had no hold on them: a Keeper.
+    /// A colonist wore the First Star and it had no hold on them: a Keeper.
     KeeperNamed {
         person: PersonId,
     },
@@ -664,7 +664,7 @@ impl Hasher for Fnv {
 }
 
 impl Happened {
-    /// Whether this record says who has The One or where it lies.
+    /// Whether this record says who has the First Star or where it lies.
     pub fn tells_ring_place(&self) -> bool {
         matches!(
             self,
@@ -1315,25 +1315,27 @@ impl Entry {
                 .text("."),
             Happened::RingHeld { realm, holder } => {
                 let king = names.first_king == Some(holder);
-                let line = line.link("The One", Subject::Ring).text(if king {
-                    ", the ring of the First Elven King, was held by"
-                } else {
-                    ", the ring of power, was held by"
-                });
+                let line = line
+                    .link(crate::FIRST_STAR_TITLE, Subject::Ring)
+                    .text(if king {
+                        ", the ring of the First Elven King, was held by"
+                    } else {
+                        ", was held by"
+                    });
                 line.person(names, holder, None)
                     .text("who rules the")
                     .realm(names, realm)
                     .text(".")
             }
             Happened::RingLost { realm, old } => line
-                .link("The One", Subject::Ring)
+                .link("The First Star", Subject::Ring)
                 .text("lay with the dead")
                 .person(names, old, None)
                 .text("when the")
                 .realm(names, realm)
                 .text("had no heir to take the seat."),
             Happened::RingFell { old, at } => line
-                .link("The One", Subject::Ring)
+                .link("The First Star", Subject::Ring)
                 .text("lay where")
                 .person(names, old, None)
                 .text("fell, at")
@@ -1344,7 +1346,7 @@ impl Entry {
                 .text("of the")
                 .realm(names, realm)
                 .text("took up")
-                .link("The One", Subject::Ring)
+                .link("the First Star", Subject::Ring)
                 .text("from")
                 .place(names, at)
                 .text("."),
@@ -1353,7 +1355,7 @@ impl Entry {
                 .text("of the")
                 .realm(names, realm)
                 .text("carried")
-                .link("The One", Subject::Ring)
+                .link("the First Star", Subject::Ring)
                 .text("out of the")
                 .link("colony", Subject::Colony)
                 .text("."),
@@ -1361,7 +1363,7 @@ impl Entry {
                 .text("A squad of the")
                 .link("colony", Subject::Colony)
                 .text("brought")
-                .link("The One", Subject::Ring)
+                .link("the First Star", Subject::Ring)
                 .text("home from")
                 .place(names, place)
                 .text("."),
@@ -1371,7 +1373,7 @@ impl Entry {
                 .text("heard that the")
                 .link("colony", Subject::Colony)
                 .text("holds")
-                .link("The One", Subject::Ring)
+                .link("the First Star", Subject::Ring)
                 .text("."),
             Happened::RingAnswered { realm, gave } => line
                 .text("An envoy of the")
@@ -1379,7 +1381,7 @@ impl Entry {
                 .text("asked the")
                 .link("colony", Subject::Colony)
                 .text("for")
-                .link("The One", Subject::Ring)
+                .link("the First Star", Subject::Ring)
                 .text(if gave {
                     "and it was given."
                 } else {
@@ -1388,21 +1390,21 @@ impl Entry {
             Happened::RingWorn { person } => line
                 .person(names, person, None)
                 .text("put on")
-                .link("The One", Subject::Ring)
+                .link("the First Star", Subject::Ring)
                 .text("."),
             Happened::RingTaken { person } => line
                 .text("Raiders slew")
                 .person(names, person, None)
                 .text("and took")
-                .link("The One", Subject::Ring)
+                .link("the First Star", Subject::Ring)
                 .text("."),
             Happened::RingRemoved { person } => line
                 .person(names, person, None)
                 .text("took off")
-                .link("The One", Subject::Ring)
+                .link("the First Star", Subject::Ring)
                 .text("."),
             Happened::RingPassed { realm, old, new } => line
-                .link("The One", Subject::Ring)
+                .link("The First Star", Subject::Ring)
                 .text(", the ring of the First Elven King, passed from")
                 .person(names, old, None)
                 .text("to")
@@ -1464,7 +1466,7 @@ impl Entry {
             Happened::KeeperNamed { person } => line
                 .person(names, person, None)
                 .text("is a Keeper: the")
-                .link("The One", Subject::Ring)
+                .link("the First Star", Subject::Ring)
                 .text("has no hold on them."),
             Happened::OrderFounded { first } => line
                 .person(names, first, None)
@@ -1658,7 +1660,7 @@ impl Entry {
                     crate::Threat::Thief => format!("{count} thieves from"),
                     crate::Threat::Snatcher => format!("{count} snatchers from"),
                     crate::Threat::Ambush => format!("An ambush of {count} from"),
-                    crate::Threat::RingThief => format!("{count} after The One from"),
+                    crate::Threat::RingThief => format!("{count} after the First Star from"),
                 })
                 .place(names, from)
                 .text("was seen near the")

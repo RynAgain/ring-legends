@@ -122,13 +122,13 @@ pub enum ThoughtKind {
     NoOffice,
     /// How the mix of folk in the colony sits with them, -3 to 3.
     FolkRegard(i8),
-    /// Proud of wearing The One.
+    /// Proud of wearing the First Star.
     RingPride,
-    /// Wary of anyone who comes near while wearing The One.
+    /// Wary of anyone who comes near while wearing the First Star.
     RingDistrust,
-    /// Sure that everyone wants The One, after years of wearing it.
+    /// Sure that everyone wants the First Star, after years of wearing it.
     RingParanoia,
-    /// Misses The One; the number is how much, 1 to 5.
+    /// Misses the First Star; the number is how much, 1 to 5.
     RingLonging(i8),
     /// Dragged down by a curse.
     Cursed(super::CurseKind),
@@ -330,10 +330,10 @@ impl ThoughtKind {
             ThoughtKind::GuildSlighted => "sore that the guild got no hall",
             ThoughtKind::FolkRegard(n) if n > 0 => "glad of the folk around them",
             ThoughtKind::FolkRegard(_) => "uneasy among other folk",
-            ThoughtKind::RingPride => "proud to wear The One",
-            ThoughtKind::RingDistrust => "distrusts anyone near The One",
-            ThoughtKind::RingParanoia => "sure everyone wants The One",
-            ThoughtKind::RingLonging(_) => "longing for The One",
+            ThoughtKind::RingPride => "proud to wear the First Star",
+            ThoughtKind::RingDistrust => "distrusts anyone near the First Star",
+            ThoughtKind::RingParanoia => "sure everyone wants the First Star",
+            ThoughtKind::RingLonging(_) => "longing for the First Star",
         }
     }
 }

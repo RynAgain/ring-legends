@@ -730,7 +730,7 @@ fn head(page: Page, names: &Names, known: &Known) -> Vec<Row> {
             unknown(names.people.lore.artifacts[usize::from(a)].name.clone())
         }
         Page::Of(Subject::Ring) if known.ring() => ring_head(names),
-        Page::Of(Subject::Ring) => unknown("The One".to_string()),
+        Page::Of(Subject::Ring) => unknown("The First Star".to_string()),
         Page::Of(Subject::Book(b)) => book_head(names, known, b),
         Page::Of(Subject::Colony) => vec![heading("The colony")],
     }
@@ -834,10 +834,10 @@ fn book_head(names: &Names, known: &Known, id: u32) -> Vec<Row> {
     rows
 }
 
-/// "The One is held by X of Y", for the world page.
+/// "The First Star is held by X of Y", for the world page.
 fn ring_holder_row(names: &Names) -> Option<Row> {
     let holder = names.people.ring?;
-    let mut row = vec![link("The One", Subject::Ring)];
+    let mut row = vec![link("The First Star", Subject::Ring)];
     row.push(plain(if names.people.ring_lost {
         "lay last with"
     } else {
@@ -854,7 +854,11 @@ fn ring_holder_row(names: &Names) -> Option<Row> {
 
 /// The ring's page: who has it now. Every record about it follows.
 pub(crate) fn ring_head(names: &Names) -> Vec<Row> {
-    let mut rows = vec![heading("The One")];
+    let mut rows = vec![heading(sim::FIRST_STAR_TITLE)];
+    rows.push(vec![plain(
+        "Anisylu is elvish for first star. Its brightness is the life and the divine \
+         blessing of the elves. While an elven ruler holds it, no elf sickens or dies of age.",
+    )]);
     rows.push(match names.people.ring {
         Some(p) if names.people.ring_lost => {
             vec![plain("Lost with"), person_link(names, p), plain(".")]
@@ -1108,7 +1112,10 @@ fn person_head(names: &Names, known: &Known, id: sim::PersonId) -> Vec<Row> {
         rows.push(vec![plain("A master wizard.")]);
     }
     if names.people.was_keeper(id) {
-        rows.push(vec![plain("A Keeper of"), link("The One", Subject::Ring)]);
+        rows.push(vec![
+            plain("A Keeper of"),
+            link("the First Star", Subject::Ring),
+        ]);
     }
     for (f, faction) in names.factions.iter().enumerate() {
         if faction.ruler == Some(id) {

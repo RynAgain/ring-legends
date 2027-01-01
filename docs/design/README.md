@@ -9,7 +9,7 @@ Ring Legends is a colony simulation in the spirit of Dwarf Fortress: a deep colo
 | [02-worldgen-and-history.md](02-worldgen-and-history.md) | World generation, simulated history, how the setting and its stories emerge |
 | [03-colony-sim.md](03-colony-sim.md) | Citizens, jobs, pathing, items, less tedium, war and sieges |
 | [04-books-and-knowledge.md](04-books-and-knowledge.md) | Books as real game objects: authorship, copying, teaching, lore, loss |
-| [05-artifacts-and-magic.md](05-artifacts-and-magic.md) | Learned magic, material-tier forging, The One |
+| [05-artifacts-and-magic.md](05-artifacts-and-magic.md) | Learned magic, material-tier forging, the First Star |
 | [06-ui-and-controls.md](06-ui-and-controls.md) | Interface, controls, legibility, the "why" panel |
 | [07-performance.md](07-performance.md) | Budgets, the causes of DF's "FPS death" and how we avoid them |
 | [08-roadmap.md](08-roadmap.md) | Milestones with exit criteria |

@@ -17,7 +17,7 @@
 use crate::{Folk, Labors, PersonId, Rng};
 
 pub const MAX_LEVEL: u8 = 20;
-/// Levels The One lifts the wearer's best skill, up to [`MAX_LEVEL`].
+/// Levels the First Star lifts the wearer's best skill, up to [`MAX_LEVEL`].
 pub const RING_BOOST: u8 = 5;
 const STUDY_STEP: u16 = 40;
 /// Skills from the years: a person gets one level per two years past 10.
@@ -68,7 +68,7 @@ pub struct Skills {
     /// The tenth slot: Arcane, learned only by those with aptitude.
     arcane: u8,
     arcane_xp: u16,
-    /// The labor The One lifts and holds, as its slot plus one; 0 when
+    /// The labor the First Star lifts and holds, as its slot plus one; 0 when
     /// the ring is not worn.
     ring: u8,
     /// Levels worn magic adds per labor and to fighting; see [`crate::Magic`].
@@ -140,7 +140,7 @@ impl Skills {
         self.fighting_charm = levels;
     }
 
-    /// The labor The One lifts and holds, while it is worn.
+    /// The labor the First Star lifts and holds, while it is worn.
     pub fn ring_labor(&self) -> Option<Labors> {
         usize::from(self.ring).checked_sub(1).map(|i| LABORS[i])
     }

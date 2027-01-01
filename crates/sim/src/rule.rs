@@ -97,7 +97,7 @@ fn challenges(faction: &Faction) -> bool {
     faction.folk == Folk::Orc && faction.law == SuccessionLaw::Strongest
 }
 
-/// A dead ruler who held The One left no heir: write it once. The ring
+/// A dead ruler who held the First Star left no heir: write it once. The ring
 /// stays on `people.ring` as the last holder and goes on with the next
 /// ruler the realm seats.
 fn note_ring_lost(
@@ -181,7 +181,7 @@ pub(crate) fn scramble_ring(
 }
 
 /// `new` takes the seat of `faction` from `old`: an heir living in another
-/// town of the realm comes to the seat with their partner, and The One goes
+/// town of the realm comes to the seat with their partner, and the First Star goes
 /// with it.
 pub(crate) fn take_seat(
     people: &mut Register,

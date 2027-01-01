@@ -774,7 +774,7 @@ fn past(
     if c.ring_mark.days > 0 {
         let days = c.ring_mark.days as i32;
         out.push(format!(
-            "{he} has worn The One for {} {}.",
+            "{he} has worn the First Star for {} {}.",
             number(days),
             if days == 1 { "day" } else { "days" }
         ));

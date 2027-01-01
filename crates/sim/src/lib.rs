@@ -48,6 +48,9 @@ mod treaty;
 mod world;
 mod worldgen;
 
+/// How the ring is introduced: its elvish name, then what everyone calls it.
+pub const FIRST_STAR_TITLE: &str = "Anisylu, the First Star";
+
 pub use arcane::Effect as SpellEffect;
 pub use arcane::{
     APTITUDE_ONE_IN, CastBlock, DEEPSTONE, EMBERS, FOUNDATION_LEVEL, ROT, SCHOOLS, SPELL_COUNT,
@@ -211,11 +214,11 @@ pub use world::{
 pub use world::{FLOOD_WARNING, NEAR_MAGMA, StampPlan, StepCounts};
 pub use world::{FORT_TIMEOUT, FORT_TREE_HOLDS, FortFit, FortHold, FortRun};
 pub use world::{FRAYED_AT, Feelings, Mood, STRAINED_AT, STRESS_MAX, Thought, ThoughtKind};
-pub use world::{Form, Source, Stuff, StuffDef, form_of, stuff_of};
 pub use world::{
-    GIVE_STANDING, REFUSE_STANDING, RING_DEMAND_DAYS, RingDemand, RingMark, RingWish, RingWord,
-    TheOne, WornStage,
+    FirstStar, GIVE_STANDING, REFUSE_STANDING, RING_DEMAND_DAYS, RingDemand, RingMark, RingWish,
+    RingWord, WornStage,
 };
+pub use world::{Form, Source, Stuff, StuffDef, form_of, stuff_of};
 pub use world::{
     HOSTILE_STANDING, PEACE_STANDING, REQUEST_DAYS, REQUEST_MET_STANDING, REQUEST_MISSED_STANDING,
 };

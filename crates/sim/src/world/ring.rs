@@ -1,10 +1,10 @@
-//! The One as a thing in the colony. It is made of metal and cannot be
+//! The First Star as a thing in the colony. It is made of metal and cannot be
 //! broken, burned, looted or traded: raiders and thieves pass it by (it
 //! counts as in use) and nothing in the game removes it. A citizen can put
 //! it on; while worn it lifts their best skill that is not yet at the top
 //! and holds that labor on. Every day it is worn is counted, for the ring's
 //! slow toll on the wearer. It reaches a colony only through play (see
-//! `ring_world.rs`); [`World::place_the_one`] is the one way it is laid down.
+//! `ring_world.rs`); [`World::place_first_star`] is the one way it is laid down.
 //!
 //! Wearing it takes a toll that grows with the days worn: pride, then a
 //! refusal to let go, then paranoia, then a life bound to the ring. Off
@@ -158,7 +158,7 @@ const RING_TAKEN_SALT: u64 = 0x5bd1_e995_2f6b_a3c7;
 
 /// The ring's state in one colony.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct TheOne {
+pub struct FirstStar {
     /// The ring's item, once it is in the colony.
     pub item: Option<ItemId>,
     /// Who wears it.
@@ -168,13 +168,13 @@ pub struct TheOne {
 }
 
 impl World {
-    pub fn the_one(&self) -> &TheOne {
-        &self.the_one
+    pub fn first_star(&self) -> &FirstStar {
+        &self.first_star
     }
 
     /// The ring lies free, for anyone to put on.
     pub fn ring_free(&self) -> bool {
-        let TheOne { item, wearer, .. } = self.the_one;
+        let FirstStar { item, wearer, .. } = self.first_star;
         wearer.is_none()
             && item
                 .and_then(|i| self.items.get(i))
@@ -184,8 +184,8 @@ impl World {
     /// Lays the ring on `at`. A hook for tests and dev tools: the ring
     /// reaches a real colony through play. Does nothing when the colony
     /// has it already.
-    pub fn place_the_one(&mut self, at: crate::Pos) -> Option<ItemId> {
-        if self.the_one.item.is_some() || !self.map.walkable(at) {
+    pub fn place_first_star(&mut self, at: crate::Pos) -> Option<ItemId> {
+        if self.first_star.item.is_some() || !self.map.walkable(at) {
             return None;
         }
         let item = self.items.insert(Item {
@@ -201,21 +201,21 @@ impl World {
             carrier: None,
         });
         self.place_item(item, at);
-        self.the_one.item = Some(item);
+        self.first_star.item = Some(item);
         Some(item)
     }
 
     /// The citizen takes the ring from where it lies and puts it on. Their
     /// best skill short of the top is lifted and its labor held on.
     pub(super) fn put_on_ring(&mut self, cid: CitizenId) {
-        let Some(item) = self.the_one.item else {
+        let Some(item) = self.first_star.item else {
             return;
         };
         if !self.ring_free() || !self.citizens.contains(cid) {
             return;
         }
         self.lift_item(item);
-        self.the_one.wearer = Some(cid);
+        self.first_star.wearer = Some(cid);
         let c = self.citizens.get_mut(cid).expect("checked");
         let labor = c.skills.best_unmaxed();
         c.skills.set_ring_labor(labor);
@@ -240,7 +240,7 @@ impl World {
     /// The ring is wrenched off a wearer who will not let go. Weeks of
     /// wear shake them; years of it break them.
     pub(super) fn force_off_ring(&mut self, cid: CitizenId) {
-        if self.the_one.wearer != Some(cid) {
+        if self.first_star.wearer != Some(cid) {
             return;
         }
         let stage = self.citizens.get(cid).map(|c| c.ring_mark.stage());
@@ -260,7 +260,7 @@ impl World {
 
     /// The wearer holds on to it: weeks worn and the ring has a hold.
     pub fn ring_grips(&self, cid: CitizenId) -> bool {
-        self.the_one.wearer == Some(cid)
+        self.first_star.wearer == Some(cid)
             && self.citizens.get(cid).is_some_and(|c| {
                 c.skills.ring_labor().is_some() && c.ring_mark.stage() >= WornStage::Months
             })
@@ -268,13 +268,13 @@ impl World {
 
     /// The wearer takes it off and it lies where they stand.
     pub(super) fn take_off_ring(&mut self, cid: CitizenId) {
-        let Some(item) = self.the_one.item else {
+        let Some(item) = self.first_star.item else {
             return;
         };
-        if self.the_one.wearer != Some(cid) {
+        if self.first_star.wearer != Some(cid) {
             return;
         }
-        self.the_one.wearer = None;
+        self.first_star.wearer = None;
         let c = self.citizens.get_mut(cid).expect("wearer is live");
         c.skills.set_ring_labor(None);
         let (person, at) = (c.person, c.pos);
@@ -328,9 +328,9 @@ impl World {
     /// One more day worn. The wearer sinks a little; everyone else the
     /// ring once held eases, slowly, and faster when they are cheerful.
     pub(super) fn count_ring_day(&mut self) {
-        let wearer = self.the_one.wearer;
+        let wearer = self.first_star.wearer;
         if wearer.is_some() {
-            self.the_one.worn_days += 1;
+            self.first_star.worn_days += 1;
         }
         for index in 0..self.citizens.slot_count() {
             let Some(id) = self.citizens.id_at(index) else {
@@ -352,7 +352,7 @@ impl World {
     /// Why `cid` wants the ring, if they do and do not wear it.
     pub fn ring_wish(&self, cid: CitizenId) -> Option<RingWish> {
         let c = self.citizens.get(cid)?;
-        if self.the_one.item.is_none() || self.the_one.wearer == Some(cid) {
+        if self.first_star.item.is_none() || self.first_star.wearer == Some(cid) {
             return None;
         }
         if c.ring_mark.longs() {
@@ -392,7 +392,7 @@ impl World {
                     }
                 }
             }
-        } else if mark.longs() && self.the_one.item.is_some() {
+        } else if mark.longs() && self.first_star.item.is_some() {
             let level = (1 + mark.peak / 250).min(5) as i8;
             let c = self.citizens.get_mut(cid).expect("checked");
             c.feelings
@@ -403,7 +403,7 @@ impl World {
     }
 
     fn ring_grips_or_wears(&self, cid: CitizenId) -> bool {
-        self.the_one.wearer == Some(cid)
+        self.first_star.wearer == Some(cid)
             && self
                 .citizens
                 .get(cid)
@@ -414,13 +414,13 @@ impl World {
     /// who is near enough picks it up; where it is worn, one who stands by
     /// the wearer tries to snatch it, which is a theft either way.
     pub(super) fn ring_wants(&mut self) {
-        let Some(item) = self.the_one.item else {
+        let Some(item) = self.first_star.item else {
             return;
         };
         let Some(at) = self.items.get(item).map(|i| i.at) else {
             return;
         };
-        let wearer = self.the_one.wearer;
+        let wearer = self.first_star.wearer;
         let free = self.ring_free();
         if !free && wearer.is_none() {
             return;
@@ -488,8 +488,8 @@ impl World {
         }
     }
 
-    pub(super) fn hash_the_one(&self, h: &mut super::Fnv) {
-        let one = &self.the_one;
+    pub(super) fn hash_first_star(&self, h: &mut super::Fnv) {
+        let one = &self.first_star;
         h.write(one.item.map_or(u64::MAX, |i| {
             u64::from(i.index()) << 32 | u64::from(i.generation())
         }));

@@ -66,7 +66,7 @@ pub enum ItemKind {
     BallistaBolt,
     /// A set of clothes. See [`super::clothes`].
     Clothes,
-    /// The One. There is only one, it never breaks and no one takes it
+    /// The First Star. There is only one, it never breaks and no one takes it
     /// from a pile; see [`super::ring`].
     Ring,
     /// Forged with magic; see [`crate::Magic`].
@@ -298,7 +298,7 @@ impl World {
             .chain(self.sites.values().filter_map(|s| s.item))
             .chain(self.workshops.values().filter_map(|w| w.barrel))
             .chain(self.store_bins.values().copied())
-            .chain(self.the_one.item)
+            .chain(self.first_star.item)
             .chain(self.jewels.worn.values().flatten().copied())
             .collect()
     }
@@ -911,7 +911,7 @@ impl World {
                 return Err(p);
             }
         }
-        if let (Some(item), Some(cid)) = (self.the_one.item, self.the_one.wearer) {
+        if let (Some(item), Some(cid)) = (self.first_star.item, self.first_star.wearer) {
             let Some(c) = self.citizens.get(cid) else {
                 return Err(Pos::default());
             };

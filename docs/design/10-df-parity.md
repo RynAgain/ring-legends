@@ -236,7 +236,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 
 - Books as a core knowledge system with drift and loss (04).
 - Prosthetic limbs, from wooden pegs to masterwork metal hands and rare magic limbs (03, 05).
-- Material-tier magic forging and The One (05).
+- Material-tier magic forging and the First Star (05).
 - Machines and logic beyond pumps and drops (09).
 - Rejection logs and "why" panels everywhere (03, 06).
 - A storyteller that paces threats from real world state (03).

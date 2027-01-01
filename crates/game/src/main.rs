@@ -7099,7 +7099,7 @@ mod tests {
         assert_eq!(cmd, Some(Command::PutOnRing { citizen: id }));
         sim.world.submit(Command::PutOnRing { citizen: id });
         sim.world.apply_pending();
-        if sim.world.the_one().wearer == Some(id) {
+        if sim.world.first_star().wearer == Some(id) {
             let cmd = view.world_command(Action::WearRing, &sim.world);
             let want = if sim.world.ring_grips(id) {
                 Command::ForceOffRing { citizen: id }

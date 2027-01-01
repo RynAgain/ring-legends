@@ -2259,11 +2259,11 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
         Action::WearRing => {
             let id = view.selected?;
             if sim.world.ring_grips(id) {
-                "Wrench off The One".to_string()
-            } else if sim.world.the_one().wearer == Some(id) {
-                "Take off The One".to_string()
+                "Wrench off the First Star".to_string()
+            } else if sim.world.first_star().wearer == Some(id) {
+                "Take off the First Star".to_string()
             } else if sim.world.ring_free() {
-                "Put on The One".to_string()
+                "Put on the First Star".to_string()
             } else {
                 return None;
             }

@@ -871,7 +871,7 @@ impl View {
                 let citizen = self.selected?;
                 if world.ring_grips(citizen) {
                     Some(Command::ForceOffRing { citizen })
-                } else if world.the_one().wearer == Some(citizen) {
+                } else if world.first_star().wearer == Some(citizen) {
                     Some(Command::TakeOffRing { citizen })
                 } else {
                     Some(Command::PutOnRing { citizen })
@@ -1463,7 +1463,7 @@ impl View {
                 .is_some_and(|id| world.citizens().contains(id)),
             Action::WearRing => self.selected.is_some_and(|id| {
                 world.citizens().contains(id)
-                    && (world.the_one().wearer == Some(id) || world.ring_free())
+                    && (world.first_star().wearer == Some(id) || world.ring_free())
             }),
             _ => true,
         }

@@ -2,8 +2,10 @@
 
 use super::{Lang, Root, r};
 
+pub(super) const SYLU: Root = r("sylu", "star");
+
 const HEADS: &[Root] = &[
-    r("sylu", "star"),
+    SYLU,
     r("aveli", "river"),
     r("oreya", "dawn"),
     r("fenae", "leaf"),
@@ -28,6 +30,10 @@ const HEADS: &[Root] = &[
     r("liora", "sun"),
     r("cyre", "cloud"),
 ];
+
+/// "First", of the First Star's name alone: in no list, so that no name a
+/// world draws changes.
+pub(super) const ANI: Root = r("ani", "first");
 
 pub(super) static LANG: Lang = Lang {
     given_heads: HEADS,

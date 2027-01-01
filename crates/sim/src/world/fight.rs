@@ -426,8 +426,8 @@ impl World {
                 });
                 self.place_item(item, r.pos);
             }
-            Some(Loot::TheOne) => {
-                self.place_the_one(r.pos);
+            Some(Loot::FirstStar) => {
+                self.place_first_star(r.pos);
             }
             None => {}
         }
@@ -608,7 +608,7 @@ impl World {
         band.gone.push(r.person);
         band.loot += r.loot.map_or(0, Loot::value);
         let from = band.from;
-        if r.loot == Some(Loot::TheOne) {
+        if r.loot == Some(Loot::FirstStar) {
             self.ring_stolen(from, r.person);
         }
     }
@@ -1910,7 +1910,7 @@ pub(super) mod tests {
             let person = w.raiders.get(rid).unwrap().person;
             aged(&mut w, person, folk, SEEKING);
             let ring = Pos::new(M + 3, M, Z);
-            assert!(w.place_the_one(ring).is_some());
+            assert!(w.place_first_star(ring).is_some());
             let realm = w.world_map.settlements[1].faction;
             w.ring_word.told.push(realm);
             w.ring_word.refused.push(realm);

@@ -87,13 +87,13 @@ pub enum Kind {
     StrainHigh,
     /// A citizen came under a curse.
     Cursed,
-    /// A citizen put on The One.
+    /// A citizen put on the First Star.
     RingWorn,
-    /// The One came off its wearer, or left the colony.
+    /// The First Star came off its wearer, or left the colony.
     RingTaken,
-    /// An envoy, or a citizen, wants The One.
+    /// An envoy, or a citizen, wants the First Star.
     RingWanted,
-    /// The wearer of The One holds every skill at the top.
+    /// The wearer of the First Star holds every skill at the top.
     Keeper,
     /// The auto fort did something.
     Auto,
@@ -1275,7 +1275,10 @@ fn magic_news(world: &World, e: &Event) -> Option<Said> {
         }
         Event::RingDemanded { realm, .. } => (
             Kind::RingWanted,
-            format!("An envoy of {} asks for The One", realm_name(world, realm)),
+            format!(
+                "An envoy of {} asks for the First Star",
+                realm_name(world, realm)
+            ),
             None,
             Some(Page::Subject(Subject::Ring)),
         ),
@@ -1290,10 +1293,10 @@ fn magic_state(world: &World, before: Option<&MagicSeen>) -> (MagicSeen, Vec<Sai
     let seen = before.unwrap_or(&empty);
     let mut now = MagicSeen::default();
     let mut out: Vec<Said> = Vec::new();
-    let the_one = world.the_one();
-    now.ring_here = the_one.item.is_some();
-    now.wearer = the_one.wearer;
-    now.keeper = the_one.wearer.filter(|&w| world.is_keeper(w));
+    let first_star = world.first_star();
+    now.ring_here = first_star.item.is_some();
+    now.wearer = first_star.wearer;
+    now.keeper = first_star.wearer.filter(|&w| world.is_keeper(w));
     let ring = Some(Page::Subject(Subject::Ring));
     let mut tell = |kind: Kind, id: CitizenId, text: String, page: Option<Page>| {
         let at = world.citizens().get(id).map(|c| c.pos);
@@ -1334,36 +1337,46 @@ fn magic_state(world: &World, before: Option<&MagicSeen>) -> (MagicSeen, Vec<Sai
                     sim::RingWish::Longs => "longs for",
                     sim::RingWish::Covets => "covets",
                 };
-                tell(Kind::RingWanted, id, format!("{name} {how} The One"), page);
+                tell(
+                    Kind::RingWanted,
+                    id,
+                    format!("{name} {how} the First Star"),
+                    page,
+                );
             }
         }
     }
     if let Some(id) = now.wearer.filter(|&w| seen.wearer != Some(w)) {
         let name = crate::pages::name_of(world, id);
-        tell(Kind::RingWorn, id, format!("{name} put on The One"), ring);
+        tell(
+            Kind::RingWorn,
+            id,
+            format!("{name} put on the First Star"),
+            ring,
+        );
     }
     if let Some(id) = now.keeper.filter(|&w| seen.keeper != Some(w)) {
         let name = crate::pages::name_of(world, id);
         tell(
             Kind::Keeper,
             id,
-            format!("{name} is a Keeper of The One"),
+            format!("{name} is a Keeper of the First Star"),
             ring,
         );
     }
     if seen.ring_here && !now.ring_here {
         out.push((
             Kind::RingTaken,
-            "The One was carried off".to_owned(),
+            "The First Star was carried off".to_owned(),
             None,
             ring,
         ));
     } else if let Some(id) = seen.wearer.filter(|_| now.wearer.is_none()) {
         let name = crate::pages::name_of(world, id);
         let text = if name.is_empty() {
-            "The One came off its wearer".to_owned()
+            "The First Star came off its wearer".to_owned()
         } else {
-            format!("{name} took off The One")
+            format!("{name} took off the First Star")
         };
         out.push((Kind::RingTaken, text, None, ring));
     }
@@ -2177,7 +2190,7 @@ mod tests {
         run(w, &mut watch, LOG_EVERY);
         assert!(!kinds(&watch).contains(&Kind::RingWorn));
         assert!(
-            w.place_the_one(at).is_some(),
+            w.place_first_star(at).is_some(),
             "the colony can hold the ring"
         );
         run(w, &mut watch, LOG_EVERY);
@@ -2198,7 +2211,7 @@ mod tests {
         let (cid, at) = w.citizens().iter().next().map(|(i, c)| (i, c.pos)).unwrap();
         let mut watch = Watch::default();
         run(w, &mut watch, LOG_EVERY);
-        w.place_the_one(at).unwrap();
+        w.place_first_star(at).unwrap();
         run(w, &mut watch, LOG_EVERY);
         w.submit(Command::PutOnRing { citizen: cid });
         run(w, &mut watch, LOG_EVERY);
@@ -2206,7 +2219,7 @@ mod tests {
             .iter()
             .filter(|k| **k == Kind::RingWorn)
             .count();
-        assert_eq!(w.the_one().wearer, Some(cid), "the citizen put it on");
+        assert_eq!(w.first_star().wearer, Some(cid), "the citizen put it on");
         assert_eq!(worn, 1, "one message for one wearer");
         run(w, &mut watch, 3 * LOG_EVERY);
         let again = kinds(&watch)
@@ -2221,11 +2234,11 @@ mod tests {
         let mut sim = crate::tests::world_sim();
         let w = &mut sim.world;
         let (cid, at) = w.citizens().iter().next().map(|(i, c)| (i, c.pos)).unwrap();
-        w.place_the_one(at).unwrap();
+        w.place_first_star(at).unwrap();
         w.submit(Command::PutOnRing { citizen: cid });
         w.step();
         w.step();
-        assert_eq!(w.the_one().wearer, Some(cid));
+        assert_eq!(w.first_star().wearer, Some(cid));
         let mut watch = Watch::default();
         run(w, &mut watch, LOG_EVERY);
         assert!(

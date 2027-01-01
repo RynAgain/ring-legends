@@ -163,7 +163,7 @@ pub(crate) fn item_text(world: &World, id: sim::ItemId) -> String {
     };
     match item.book {
         Some(book) => book_text(world, book),
-        None if item.kind == sim::ItemKind::Ring => "The One".to_string(),
+        None if item.kind == sim::ItemKind::Ring => "The First Star".to_string(),
         None => format!(
             "{} {}{}",
             crate::names::quality_name(item.quality),
@@ -281,7 +281,7 @@ pub(crate) struct Card {
     /// "Mood: content", and the heaviest thoughts in words.
     pub mood: String,
     pub thoughts: String,
-    /// What The One has done to them, and why they want it, or empty.
+    /// What the First Star has done to them, and why they want it, or empty.
     pub ring: String,
     /// The curse they bear and their corruption, or empty.
     pub curse: String,
@@ -515,13 +515,14 @@ fn thoughts_line(c: &Citizen) -> String {
     format!("Thinks: {}", words.join(", "))
 }
 
-/// "The One: worn 40 days (months): refuses to take it off, toll 12%", or
+/// "Anisylu, the First Star: worn 40 days (months): refuses to take it off, toll 12%", or
 /// why they long for it. Empty for one the ring has not touched.
 fn ring_line(world: &World, id: CitizenId, c: &Citizen) -> String {
     let mark = c.ring_mark;
-    if world.the_one().wearer == Some(id) {
+    if world.first_star().wearer == Some(id) {
         return format!(
-            "The One: worn {} days ({}), {}. Toll {}%",
+            "{}: worn {} days ({}), {}. Toll {}%",
+            sim::FIRST_STAR_TITLE,
             mark.days,
             mark.stage().words(),
             mark.stage().effect(),
@@ -530,13 +531,15 @@ fn ring_line(world: &World, id: CitizenId, c: &Citizen) -> String {
     }
     match world.ring_wish(id) {
         Some(RingWish::Longs) => format!(
-            "Longs for The One: wore it {} days. Toll {}%, easing slowly",
+            "Longs for the First Star: wore it {} days. Toll {}%, easing slowly",
             mark.days,
             mark.toll / 10
         ),
-        Some(RingWish::Covets) => "Covets The One: greedy, and the ring would lift a skill".into(),
+        Some(RingWish::Covets) => {
+            "Covets the First Star: greedy, and the ring would lift a skill".into()
+        }
         None if mark.days > 0 => format!(
-            "Wore The One for {} days. Toll {}%",
+            "Wore the First Star for {} days. Toll {}%",
             mark.days,
             mark.toll / 10
         ),
@@ -2305,7 +2308,7 @@ pub(crate) fn turn_away_all_label(world: &World) -> String {
     }
 }
 
-/// What the envoy asking for The One says, while one waits.
+/// What the envoy asking for the First Star says, while one waits.
 pub(crate) fn ring_demand_text(world: &World) -> Option<String> {
     let demand = world.ring_word().demand?;
     let map = world.world_map();
@@ -2314,7 +2317,7 @@ pub(crate) fn ring_demand_text(world: &World) -> Option<String> {
     let days = demand.days_left;
     let s = if days == 1 { "" } else { "s" };
     Some(format!(
-        "An envoy of {realm} from {town} asks for The One. {days} day{s} left."
+        "An envoy of {realm} from {town} asks for the First Star. {days} day{s} left."
     ))
 }
 

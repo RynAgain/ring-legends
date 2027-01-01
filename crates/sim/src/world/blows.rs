@@ -381,7 +381,7 @@ impl World {
             };
             match strike.at {
                 Who::Citizen(id) => {
-                    let wearer = self.the_one().wearer == Some(id);
+                    let wearer = self.first_star().wearer == Some(id);
                     let person = self.citizens.get(id).and_then(|c| c.person);
                     let died = self.injure(id, part, wound, points, Death::Slain);
                     if died

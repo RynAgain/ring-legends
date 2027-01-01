@@ -67,7 +67,7 @@ Citizen page (issue 227): the inspector's page for a person, `ui/inspector.rs`. 
 - **Needs**: the three need bars, mood and its reasons, attributes, tastes, faith and the last show seen or given.
 - **Work**: skills, masterworks, the labor cells (click raises, right-click lowers) and Doctor.
 - **Kin**: family, living and lost children, friends and rivals.
-- **Gear**: clothes, own things, arms worn, bedroom, curses, The One and the charms to put on or take off.
+- **Gear**: clothes, own things, arms worn, bedroom, curses, the First Star and the charms to put on or take off.
 - **Life**: every step of their life, oldest first.
 
 In first person the same page opens for the citizen lived as, with `C` or the You button on the bar, and closes with "<", `C` or `Esc`; First person and Follow are left off it.

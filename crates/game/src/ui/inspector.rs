@@ -290,11 +290,11 @@ fn work_tab(blocks: &mut Vec<Block>, sim: &Sim, view: &View, card: &hud::Card) {
 /// The ring button's words, or none when the ring is out of reach.
 pub(crate) fn ring_label(world: &World, id: CitizenId) -> Option<String> {
     if world.ring_grips(id) {
-        Some("Wrench off The One".to_string())
-    } else if world.the_one().wearer == Some(id) {
-        Some("Take off The One".to_string())
+        Some("Wrench off the First Star".to_string())
+    } else if world.first_star().wearer == Some(id) {
+        Some("Take off the First Star".to_string())
     } else if world.ring_free() {
-        Some("Put on The One".to_string())
+        Some("Put on the First Star".to_string())
     } else {
         None
     }

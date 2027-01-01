@@ -564,7 +564,7 @@ pub struct Register {
     /// Goals, grudges, wars, ruins and great works of the history.
     #[serde(default)]
     pub lore: crate::lore::Lore,
-    /// Who holds The One (see 05). While the colony has the ring it is an
+    /// Who holds the First Star (see 05). While the colony has the ring it is an
     /// item (`world/ring.rs`) and this is the last holder before it.
     pub ring: Option<PersonId>,
     /// The holder of the ring died with no heir and the loss is written;
@@ -888,7 +888,7 @@ impl Register {
         }
     }
 
-    /// Whether The One keeps the elves from old age: an elven ruler holds
+    /// Whether the First Star keeps the elves from old age: an elven ruler holds
     /// it. A holder who died this year still counts, because the heir takes
     /// the ring the same day, so there is no gap between kings when the old
     /// die off. Once it is lost, or in the colony's hands, or with a ruler
@@ -2993,7 +2993,7 @@ mod tests {
     }
 
     #[test]
-    fn elves_past_old_age_do_not_die_of_it_while_an_elf_holds_the_one() {
+    fn elves_past_old_age_do_not_die_of_it_while_an_elf_holds_the_first_star() {
         let mut r = Register::of_people(vec![
             born_at(Folk::Elf, -1000),
             born_at(Folk::Elf, -1000),
@@ -3013,7 +3013,7 @@ mod tests {
     }
 
     #[test]
-    fn old_age_returns_when_no_elf_holds_the_one() {
+    fn old_age_returns_when_no_elf_holds_the_first_star() {
         let mut r = Register::of_people(vec![
             born_at(Folk::Elf, -1000),
             born_at(Folk::Elf, -1000),
@@ -3058,7 +3058,7 @@ mod tests {
     }
 
     #[test]
-    fn elves_can_still_die_other_ways_while_the_one_is_held() {
+    fn elves_can_still_die_other_ways_while_the_first_star_is_held() {
         let mut r = Register::of_people(vec![born_at(Folk::Elf, -1000), born_at(Folk::Elf, -1000)]);
         r.year = 0;
         r.ring = Some(0);

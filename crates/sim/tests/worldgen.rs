@@ -1,5 +1,5 @@
 //! Worldgen's two seeds, the history that runs year by year, towns founded
-//! over the years and the ring called The One.
+//! over the years and the ring called the First Star.
 
 use sim::{
     ATLAS_SIZES, Atlas, HISTORY_LENGTHS, Happened, Home, SettlementKind, TOWN_SPACING, Worldgen,

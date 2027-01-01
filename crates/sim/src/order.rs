@@ -18,7 +18,7 @@ const YEARS_PER_LEVEL: i32 = 3;
 pub struct WizardOrder {
     /// The living masters.
     pub masters: Vec<PersonId>,
-    /// Everyone who has kept The One untouched, written once each.
+    /// Everyone who has kept the First Star untouched, written once each.
     pub keepers: Vec<PersonId>,
 }
 
@@ -42,7 +42,7 @@ impl Register {
         self.order.keepers.contains(&person)
     }
 
-    /// Writes down that `person` keeps The One untouched, once.
+    /// Writes down that `person` keeps the First Star untouched, once.
     pub fn note_keeper(&mut self, person: PersonId) {
         if self.was_keeper(person) {
             return;

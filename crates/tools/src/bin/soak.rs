@@ -39,7 +39,7 @@
 //! pull nobody answers for too long fails the run, with the usual
 //! invariants (no one in a wall or inside an extended piston wall, regions
 //! in step).
-//! `--magic true` implies `--births`, trains the gifted to cast, puts The One
+//! `--magic true` implies `--births`, trains the gifted to cast, puts the First Star
 //! in the colony, queues magic rings and amulets at a forge, and reports
 //! casters, casts ordered, magic items made and the highest arcane skill.
 //! `--machines true` raises the M8 machines around the middle of the map:
@@ -105,7 +105,7 @@ struct Args {
     /// Builds a loom and a tannery and sends them cloth and leather each
     /// 5,000 ticks, as a player who keeps the colony clothed would.
     tailor: bool,
-    /// Trains casters, puts The One in the colony and queues magic at a forge.
+    /// Trains casters, puts the First Star in the colony and queues magic at a forge.
     magic: bool,
     /// Boxes of water poured on the surface every 1,000 ticks.
     water: u32,
@@ -345,7 +345,7 @@ fn magic_recipes() -> Vec<(u8, sim::Recipe)> {
         .collect()
 }
 
-/// Trains the gifted, puts The One down, and keeps magic rings and amulets
+/// Trains the gifted, puts the First Star down, and keeps magic rings and amulets
 /// queued at a forge near the middle of the map.
 fn drive_magic(world: &mut World, tick: u64, size: (i32, i32), orders: &mut u64) {
     let (hx, hy) = (size.0 / 2, size.1 / 2);
@@ -357,7 +357,7 @@ fn drive_magic(world: &mut World, tick: u64, size: (i32, i32), orders: &mut u64)
         }
         let at = world.citizens().iter().next().map(|(_, c)| c.pos);
         if let Some(at) = at {
-            world.place_the_one(at);
+            world.place_first_star(at);
         }
         world.submit(Command::PlaceFurniture {
             area: Area::single(forge),
@@ -505,7 +505,7 @@ struct Report {
     machines: [u64; 4],
     /// Forge orders queued for magic items.
     forge_orders: u64,
-    /// Magic: gifted citizens, casts ordered, The One in the colony (0 or 1),
+    /// Magic: gifted citizens, casts ordered, the First Star in the colony (0 or 1),
     /// magic items standing, and the highest arcane skill.
     magic: [u64; 5],
     /// Deaths by cause.
@@ -1961,7 +1961,7 @@ fn soak(seed: u64, args: &Args) -> Result<Report, String> {
         magic: [
             magic_peak.0,
             casts,
-            u64::from(world.the_one().item.is_some()),
+            u64::from(world.first_star().item.is_some()),
             magic_peak.1,
             magic_peak.2,
         ],
@@ -2289,7 +2289,7 @@ fn main() -> ExitCode {
                 }
                 if args.magic {
                     eprintln!(
-                        "seed {seed}: {} gifted, {} casts ordered, The One in the colony {}, {} magic items (peak), best arcane {}, {} forge orders",
+                        "seed {seed}: {} gifted, {} casts ordered, the First Star in the colony {}, {} magic items (peak), best arcane {}, {} forge orders",
                         r.magic[0], r.magic[1], r.magic[2], r.magic[3], r.magic[4], r.forge_orders
                     );
                 }
@@ -2418,7 +2418,7 @@ mod tests {
         assert!(!Check::new("x".into(), "5 ms".into(), "< 4 ms", false).warn_only);
     }
 
-    /// The gate for `--magic`: gifted casters cast, The One is in the colony,
+    /// The gate for `--magic`: gifted casters cast, the First Star is in the colony,
     /// forge tiers are queued and made, and the colony lives.
     #[test]
     fn the_magic_soak_casts_keeps_the_ring_and_makes_magic_at_the_forge() {
@@ -2434,7 +2434,7 @@ mod tests {
         assert!(r.alive > 0, "the colony survives");
         assert!(r.magic[0] > 0, "gifted citizens exist: {:?}", r.magic);
         assert!(r.magic[1] > 0, "casters cast: {:?}", r.magic);
-        assert_eq!(r.magic[2], 1, "The One is in the colony");
+        assert_eq!(r.magic[2], 1, "The First Star is in the colony");
         assert!(r.forge_orders > 0, "forge tiers are queued");
         assert!(r.magic[4] >= 1, "arcane skill is held: {:?}", r.magic);
     }

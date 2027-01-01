@@ -71,8 +71,8 @@ pub enum Loot {
         material: MaterialId,
         quality: Quality,
     },
-    /// The One itself, which no other piece may stand in for.
-    TheOne,
+    /// The First Star itself, which no other piece may stand in for.
+    FirstStar,
 }
 
 /// Colony wealth from which some raiders carry bows.
@@ -120,7 +120,7 @@ impl Loot {
             Loot::Piece {
                 material, quality, ..
             } => item_value(material, quality),
-            Loot::TheOne => item_value(crate::material::METAL, Quality::Masterwork),
+            Loot::FirstStar => item_value(crate::material::METAL, Quality::Masterwork),
         }
     }
 }

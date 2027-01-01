@@ -1,5 +1,5 @@
 //! M9 gate checks: aptitude and schools, spells, charge and strain, magic
-//! items, The One and its decline, curses, keepers, artifacts, tools and
+//! items, the First Star and its decline, curses, keepers, artifacts, tools and
 //! the ring in the world. The ones that only need the public interface
 //! are in `tests/gate_m9.rs`.
 
@@ -595,9 +595,9 @@ fn charge_and_strain_are_in_the_state_hash() {
     assert!(h0 != h1 && h1 != h2 && h2 != h3);
 }
 
-// ---- The One: worn, lifted, tolled --------------------------------------
+// ---- the First Star: worn, lifted, tolled --------------------------------------
 
-use super::TheOne;
+use super::FirstStar;
 use super::ring::{RingMark, RingWish, WornStage};
 use crate::{DAYS_PER_YEAR, Death, Happened, Skills};
 
@@ -606,7 +606,7 @@ fn ringed() -> (World, CitizenId) {
     let cid = w.add_citizen(at(5, 5), Some(0));
     w.citizens.get_mut(cid).unwrap().skills = Skills::default();
     train(&mut w, cid, Labors::CRAFTING, 8);
-    w.place_the_one(at(5, 5)).expect("a ring");
+    w.place_first_star(at(5, 5)).expect("a ring");
     (w, cid)
 }
 
@@ -634,30 +634,30 @@ fn only_the_wearer_can_take_the_ring_off() {
     put_on(&mut w, cid);
     w.take_off_ring(other);
     assert_eq!(
-        w.the_one.wearer,
+        w.first_star.wearer,
         Some(cid),
         "a bystander cannot take it off"
     );
     assert!(w.citizens.get(cid).unwrap().skills.ring_labor().is_some());
     w.take_off_ring(cid);
-    assert_eq!(w.the_one.wearer, None);
+    assert_eq!(w.first_star.wearer, None);
     assert!(w.citizens.get(cid).unwrap().skills.ring_labor().is_none());
 }
 
 #[test]
 fn there_is_one_ring_and_it_cannot_lie_in_a_wall() {
     let (mut w, _) = ringed();
-    assert!(w.place_the_one(at(6, 5)).is_none(), "a second ring");
+    assert!(w.place_first_star(at(6, 5)).is_none(), "a second ring");
     let mut w = hall_for(false);
-    assert!(w.place_the_one(Pos::new(50, 50, Z)).is_none());
-    assert!(w.the_one().item.is_none());
+    assert!(w.place_first_star(Pos::new(50, 50, Z)).is_none());
+    assert!(w.first_star().item.is_none());
 }
 
 #[test]
 fn wearing_the_ring_lifts_the_best_unmaxed_labor_five_levels_capped_at_twenty() {
     let (mut w, cid) = ringed();
     put_on(&mut w, cid);
-    assert_eq!(w.the_one().wearer, Some(cid));
+    assert_eq!(w.first_star().wearer, Some(cid));
     let c = w.citizens.get(cid).unwrap();
     assert_eq!(c.skills.ring_labor(), Some(Labors::CRAFTING));
     assert_eq!(c.skills.level(Labors::CRAFTING), 13);
@@ -684,7 +684,7 @@ fn only_one_citizen_wears_it_and_a_worn_ring_is_not_free() {
     put_on(&mut w, a);
     assert!(!w.ring_free());
     put_on(&mut w, b);
-    assert_eq!(w.the_one().wearer, Some(a));
+    assert_eq!(w.first_star().wearer, Some(a));
 }
 
 #[test]
@@ -694,7 +694,7 @@ fn taking_it_off_sets_it_down_and_is_written() {
     w.submit(Command::TakeOffRing { citizen: cid });
     w.apply_pending();
     assert!(w.ring_free());
-    assert_eq!(w.the_one().wearer, None);
+    assert_eq!(w.first_star().wearer, None);
     assert_eq!(w.citizens.get(cid).unwrap().skills.ring_labor(), None);
     assert_eq!(
         w.citizens.get(cid).unwrap().skills.level(Labors::CRAFTING),
@@ -712,11 +712,11 @@ fn a_wearer_of_months_will_not_give_it_up_but_can_be_forced() {
     assert!(w.ring_grips(cid));
     w.submit(Command::TakeOffRing { citizen: cid });
     w.apply_pending();
-    assert_eq!(w.the_one().wearer, Some(cid), "TakeOffRing is ignored");
+    assert_eq!(w.first_star().wearer, Some(cid), "TakeOffRing is ignored");
     let before = w.citizens.get(cid).unwrap().feelings.stress;
     w.submit(Command::ForceOffRing { citizen: cid });
     w.apply_pending();
-    assert_eq!(w.the_one().wearer, None);
+    assert_eq!(w.first_star().wearer, None);
     assert!(w.citizens.get(cid).unwrap().feelings.stress > before);
 }
 
@@ -759,11 +759,11 @@ fn the_toll_grows_by_the_stage_each_day_worn() {
 fn worn_days_count_only_while_it_is_worn() {
     let (mut w, cid) = ringed();
     w.count_ring_day();
-    assert_eq!(w.the_one().worn_days, 0);
+    assert_eq!(w.first_star().worn_days, 0);
     put_on(&mut w, cid);
     w.count_ring_day();
     w.count_ring_day();
-    assert_eq!(w.the_one().worn_days, 2);
+    assert_eq!(w.first_star().worn_days, 2);
 }
 
 #[test]
@@ -850,7 +850,7 @@ fn a_wearer_who_dies_drops_it_where_they_fall() {
     let (mut w, cid) = ringed();
     put_on(&mut w, cid);
     w.kill(cid, Death::Bled);
-    assert_eq!(w.the_one().wearer, None);
+    assert_eq!(w.first_star().wearer, None);
     assert!(w.ring_free());
     assert!(happened(&w, |h| matches!(h, Happened::RingRemoved { .. })));
 }
@@ -863,13 +863,13 @@ fn a_raider_killing_blow_takes_the_ring_about_half_the_time() {
     let (mut took, mut kept) = (0, 0);
     for t in 0..80u64 {
         w.tick = t * 7;
-        if w.the_one.item.is_none() {
-            w.the_one = TheOne::default();
-            w.place_the_one(pos).expect("room for the ring");
+        if w.first_star.item.is_none() {
+            w.first_star = FirstStar::default();
+            w.place_first_star(pos).expect("room for the ring");
         }
         w.raiders.get_mut(rid).unwrap().loot = None;
         w.raiders_take_ring(Some(0), rid);
-        if w.the_one.item.is_none() {
+        if w.first_star.item.is_none() {
             took += 1;
         } else {
             kept += 1;
@@ -884,15 +884,15 @@ fn a_loaded_raider_cannot_take_a_second_prize() {
     let mut w = scene(2, 2);
     let rid = w.raiders.iter().next().map(|(id, _)| id).unwrap();
     let pos = w.raiders.get(rid).unwrap().pos;
-    if w.the_one.item.is_none() {
-        w.place_the_one(pos).unwrap();
+    if w.first_star.item.is_none() {
+        w.place_first_star(pos).unwrap();
     }
-    w.raiders.get_mut(rid).unwrap().loot = Some(super::raid::Loot::TheOne);
+    w.raiders.get_mut(rid).unwrap().loot = Some(super::raid::Loot::FirstStar);
     for t in 0..40u64 {
         w.tick = t;
         w.raiders_take_ring(None, rid);
     }
-    assert!(w.the_one.item.is_some());
+    assert!(w.first_star.item.is_some());
 }
 
 #[test]
@@ -1216,10 +1216,10 @@ mod ring_in_the_world {
     use super::{happened, put_on};
     use crate::{Command, Event, Happened, Home, ItemKind, Pos, SettlementId, World};
 
-    /// A colony with a world around it and The One lying at a citizen's feet.
+    /// A colony with a world around it and the First Star lying at a citizen's feet.
     fn bare() -> World {
         let mut w = scene(2, 0);
-        if let Some(item) = w.the_one.item.take() {
+        if let Some(item) = w.first_star.item.take() {
             w.lift_item(item);
             w.items.remove(item);
         }
@@ -1234,7 +1234,7 @@ mod ring_in_the_world {
     fn world_with_ring() -> (World, Pos) {
         let mut w = bare();
         let at = w.citizens.iter().next().map(|(_, c)| c.pos).unwrap();
-        w.place_the_one(at).expect("a ring");
+        w.place_first_star(at).expect("a ring");
         (w, at)
     }
 
@@ -1258,7 +1258,7 @@ mod ring_in_the_world {
         w.ring_word.demand = Some(d);
         w.submit(Command::AnswerRingDemand { give: true });
         w.apply_pending();
-        assert!(w.the_one.item.is_none() && w.ring_word.demand.is_none());
+        assert!(w.first_star.item.is_none() && w.ring_word.demand.is_none());
         let want = w.world_map.factions[usize::from(d.realm)]
             .ruler
             .filter(|&r| w.people.get(r).alive())
@@ -1284,7 +1284,7 @@ mod ring_in_the_world {
         w.ring_word.demand = Some(d);
         w.submit(Command::AnswerRingDemand { give: false });
         w.apply_pending();
-        assert!(w.the_one.item.is_some(), "the colony keeps it");
+        assert!(w.first_star.item.is_some(), "the colony keeps it");
         assert_eq!(w.ring_word.refused, vec![d.realm]);
         assert_eq!(
             w.world_map.standing[usize::from(d.realm)],
@@ -1302,7 +1302,7 @@ mod ring_in_the_world {
         let hash = w.state_hash();
         w.submit(Command::AnswerRingDemand { give: true });
         w.apply_pending();
-        assert!(w.the_one.item.is_some());
+        assert!(w.first_star.item.is_some());
         assert_eq!(w.state_hash(), hash);
     }
 
@@ -1312,11 +1312,11 @@ mod ring_in_the_world {
         let cid = w.citizens.iter().next().map(|(id, _)| id).unwrap();
         w.citizens.get_mut(cid).unwrap().pos = at;
         put_on(&mut w, cid);
-        assert_eq!(w.the_one.wearer, Some(cid));
+        assert_eq!(w.first_star.wearer, Some(cid));
         let d = a_demand(&w);
         w.ring_word.demand = Some(d);
         w.answer_ring_demand(true);
-        assert!(w.the_one.wearer.is_none() && w.the_one.item.is_none());
+        assert!(w.first_star.wearer.is_none() && w.first_star.item.is_none());
         w.check_invariants().unwrap();
     }
 
@@ -1373,14 +1373,14 @@ mod ring_in_the_world {
         let at = w.citizens.iter().next().map(|(_, c)| c.pos).unwrap();
         let town: SettlementId = 3;
         w.bring_ring_home(town, at);
-        assert!(w.the_one.item.is_none(), "nothing lies lost");
+        assert!(w.first_star.item.is_none(), "nothing lies lost");
         w.people.ring_lost = true;
         w.people.ring_at = Some(town);
         w.bring_ring_home(town + 1, at);
-        assert!(w.the_one.item.is_none(), "wrong town");
+        assert!(w.first_star.item.is_none(), "wrong town");
         assert!(w.ring_lies_at(town));
         w.bring_ring_home(town, at);
-        assert!(w.the_one.item.is_some());
+        assert!(w.first_star.item.is_some());
         assert!(!w.people.ring_lost && w.people.ring_at.is_none() && w.people.ring_colony);
         assert!(!w.ring_lies_at(town));
         assert!(happened(&w, |h| matches!(
@@ -1400,11 +1400,11 @@ mod ring_in_the_world {
         let at = w.citizens.iter().next().map(|(_, c)| c.pos).unwrap();
         w.people.ring = Some(5);
         w.holder_brings_ring(Some(6), at);
-        assert!(w.the_one.item.is_none() && !w.people.ring_colony);
+        assert!(w.first_star.item.is_none() && !w.people.ring_colony);
         w.holder_brings_ring(None, at);
-        assert!(w.the_one.item.is_none());
+        assert!(w.first_star.item.is_none());
         w.holder_brings_ring(Some(5), at);
-        assert!(w.the_one.item.is_some() && w.people.ring_colony);
+        assert!(w.first_star.item.is_some() && w.people.ring_colony);
     }
 
     fn lesser_rings_in_the_colony(w: &World) -> Vec<crate::Magic> {
@@ -1530,7 +1530,7 @@ mod ring_in_the_world {
         w.ring_word.refused.clear();
         w.world_map.standing[usize::from(realm)] = -90;
         assert!(w.ring_wanted_by(realm), "bad terms");
-        w.the_one.item = None;
+        w.first_star.item = None;
         assert!(!w.ring_wanted_by(realm), "no ring");
     }
 
@@ -1539,7 +1539,7 @@ mod ring_in_the_world {
         let (mut w, _) = world_with_ring();
         let d = a_demand(&w);
         w.ring_stolen(d.from, d.envoy);
-        assert!(w.the_one.item.is_none());
+        assert!(w.first_star.item.is_none());
         assert!(happened(&w, |h| matches!(h, Happened::RingStolen { .. })));
         assert!(w.people.ring.is_some());
         let items = w
@@ -1584,7 +1584,7 @@ mod keepers_and_masters {
         let (mut w, cid) = ringed();
         w.citizens.get_mut(cid).unwrap().skills.max_everything();
         put_on(&mut w, cid);
-        assert_eq!(w.the_one.wearer, Some(cid));
+        assert_eq!(w.first_star.wearer, Some(cid));
         (w, cid)
     }
 
@@ -1605,9 +1605,9 @@ mod keepers_and_masters {
         let gid = g.add_citizen(at(5, 5), Some(0));
         assert!(g.has_aptitude(gid));
         g.citizens.get_mut(gid).unwrap().skills.max_crafts();
-        g.place_the_one(at(5, 5)).expect("a ring");
+        g.place_first_star(at(5, 5)).expect("a ring");
         put_on(&mut g, gid);
-        assert_eq!(g.the_one.wearer, Some(gid));
+        assert_eq!(g.first_star.wearer, Some(gid));
         assert!(!g.is_keeper(gid), "gifted but arcane not at the top");
     }
 
@@ -1618,7 +1618,7 @@ mod keepers_and_masters {
         put_on(&mut w, cid);
         assert!(!w.is_keeper(cid), "unmaxed");
         let (mut k, kid) = keeper();
-        k.the_one.wearer = None;
+        k.first_star.wearer = None;
         assert!(!k.is_keeper(kid), "maxed but not wearing");
     }
 
@@ -1638,7 +1638,7 @@ mod keepers_and_masters {
     fn adult_keeper(w: &mut World, x: i32) -> super::CitizenId {
         let cid = crate::world::testkit::citizen(w, x, 5);
         w.citizens.get_mut(cid).unwrap().skills.max_everything();
-        w.place_the_one(at(x, 6)).expect("a ring");
+        w.place_first_star(at(x, 6)).expect("a ring");
         put_on(w, cid);
         cid
     }
@@ -1666,7 +1666,7 @@ mod keepers_and_masters {
         w.join_squad(0, cid);
         assert!(w.squads[0].members.contains(&cid));
         w.citizens.get_mut(cid).unwrap().skills.max_everything();
-        w.place_the_one(at(5, 6)).expect("a ring");
+        w.place_first_star(at(5, 6)).expect("a ring");
         put_on(&mut w, cid);
         assert!(w.is_keeper(cid));
         for _ in 0..400 {
@@ -2914,13 +2914,13 @@ mod saves {
         let mut w = super::hall_for(true);
         let cid = caster(&mut w, WARDINGS);
         cast(&mut w, cid, SpellId::of(WARDINGS, 0));
-        w.place_the_one(super::at(6, 6)).expect("a ring");
+        w.place_first_star(super::at(6, 6)).expect("a ring");
         w.submit(Command::PutOnRing { citizen: cid });
         w.apply_pending();
         let _ = put_on;
         let loaded = World::load_bytes(&w.save_bytes()).unwrap();
         assert_eq!(loaded.state_hash(), w.state_hash());
-        assert_eq!(loaded.the_one.wearer, w.the_one.wearer);
+        assert_eq!(loaded.first_star.wearer, w.first_star.wearer);
         assert_eq!(
             loaded.citizens.get(cid).unwrap().ring_mark,
             w.citizens.get(cid).unwrap().ring_mark

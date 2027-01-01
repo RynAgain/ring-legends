@@ -231,7 +231,7 @@ impl Worldgen {
 
     /// Gives every faction its first ruler: a demon for each goblin
     /// faction, an adult of the seat for the rest; the first elf realm's
-    /// is a man, the First Elven King, who holds The One (see 05).
+    /// is a man, the First Elven King, who holds the First Star (see 05).
     fn crown_rulers(&mut self) {
         let atlas = &mut self.atlas;
         let mut rng = Rng::mixed(hash(atlas.history_seed, 30, 0, 0));
@@ -282,7 +282,7 @@ impl Worldgen {
         Self::hand_ring_to_first_realm(atlas);
     }
 
-    /// A world with no elf to be king still has The One: the first
+    /// A world with no elf to be king still has the First Star: the first
     /// realm's ruler holds it from the first year.
     fn hand_ring_to_first_realm(atlas: &mut Atlas) {
         if atlas.people.ring.is_some() {
