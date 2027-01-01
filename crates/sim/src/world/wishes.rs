@@ -400,7 +400,7 @@ impl World {
         Some((wish.title.clone(), wish.words.clone()))
     }
 
-    /// Whether the first order at `at` is a wish and nobody is at it.
+    /// Whether the first order at `at` is a wish.
     pub(super) fn is_wish_bench(&self, at: Pos) -> bool {
         self.wishes
             .wish
@@ -683,7 +683,6 @@ impl World {
         found.flatten()
     }
 
-    /// The book that weighs most on `cid`, `count` books after the first.
     /// How many books of `form` were written here of late, at most 4.
     fn lately(&self, form: OwnForm) -> i32 {
         let books = self.people.lore.books.iter().filter(|b| {
@@ -695,6 +694,7 @@ impl World {
         books.take(4).count() as i32
     }
 
+    /// The book that weighs most on `cid`, `count` books after the first.
     fn own_book(&self, cid: CitizenId, count: u32) -> Option<(String, Vec<Knowledge>, Medium)> {
         if self.world_map.settlements.is_empty() {
             return None;
