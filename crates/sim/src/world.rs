@@ -18,6 +18,7 @@ mod blows;
 mod body;
 mod bonds;
 mod bones;
+mod books;
 mod build;
 mod burrow;
 mod carts;
@@ -175,6 +176,7 @@ pub use belts::{BELT_SIDES, BeltInfo, BeltLoad, WAREHOUSE_FILTERS, WAREHOUSE_TOP
 pub use bench::Lack;
 pub use body::{BLEED_PERIOD, Body, BodyPart, Care, Injury, MAX_SEVERITY, TREAT_TICKS, Wound};
 pub use bonds::{Bond, Bonds, FRIEND_AT, MAX_BONDS, RIVAL_AT};
+pub use books::Wetness;
 pub use build::{
     BUILD_MATERIALS, BUILD_TICKS, BUILD_TRIPS_PER_PASS, Build, Fetch, ItemFetch, Part, Picks,
     Piece, Site,
@@ -971,6 +973,7 @@ pub struct World {
     jewels: jewels::Jewels,
     /// What each statue shows; see [`statues`].
     statues: BTreeMap<ItemId, statues::Statue>,
+    book_state: books::BookState,
 }
 
 impl World {
@@ -1041,6 +1044,7 @@ impl World {
             store_bins: BTreeMap::new(),
             jewels: Default::default(),
             statues: BTreeMap::new(),
+            book_state: books::BookState::new(),
             housing: Housing::default(),
             roles: roles::starter_roles(),
             next_role: roles::starter_roles().len() as RoleId,
@@ -3113,6 +3117,7 @@ impl World {
         }
         self.jewels.hash_into(&mut h);
         self.hash_statues(&mut h);
+        self.book_state.hash_into(&mut h);
         h.write(self.rank as u64);
         if let Some(realm) = self.capital_of {
             h.write(u64::from(realm));

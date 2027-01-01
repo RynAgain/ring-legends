@@ -178,12 +178,22 @@ impl Walk {
         Walk::on(crate::Sim::running(mat()), waits)
     }
 
-    pub(crate) fn on(mut sim: crate::Sim, waits: bool) -> Walk {
+    pub(crate) fn on(sim: crate::Sim, waits: bool) -> Walk {
+        Walk::sized(sim, waits, None)
+    }
+
+    /// With `window` the panels lay themselves out as in a window of that
+    /// size; none is opened.
+    pub(crate) fn sized(mut sim: crate::Sim, waits: bool, window: Option<(u32, u32)>) -> Walk {
+        let (w, h) = window.unwrap_or((W, H));
         let mut app = App::new();
         app.add_plugins(
             DefaultPlugins
                 .set(WindowPlugin {
-                    primary_window: None,
+                    primary_window: window.map(|size| Window {
+                        resolution: size.into(),
+                        ..default()
+                    }),
                     exit_condition: ExitCondition::DontExit,
                     ..default()
                 })
@@ -205,8 +215,8 @@ impl Walk {
             app.world_mut()
                 .resource_mut::<Assets<Image>>()
                 .add(Image::new_target_texture(
-                    W,
-                    H,
+                    w,
+                    h,
                     bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
                     None,
                 ));

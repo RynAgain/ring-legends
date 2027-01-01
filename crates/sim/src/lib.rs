@@ -147,9 +147,9 @@ pub use world::{
     TRADE_GOODWILL, TRADE_LOT, TRAP_DAMAGE, TRAP_RESET, TRAP_SPENT, TREADMILL_REACH,
     TREADMILL_UNITS, TREE_HEIGHT, TREE_LEVELS, TREE_TOP, TREE_WOOD, TURN_AWAY_STANDING, Temper,
     TradeSide, Trap, Tree, TreePart, Violation, Visit, WATER_WHEEL_UNITS, WAVE_WEALTH, WEAPON_HITS,
-    WEAPON_USES, WELL_DEPTH, WELL_REACH, WHEEL_DEPTH, WILD_CAP, Wait, WealthSource, Weather, Wind,
-    Workshop, WorkshopKind, World, Zone, ZoneId, ZoneKind, ZoneNeed, biome_goods, gear_word,
-    goods_value, loadout_for_wealth, takes_kinds, unit_value,
+    WEAPON_USES, WELL_DEPTH, WELL_REACH, WHEEL_DEPTH, WILD_CAP, Wait, WealthSource, Weather,
+    Wetness, Wind, Workshop, WorkshopKind, World, Zone, ZoneId, ZoneKind, ZoneNeed, biome_goods,
+    gear_word, goods_value, loadout_for_wealth, takes_kinds, unit_value,
 };
 pub use world::{
     AUTO_LOG_CAP, AUTO_PENDING_MAX, Advice, AutoFort, AutoPart, Caps, Done, Favour, FixGoal,

@@ -5,7 +5,7 @@ use super::atlas::{Tex, image};
 use super::view::Session;
 use crate::Sim;
 use crate::hud::item_text;
-use crate::render::{Goods, ItemLook, goods_name};
+use crate::render::{Goods, ItemLook, goods_name, looks_made_of};
 use crate::shell_spawn::button_color;
 use crate::systems::scroll_notches;
 use crate::ui::theme;
@@ -57,7 +57,7 @@ fn look(world: &World, load: Load) -> Option<Tex> {
         Load::Item(id) => world.items().get(id).map(|item| {
             Tex::Item(ItemLook {
                 kind: item.kind,
-                material: item.material,
+                material: looks_made_of(world, item),
                 quality: item.quality,
                 below: [None; 2],
                 more: false,

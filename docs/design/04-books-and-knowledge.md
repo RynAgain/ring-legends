@@ -42,7 +42,7 @@ Book {
 2. **Copying.** Scribes copy books. A low-skill copy can **drift**: details change, which can mislead (a wrong artifact location). It is a small, emergent "unreliable chronicle" mechanic.
 3. **Reading.** Reading takes time at a library seat. It grants knowledge or skill experience and fills the knowledge need.
 4. **Translation.** Requires someone who knows both languages. Unlocks foreign and ancient books.
-5. **Loss.** Fire, water, rot, theft and raids. If the only copy burns, that knowledge is gone from the world. The legends view marks it as lost.
+5. **Loss.** Fire, long soaking (see below), rot, theft and raids. If the only copy burns, that knowledge is gone from the world. The legends view marks it as lost.
 
 ### Keeper books
 
@@ -53,6 +53,18 @@ Keepers of The One (see 05) write often and unpredictably: rare arcane books, hi
 A building type with shelves, reading seats and an optional scriptorium. Library value (count x quality x rarity) attracts visiting scholars, who can bring books, trade copies or stay.
 
 Haulers carry loose books (on the ground, a bench, a stockpile or a library floor) to a bookcase in a Library zone with room, on any level they can reach. A bookcase holds 10, books on their way counted. With no library shelf free, a bookcase elsewhere takes them, then a stockpile, and they move on once a library shelf is free. A shelved book or one lying in a library never goes to a stockpile. A guild book left in a guildhall stays there.
+
+### Wet books
+
+Built (#229). A paper or parchment book lying in water is soaked, not ruined by chance. A wet book cannot be read, copied or translated; the order waits. Out of the water it dries by itself in 3 days, in half that near heat (16 degrees and up) or in the sun, in twice that in the damp (beside water or out in the rain).
+
+- Under for more than a day in one go: it loses one step of quality, once per soaking, never below plain. A soaking ends when the book is dry.
+- Under for 10 days in all: ruined, and lost to flood.
+- A slab minds no water. Rot in the open and fire work as before.
+
+Haulers carry a book out of water to the nearest shelf or stockpile with room that is dry. They go only where the water on the way and at the book is no deeper than 4 of 7, and never through magma. With nowhere dry to put it the book stays. A book in somebody's hands is clear of the water and dries.
+
+A wet book is drawn dark, with water on and under it, and its line says "wet" in the water and "drying" out of it.
 
 ## Readable text
 

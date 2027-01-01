@@ -21,7 +21,9 @@ pub(crate) const MAGIC: &[u8; 4] = b"RLSV";
 /// 96: what each statue shows, last in the world.
 /// 98: magma forges and smelters, no change of shape: an older game has no
 /// name for them.
-pub const SAVE_VERSION: u32 = 98;
+/// 99: wet books and whether the world's own books are graded, last in the
+/// world.
+pub const SAVE_VERSION: u32 = 99;
 /// The oldest save still read; its labor experience counts on the old
 /// curve.
 pub(crate) const OLD_CURVE_VERSION: u32 = 74;
@@ -61,6 +63,8 @@ const STORES_VERSION: u32 = 94;
 const JEWELS_VERSION: u32 = 95;
 /// The first version that saves what statues show.
 const STATUES_VERSION: u32 = 96;
+/// The first version that saves wet books.
+const BOOKS_VERSION: u32 = 99;
 pub(crate) const HEADER: usize = MAGIC.len() + 4;
 const ATLAS_MAGIC: &[u8; 4] = b"RLWD";
 pub const ATLAS_VERSION: u32 = 25;
@@ -114,6 +118,12 @@ impl World {
     pub(crate) fn save_bytes_as(&self, version: u32) -> Vec<u8> {
         let mut bytes = self.save_bytes();
         bytes[MAGIC.len()..HEADER].copy_from_slice(&version.to_le_bytes());
+        if version < BOOKS_VERSION {
+            let mark = bytes.pop().expect("the debug mark");
+            assert_eq!(bytes.pop(), Some(1), "a new world grades its books");
+            assert_eq!(bytes.pop(), Some(0), "no book got wet");
+            bytes.push(mark);
+        }
         if version < STATUES_VERSION {
             let mark = bytes.pop().expect("the debug mark");
             assert_eq!(bytes.pop(), Some(0), "no statue was made");
@@ -271,6 +281,10 @@ impl World {
             // No statues.
             body.to_mut().push(0);
         }
+        if version < BOOKS_VERSION {
+            // No wet books, and the world's own stay plain.
+            body.to_mut().extend_from_slice(&[0, 0]);
+        }
         let (mut world, rest): (World, _) =
             postcard::take_from_bytes(&body).map_err(|e| LoadError::Corrupt(e.to_string()))?;
         if !rest.is_empty() {
@@ -329,6 +343,7 @@ mod tests {
             COINS_VERSION,
             STORES_VERSION,
             STATUES_VERSION - 1,
+            BOOKS_VERSION - 1,
         ] {
             let old = World::load_bytes(&w.save_bytes_as(version)).expect("an old save loads");
             assert_eq!(old.state_hash(), w.state_hash(), "version {version}");

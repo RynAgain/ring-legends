@@ -379,6 +379,26 @@ pub struct ItemLook {
     pub gem: Option<MaterialId>,
 }
 
+/// The material a wet book is drawn of: no book is made of water.
+pub const WET_BOOK: MaterialId = sim::material::WATER;
+
+/// The material an item is drawn in. A book has none of its own: a codex is
+/// bound in leather, a scroll is parchment and a slab is stone.
+pub fn looks_made_of(world: &sim::World, item: &sim::Item) -> MaterialId {
+    use sim::{Medium, material};
+    let Some(id) = item.book else {
+        return item.material;
+    };
+    if world.book_wet(id) {
+        return WET_BOOK;
+    }
+    match world.people().lore.books.get(id as usize).map(|b| b.medium) {
+        Some(Medium::Scroll) => material::PARCHMENT,
+        Some(Medium::Slab) => material::STONE,
+        _ => material::LEATHER,
+    }
+}
+
 /// How far a farm plot has come.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PlotStage {

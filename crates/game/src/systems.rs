@@ -1101,9 +1101,12 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
         let mut below = ids[1..].iter().filter_map(|&id| world.items().get(id));
         let look = ItemLook {
             kind: item.kind,
-            material: item.material,
+            material: render::looks_made_of(world, item),
             quality: item.quality,
-            below: [0; 2].map(|_| below.next().map(|i| (i.kind, i.material))),
+            below: [0; 2].map(|_| {
+                let item = below.next()?;
+                Some((item.kind, render::looks_made_of(world, item)))
+            }),
             more: ids.len() > 3,
             gem: world.gem_in(id),
         };

@@ -1,0 +1,222 @@
+//! Pictures of dry and wet books on the floor, in a stack, in a box and in
+//! a bookcase, for looking at by hand: `cargo test -p game --bin
+//! ring-legends -- --ignored fps::book_shots`. Pictures go to `$BOOKS_OUT`.
+
+use super::shots::{Walk, shoot};
+use crate::view::View;
+use crate::{FLAT_DEPTH, SURFACE, Sim};
+use bevy::camera::RenderTarget;
+use bevy::prelude::*;
+use sim::{
+    Area, Command, DebugAction, Folk, Furniture, Knowledge, Medium, Pos, Shape, Tile, World,
+    material,
+};
+
+const Z: i32 = SURFACE - 3;
+
+fn at(x: i32, y: i32) -> Pos {
+    Pos::new(x, y, Z)
+}
+
+/// A hall with books in two rows: dry ones, and below them the same after a
+/// flood, one of them still under.
+fn hall() -> Sim {
+    let mut map = sim::Map::layered(4, 4, FLAT_DEPTH, SURFACE, &mut sim::Rng::new(3));
+    for p in Area::new(at(29, 9), at(48, 23)).positions() {
+        for p in [p.down(), p, p.up()] {
+            let tile = map.get(p).expect("inside");
+            map.set(p, tile.with_revealed(true));
+        }
+    }
+    for p in Area::new(at(30, 10), at(47, 22)).positions() {
+        // A wall keeps the flood from the dry half.
+        let shape = if p.y == 15 { Shape::Wall } else { Shape::Floor };
+        map.set(p, Tile::new(material::STONE, shape).with_revealed(true));
+    }
+    let mut world = World::new(map);
+    world.set_migration(false);
+    for y in [12, 18] {
+        world.submit(Command::PlaceFurniture {
+            area: Area::single(at(40, y)),
+            furniture: Furniture::Bookcase,
+        });
+    }
+    world.apply_pending();
+    for y in [12, 18] {
+        for (x, n) in [(34, 1), (37, 3), (40, 2)] {
+            for _ in 0..n {
+                let words = vec![Knowledge::Lore(0)];
+                world.write_book(
+                    at(x, y),
+                    "Notes".into(),
+                    None,
+                    Medium::Codex,
+                    Folk::Men,
+                    words,
+                );
+            }
+        }
+        world.write_book(
+            at(43, y),
+            "Notes".into(),
+            None,
+            Medium::Codex,
+            Folk::Men,
+            vec![Knowledge::Lore(0)],
+        );
+    }
+    let pour = |area, on| Command::Debug(DebugAction::Water { area, on });
+    let flooded = Area::new(at(30, 16), at(47, 22));
+    world.submit(pour(flooded, true));
+    while world.tick() < 20 {
+        world.step();
+    }
+    world.submit(pour(flooded, false));
+    world.submit(pour(Area::single(at(43, 18)), true));
+    world.submit(Command::SpawnCitizen { at: at(33, 21) });
+    world.apply_pending();
+    Sim::running(world)
+}
+
+#[test]
+#[ignore = "draws with the GPU to $BOOKS_OUT"]
+fn pictures_of_books() {
+    let dir = std::env::var("BOOKS_OUT").expect("BOOKS_OUT is a folder");
+    std::fs::create_dir_all(&dir).expect("a folder");
+    let mut walk = Walk::on(hall(), true);
+    let world = walk.app.world_mut();
+    let mut camera = world.query_filtered::<Entity, With<crate::shell_spawn::MainCamera>>();
+    walk.app.update();
+    let camera = camera.single(walk.app.world()).expect("one camera");
+    walk.app
+        .world_mut()
+        .entity_mut(camera)
+        .insert(RenderTarget::Image(walk.target.clone().into()))
+        .get_mut::<Projection>()
+        .expect("a projection")
+        .set_changed();
+    for (name, iso, zoom) in [
+        ("flat-normal", false, 1.0),
+        ("flat-near", false, 0.3),
+        ("iso-normal", true, 1.0),
+        ("iso-near", true, 0.35),
+    ] {
+        let mut view = walk.app.world_mut().resource_mut::<View>();
+        (view.z, view.iso) = (Z, iso);
+        for _ in 0..3 {
+            walk.app.update();
+        }
+        let mut view = walk.app.world_mut().resource_mut::<View>();
+        view.look_at = Some(at(39, 15));
+        view.zoom_request = Some(zoom);
+        for _ in 0..20 {
+            walk.app.update();
+        }
+        let target = walk.target.clone();
+        shoot(&mut walk.app, target, &format!("{dir}/{name}.png"));
+    }
+    walk.app.world_mut().resource_mut::<View>().iso = false;
+    walk.enter();
+    for (name, from, to) in [
+        ("fp-dry", at(37, 14), (37.5, 12.0)),
+        ("fp-wet", at(37, 20), (37.5, 18.0)),
+        ("fp-wet-shelf", at(42, 20), (42.0, 18.0)),
+    ] {
+        let to = Vec2::new(to.0, to.1);
+        walk.picture(from, to, -0.5, &format!("{dir}/{name}.png"));
+    }
+}
+
+/// A hall with a library of many books by several writers.
+fn library() -> (Sim, sim::ZoneId) {
+    let mut map = sim::Map::layered(4, 4, FLAT_DEPTH, SURFACE, &mut sim::Rng::new(3));
+    for p in Area::new(at(30, 10), at(47, 22)).positions() {
+        map.set(
+            p,
+            Tile::new(material::STONE, Shape::Floor).with_revealed(true),
+        );
+    }
+    let mut world = World::new(map);
+    world.set_migration(false);
+    let atlas = sim::Atlas::generate(5, 65);
+    world.set_people(atlas.people.clone());
+    world.set_world_map(sim::WorldMap::new(&atlas, crate::site::start(&atlas)));
+    let cases: Vec<Pos> = (0..6).map(|i| at(33 + 2 * i, 12)).collect();
+    for &p in &cases {
+        world.submit(Command::PlaceFurniture {
+            area: Area::single(p),
+            furniture: Furniture::Bookcase,
+        });
+    }
+    let area = Area::new(at(32, 11), at(45, 15));
+    world.submit(Command::SetZone {
+        area,
+        zone: Some(sim::ZoneKind::Library),
+    });
+    world.submit(Command::SpawnCitizen { at: at(36, 18) });
+    world.apply_pending();
+    let titles = [
+        "Notes",
+        "On Mining",
+        "The Fall of Ash-Gate and What Came After",
+        "A Short Account of the Long Winter at Hollow Ford",
+        "Songs",
+    ];
+    let tells = [
+        vec![Knowledge::Lore(0)],
+        vec![Knowledge::Arcane(3)],
+        Vec::new(),
+        vec![Knowledge::Belief(0)],
+    ];
+    for i in 0..64usize {
+        world.write_book(
+            cases[i / 10 % cases.len()],
+            titles[i % titles.len()].into(),
+            (i % 3 > 0).then_some(i as u32 % 9),
+            [Medium::Codex, Medium::Scroll, Medium::Slab][i % 3],
+            [Folk::Men, Folk::Elf][usize::from(i % 7 == 0)],
+            tells[i % tells.len()].clone(),
+        );
+    }
+    let (zone, _) = world.zone_at(at(33, 12)).expect("a library");
+    (Sim::running(world), zone)
+}
+
+#[test]
+#[ignore = "draws with the GPU to $BOOKS_OUT"]
+fn pictures_of_the_library_page() {
+    let dir = std::env::var("BOOKS_OUT").expect("BOOKS_OUT is a folder");
+    std::fs::create_dir_all(&dir).expect("a folder");
+    for (w, h, scale) in [(1280, 720, 100), (1280, 720, 150), (1600, 900, 125)] {
+        let (sim, zone) = library();
+        let mut walk = Walk::sized(sim, true, Some((w, h)));
+        let world = walk.app.world_mut();
+        let mut camera = world.query_filtered::<Entity, With<crate::shell_spawn::MainCamera>>();
+        let camera = camera.single(walk.app.world()).expect("one camera");
+        walk.app.world_mut().entity_mut(camera).insert((
+            RenderTarget::Image(walk.target.clone().into()),
+            bevy::ui::IsDefaultUiCamera,
+        ));
+        let mut view = walk.app.world_mut().resource_mut::<View>();
+        view.feel.ui_scale = scale;
+        view.z = Z;
+        view.look_at = Some(at(38, 15));
+        view.site_page = Some(crate::hud::SitePage::Library(zone));
+        for _ in 0..20 {
+            walk.app.update();
+        }
+        let target = walk.target.clone();
+        let name = format!("{dir}/page-{w}x{h}-{scale}.png");
+        shoot(&mut walk.app, target, &name);
+        let book = walk.sim().world.items().iter().filter_map(|(_, i)| i.book);
+        let book = book.max().expect("a book");
+        walk.app.world_mut().resource_mut::<View>().site_page =
+            Some(crate::hud::SitePage::Book(book));
+        for _ in 0..10 {
+            walk.app.update();
+        }
+        let target = walk.target.clone();
+        let name = format!("{dir}/book-{w}x{h}-{scale}.png");
+        shoot(&mut walk.app, target, &name);
+    }
+}

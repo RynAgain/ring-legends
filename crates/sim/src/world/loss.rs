@@ -1,5 +1,6 @@
-//! Books lost. Fire burns a paper book, flood water soaks it and the open
-//! air rots it; raiders and thieves carry it off. A stone slab survives
+//! Books lost. Fire burns a paper book, water ruins it in the end (see
+//! [`super::books`]) and the open air rots it; raiders and thieves carry
+//! it off. A stone slab survives
 //! fire, water and rot. A book in a bookcase or lying in a library is
 //! safe from rot. Each loss is listed in the lore, told in the history
 //! and the news, and grieved by those who had read the book.
@@ -7,12 +8,8 @@
 use super::mood::ThoughtKind;
 use super::{Furniture, ItemKind, World, ZoneKind};
 use crate::atlas::hash;
-use crate::{BookId, DAY_TICKS, Event, Happened, LossReason, Medium, Pos};
+use crate::{BookId, DAY_TICKS, Event, Happened, LossReason, Pos};
 
-/// Ticks between looks for books under water.
-const FLOOD_PERIOD: u64 = 100;
-/// A soaked book is ruined on one look in this many.
-const FLOOD_ODDS: u64 = 3;
 /// A book left in the open rots on one day in this many.
 const ROT_ODDS: u64 = 5;
 const LOSS_SALT: u64 = 0x5bd1_e995_a3c7_91d3;
@@ -24,13 +21,7 @@ impl World {
             .iter()
             .filter(|(_, i)| i.kind == ItemKind::Book && i.carrier.is_none())
             .filter_map(|(_, i)| Some((i.book?, i.at)))
-            .filter(|&(b, _)| {
-                self.people
-                    .lore
-                    .books
-                    .get(b as usize)
-                    .is_some_and(|k| !k.destroyed && k.medium != Medium::Slab)
-            })
+            .filter(|&(b, _)| self.paper(b))
             .collect()
     }
 
@@ -42,18 +33,17 @@ impl World {
                 .is_some_and(|(_, z)| z.kind == ZoneKind::Library)
     }
 
-    /// Flood water and the open air, a look at a time.
+    /// Water and the open air, a look at a time.
     pub(super) fn age_books(&mut self) {
-        let flood = self.tick % FLOOD_PERIOD == 17;
-        let rot = self.tick % DAY_TICKS == 17;
-        if !flood && !rot {
+        if self.tick % super::books::SOAK_PERIOD == 17 {
+            self.soak_books();
+        }
+        if self.tick % DAY_TICKS != 17 {
             return;
         }
         for (book, at) in self.paper_books() {
             let roll = hash(self.tick ^ LOSS_SALT, 43, i64::from(book), 0);
-            if flood && self.water_depth(at) > 0 && roll.is_multiple_of(FLOOD_ODDS) {
-                self.lose_book(book, LossReason::Flood);
-            } else if rot && !self.shelters_books(at) && self.open_sky(at) && roll % ROT_ODDS == 1 {
+            if !self.shelters_books(at) && self.open_sky(at) && roll % ROT_ODDS == 1 {
                 self.lose_book(book, LossReason::Rot);
             }
         }
@@ -83,6 +73,7 @@ impl World {
         }
         entry.destroyed = reason.destroys();
         self.people.lore.lost.push((book, reason));
+        self.book_state.soaked.remove(&book);
         self.chronicle(Happened::BookLost { book, reason });
         let found = self
             .items
@@ -120,7 +111,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Command, DAY_TICKS, Folk, Knowledge, Labors, Map, Rng};
+    use crate::{Command, DAY_TICKS, Folk, Knowledge, Labors, Map, Medium, Rng};
 
     const AT: Pos = Pos::new(5, 5, 10);
 

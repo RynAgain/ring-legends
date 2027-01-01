@@ -99,12 +99,12 @@ impl World {
             .collect()
     }
 
-    /// Bookcases with room for more books and how many, counting books on
+    /// Dry bookcases with room for more books and how many, counting books on
     /// their way: those in a library first, then the others.
     pub(super) fn open_shelves(&self) -> [BTreeMap<Pos, usize>; 2] {
         let mut out = [BTreeMap::new(), BTreeMap::new()];
         for (&p, f) in &self.furniture {
-            if f.book_capacity() == 0 {
+            if f.book_capacity() == 0 || self.water_depth(p) > 0 {
                 continue;
             }
             let room = usize::from(f.book_capacity()).saturating_sub(self.books_for(p));
@@ -131,8 +131,11 @@ impl World {
     /// Where a hauler may take the `nth` book on `p`: how many ranks of
     /// [`World::open_shelves`], and whether a stockpile will do. A shelved
     /// book never goes to a stockpile, nor does one lying in a library, and
-    /// a guild's book stays in its hall.
+    /// a guild's book stays in its hall. Out of water any place will do.
     pub(super) fn book_moves(&self, p: Pos, book: BookId, nth: usize) -> (usize, bool) {
+        if self.soaking(p, book) {
+            return (2, true);
+        }
         let zone = self.zone_at(p).map(|(_, z)| z.kind);
         let guild = || {
             let books = &self.people.lore.books;
@@ -304,7 +307,8 @@ impl World {
         if spots.is_empty() {
             return;
         }
-        let books = self.library_book_ids();
+        let mut books = self.library_book_ids();
+        books.retain(|&b| !self.book_wet(b));
         let mut claims = self.visit_claims();
         for index in 0..self.citizens.slot_count() {
             let Some(cid) = self.citizens.id_at(index) else {
@@ -374,7 +378,8 @@ impl World {
             .lore
             .books
             .get(reading.book as usize)
-            .is_none_or(|b| b.destroyed);
+            .is_none_or(|b| b.destroyed)
+            || self.book_wet(reading.book);
         let c = self.citizens.get_mut(cid).expect("live");
         if c.pos != reading.at || gone {
             c.reading = None;

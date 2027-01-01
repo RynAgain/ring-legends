@@ -18,7 +18,7 @@ const SPARKLE: Rgb = [255, 250, 220];
 
 /// One picture, a letter per dot. `m`, `l` and `d` are the material mid,
 /// light and dark; `k` is the outline; `w`/`W` wood; `s` string; `p` paper;
-/// `r` red cloth; `g` gold; `f` feather; `.` is empty.
+/// `v` and `u` a wet cover; `b` water; `r` red cloth; `g` gold; `f` feather; `.` is empty.
 type Art = [&'static str; 12];
 
 fn art(kind: ItemKind) -> Art {
@@ -568,13 +568,33 @@ fn bone_item(kind: ItemKind) -> Option<Art> {
     })
 }
 
+/// A book dark with water, drops on its cover and a puddle under it.
+const WET_BOOK_ART: Art = [
+    "............",
+    "..kkkkkkkk..",
+    ".kvvvvvvvvk.",
+    ".kvbuuuuuvk.",
+    ".kvukkkkuvk.",
+    ".kvuuuuubvk.",
+    ".kvukkkkbvk.",
+    ".kvbuuuuuvk.",
+    ".kvvvvvvvvk.",
+    ".kpppppppbk.",
+    "bbkkkkkkkkbb",
+    ".bbbbbbbbbb.",
+];
+
 /// The picture of an item made of `material`.
 fn art_of(kind: ItemKind, material: MaterialId) -> Art {
     let bone = matches!(
         material::class(material),
         material::BONE | material::BEAST_BONE
     );
-    let own = if bone { bone_item(kind) } else { None };
+    let own = match kind {
+        ItemKind::Book if material == super::WET_BOOK => Some(WET_BOOK_ART),
+        _ if bone => bone_item(kind),
+        _ => None,
+    };
     own.unwrap_or_else(|| art(kind))
 }
 
@@ -590,6 +610,9 @@ fn dot_color(c: u8, material: MaterialId, quality: Quality) -> Option<Rgb> {
         b'W' => [172, 126, 78],
         b's' => [225, 220, 200],
         b'p' => [226, 214, 180],
+        b'v' => [66, 44, 34],
+        b'u' => [92, 62, 46],
+        b'b' => [84, 140, 196],
         b'r' => [170, 52, 58],
         b'g' => GOLD,
         b'f' => [240, 240, 235],

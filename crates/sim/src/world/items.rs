@@ -578,7 +578,8 @@ impl World {
     /// bookcase with room, then any other bookcase. What finds no shelf, and
     /// is off the stockpiles, looks for the nearest stockpile tile with room.
     /// Then each finds its nearest idle hauler. Regions with no room are
-    /// known up front and skipped without a search.
+    /// known up front and skipped without a search. A book lying in water
+    /// goes anywhere dry, by ways nobody has to wade deep.
     pub(super) fn assign_carries(&mut self) {
         if self.item_at.is_empty() {
             return;
@@ -605,9 +606,11 @@ impl World {
         // Each with the shelf ranks it may go to and whether a stockpile
         // will do.
         let mut sources: Vec<(Pos, ItemId, usize, bool)> = Vec::new();
+        // One way too deep is enough looking for a pass.
+        let mut too_deep = false;
         for (&p, ids) in &self.item_at {
             let stocked = self.stockpile.contains(&p);
-            if stocked && no_shelf {
+            if stocked && no_shelf && self.water_depth(p) == 0 {
                 continue;
             }
             let mut books = 0;
@@ -633,6 +636,11 @@ impl World {
             };
             let r = region as usize;
             if !waiting.any_in(region) {
+                continue;
+            }
+            let book = self.items.get(item).expect("live").book;
+            let soaking = book.is_some_and(|b| self.soaking(from, b));
+            if soaking && (too_deep || !self.wadeable(&[from])) {
                 continue;
             }
             let mut shelved = None;
@@ -673,10 +681,12 @@ impl World {
                     continue;
                 };
                 let mut path = std::mem::take(&mut self.scratch_path);
-                let stockpile = &self.stockpile;
+                let (stockpile, flooded) = (&self.stockpile, &self.fluid.depth);
                 let found = self.search.best(&self.map, from, &mut path, best, |q| {
                     let linked = only.as_ref().is_none_or(|o| o.contains(&q));
-                    (linked && stockpile.contains(&q)).then(|| Some((left.rank(q, kind)?, ())))?
+                    let dry = book.is_none() || !flooded.contains_key(&q);
+                    (linked && dry && stockpile.contains(&q))
+                        .then(|| Some((left.rank(q, kind)?, ())))?
                 });
                 self.scratch_path = path;
                 let Some((to, _)) = found else {
@@ -684,9 +694,17 @@ impl World {
                 };
                 to
             };
+            if soaking && !self.wadeable(&self.scratch_path) {
+                too_deep = true;
+                continue;
+            }
             let Some((cid, path)) = self.nearest_waiting(from, 1, &mut waiting).pop() else {
                 continue;
             };
+            if soaking && !self.wadeable(&path) {
+                too_deep = true;
+                continue;
+            }
             trips += 1;
             self.begin_carry(cid, path, item, to);
             if let Some((rank, to)) = shelved {

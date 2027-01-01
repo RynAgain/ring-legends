@@ -48,7 +48,7 @@ impl BinLook {
             let Some(item) = ids.first().and_then(|&id| world.items().get(id)) else {
                 return BinLook::empty(bin);
             };
-            let held = Held::Item(item.kind, item.material);
+            let held = Held::Item(item.kind, super::looks_made_of(world, item));
             (held, ids.len(), Stored::Item(item.kind))
         };
         let whole = tile_holds(Some(bin), what).max(1);
@@ -539,6 +539,9 @@ fn boxed_items(k: &mut Kit, kind: ItemKind, m: MaterialId, fill: u8) {
                 k.cube(Stuff::Books, X, (Y.0 + 0.4, 15.6), (FLOOR, 13.5));
             }
             k.cube(Stuff::Books, (X.0, X.0 + wide), (16.6, 24.1), (FLOOR, 12.5));
+            if m == super::WET_BOOK {
+                k.cube(Stuff::Wet, (X.0, X.0 + wide), (16.6, 24.1), (12.5, 12.9));
+            }
         }
         ItemKind::Drum => {
             for (i, (x, y)) in places([0, 1, 3, 4, 6][n], 3, 2).enumerate() {

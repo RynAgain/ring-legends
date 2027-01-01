@@ -137,14 +137,18 @@ pub(crate) fn stamp_counts(world: &World, view: &View) -> Option<String> {
     Some(total.text())
 }
 
-/// A book on the ground: its title, author, medium and how much it holds.
+/// A book on the ground: its title, author, medium, how much it holds and
+/// whether it is wet.
 pub(crate) fn book_text(world: &World, id: sim::BookId) -> String {
     let b = &world.people().lore.books[id as usize];
     let by = b.author.map_or(String::new(), |a| {
         format!(" by {}", world.people().get(a).name())
     });
+    let wet = world
+        .wetness(id)
+        .map_or(String::new(), |w| format!(", {}", w.word()));
     format!(
-        "{} \"{}\"{by} ({} entries)",
+        "{} \"{}\"{by} ({} entries){wet}",
         b.medium.name(),
         b.title,
         b.contents.len()
@@ -2387,6 +2391,40 @@ mod tests {
         });
         w.apply_pending();
         assert_eq!(words(&w, dry).as_deref(), Some("water 7 of 7 deep"));
+    }
+
+    #[test]
+    fn a_wet_book_says_so_and_looks_it_until_it_is_dry() {
+        use crate::render::{WET_BOOK, looks_made_of};
+        let mut w = pond();
+        let p = Pos::new(6, 0, 5);
+        let words = vec![sim::Knowledge::Lore(0)];
+        let id = w.write_book(
+            p,
+            "Notes".into(),
+            None,
+            sim::Medium::Scroll,
+            sim::Folk::Men,
+            words,
+        );
+        let dry = "scroll \"Notes\" (1 entries)";
+        assert_eq!(super::item_text(&w, id), dry);
+        let look = |w: &World| looks_made_of(w, w.items().get(id).unwrap());
+        assert_ne!(look(&w), WET_BOOK);
+        let pour = |on| Command::PourWater {
+            area: Area::single(p),
+            on,
+        };
+        for _ in 0..50 {
+            w.submit(pour(true));
+            w.step();
+        }
+        assert_eq!(super::item_text(&w, id), format!("{dry}, wet"));
+        assert_eq!(look(&w), WET_BOOK);
+        w.submit(pour(false));
+        w.apply_pending();
+        assert_eq!(super::item_text(&w, id), format!("{dry}, drying"));
+        assert_eq!(look(&w), WET_BOOK);
     }
 
     #[test]

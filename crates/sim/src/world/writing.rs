@@ -144,6 +144,11 @@ impl World {
             && self.workshops.get(&at).is_some_and(|w| w.admits(cid))
     }
 
+    /// Whether the order is to copy a book that is wet.
+    fn copies_wet(&self, kind: WriteKind) -> bool {
+        matches!(kind, WriteKind::Copy(b) | WriteKind::Translate(b, _) if self.book_wet(b))
+    }
+
     /// Only those with the gift can write or copy arcane books.
     fn can_write_arcane(&self, cid: CitizenId, kind: WriteKind) -> bool {
         let arcane = |book: BookId| {
@@ -178,7 +183,7 @@ impl World {
 
     /// The title and words of a book of `kind` that `cid` can write from
     /// what the colony knows, or none when there is nothing to write.
-    fn book_for(
+    pub(super) fn book_for(
         &self,
         known: &Known,
         cid: CitizenId,
@@ -270,11 +275,16 @@ impl World {
             }
             WriteKind::Copy(original) => {
                 let from = self.people.lore.books.get(original as usize)?;
-                (!from.destroyed).then(|| (from.title.clone(), from.contents.clone()))
+                (!from.destroyed && !self.book_wet(original))
+                    .then(|| (from.title.clone(), from.contents.clone()))
             }
             WriteKind::Translate(original, to) => {
                 let from = self.people.lore.books.get(original as usize)?;
-                if from.destroyed || !self.reads(cid, from.language) || !self.reads(cid, to) {
+                if from.destroyed
+                    || self.book_wet(original)
+                    || !self.reads(cid, from.language)
+                    || !self.reads(cid, to)
+                {
                     return None;
                 }
                 Some((translated_title(&from.title, to), from.contents.clone()))
@@ -337,6 +347,9 @@ impl World {
             .collect();
         if scribes.is_empty() {
             return Some("No scribe");
+        }
+        if self.copies_wet(order.kind) {
+            return Some("The book is wet");
         }
         let known = self.colony_known();
         if !scribes.iter().any(|&id| {
@@ -413,7 +426,7 @@ impl World {
             self.drop_craft(cid);
             return;
         };
-        if at != craft.shop {
+        if at != craft.shop || self.copies_wet(order.kind) {
             self.drop_craft(cid);
             return;
         }
@@ -459,7 +472,7 @@ impl World {
         }
     }
 
-    /// Where a new book is laid: a bookcase with room in reach of the
+    /// Where a new book is laid: a dry bookcase with room in reach of the
     /// bench, the nearest first, else the bench itself. Reach is the same
     /// walkable region and `SHELF_REACH` tiles; there is no room map yet.
     pub(super) fn shelf_for(&self, bench: Pos) -> Pos {
@@ -469,6 +482,7 @@ impl World {
             .filter(|(_, f)| f.book_capacity() > 0)
             .filter(|(p, f)| {
                 p.z == bench.z
+                    && self.water_depth(**p) == 0
                     && (p.x - bench.x).abs().max((p.y - bench.y).abs()) <= SHELF_REACH
                     && self.books_for(**p) < usize::from(f.book_capacity())
                     && self.reach.region(&self.map, **p) == region
