@@ -6648,12 +6648,22 @@ mod tests {
             tiles: 4,
         };
         sim.world.post_demand_for_tests(post, ask);
+        let vacant: Vec<_> = post_rows(&sim.world, None).into_iter().flatten().collect();
+        let refuse = Action::RefusePostDemand(post);
+        assert!(vacant.iter().all(|(a, _)| *a != Some(refuse)));
+        assert!(
+            vacant
+                .iter()
+                .any(|(_, l)| l.contains("waiting for a sheriff"))
+        );
+        let citizen = sim.world.citizens().iter().next().expect("one").0;
+        sim.world.submit(Command::Appoint { post, citizen });
+        sim.world.apply_pending();
         let rows: Vec<_> = post_rows(&sim.world, None).into_iter().flatten().collect();
         assert!(
             rows.iter()
                 .any(|(_, l)| l.contains("The Sheriff demands a jail of 4 tiles"))
         );
-        let refuse = Action::RefusePostDemand(post);
         assert!(rows.iter().any(|(a, _)| *a == Some(refuse)));
         assert_eq!(
             test_view().world_command(refuse, &sim.world),

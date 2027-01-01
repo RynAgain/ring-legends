@@ -402,9 +402,16 @@ impl World {
     }
 
     /// Once a day: each met demand is thanked, each past its deadline
-    /// paid for.
+    /// paid for. While nobody holds the post its demand waits, and its
+    /// days do not run out.
     pub(super) fn judge_post_demands(&mut self) {
         for d in self.post_demands.clone() {
+            if !self.has_post(d.post) {
+                if let Some(d) = self.post_demands.iter_mut().find(|o| o.post == d.post) {
+                    d.deadline += crate::DAY_TICKS;
+                }
+                continue;
+            }
             let ask = d.ask;
             if self.met(ask) {
                 self.close_post_demand(d, ThoughtKind::DemandMet, DEMAND_MET_STANDING);
@@ -416,13 +423,19 @@ impl World {
     }
 
     pub(super) fn refuse_post_demand(&mut self, post: Post) {
-        if let Some(&d) = self.post_demands.iter().find(|d| d.post == post) {
+        if self.has_post(post)
+            && let Some(&d) = self.post_demands.iter().find(|d| d.post == post)
+        {
             self.fail_post_demand(d);
         }
     }
 
+    /// Failing costs the holder's mood, and standing unless the realm is
+    /// at war with the colony.
     fn fail_post_demand(&mut self, d: PostDemand) {
-        self.close_post_demand(d, ThoughtKind::DemandFailed, -DEMAND_FAILED_STANDING);
+        let war = d.realm.is_some_and(|r| self.world_map.declared(r));
+        let cost = if war { 0 } else { -DEMAND_FAILED_STANDING };
+        self.close_post_demand(d, ThoughtKind::DemandFailed, cost);
         self.events.push(Event::PostDemandFailed {
             post: d.post,
             ask: d.ask,
@@ -906,6 +919,41 @@ mod tests {
                 .any(|t| t.kind == ThoughtKind::DemandFailed)
         };
         assert!(thought(ids[1]) && !thought(ids[0]));
+    }
+
+    #[test]
+    fn a_demand_waits_while_nobody_holds_the_post() {
+        let (mut w, ids) = officered(Rank::Village);
+        let (_, realm) = w.ruling_realm().expect("a realm rules here");
+        w.posts[Post::Leader.code()] = Some(ids[0]);
+        w.make_post_demands();
+        let open = w.post_demands()[0];
+        let standing = w.world_map.standing[usize::from(realm)];
+        w.posts[Post::Leader.code()] = None;
+        w.tick = open.deadline;
+        w.judge_post_demands();
+        w.submit(Command::RefusePostDemand { post: Post::Leader });
+        w.apply_pending();
+        let waiting = w.post_demands()[0];
+        assert_eq!(waiting.deadline, open.deadline + crate::DAY_TICKS);
+        assert_eq!(w.world_map.standing[usize::from(realm)], standing);
+    }
+
+    #[test]
+    fn at_war_a_failed_post_demand_costs_mood_only() {
+        let (mut w, ids) = officered(Rank::Village);
+        let (_, realm) = w.ruling_realm().expect("a realm rules here");
+        w.posts[Post::Leader.code()] = Some(ids[0]);
+        w.make_post_demands();
+        w.world_map.declared[usize::from(realm)] = true;
+        let standing = w.world_map.standing[usize::from(realm)];
+        w.tick = w.post_demands()[0].deadline;
+        w.judge_post_demands();
+        assert!(w.post_demands().is_empty());
+        assert_eq!(w.world_map.standing[usize::from(realm)], standing);
+        let leader = w.citizens.get(ids[0]).expect("leads");
+        let failed = |t: &crate::world::mood::Thought| t.kind == ThoughtKind::DemandFailed;
+        assert!(leader.feelings.thoughts.iter().any(failed));
     }
 
     #[test]

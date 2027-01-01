@@ -132,10 +132,12 @@ fn post_demand_blocks(world: &World) -> Vec<Block> {
     for d in world.post_demands() {
         blocks.push(Block::Note(hud::post_demand_line(world, d), Tone::Warn));
         blocks.push(Block::Note(hud::post_demand_cost(world, d), Tone::Dim));
-        blocks.push(Block::Line(vec![widgets::button(
-            "Refuse",
-            Action::RefusePostDemand(d.post),
-        )]));
+        if world.holder(d.post).is_some() {
+            blocks.push(Block::Line(vec![widgets::button(
+                "Refuse",
+                Action::RefusePostDemand(d.post),
+            )]));
+        }
     }
     blocks
 }

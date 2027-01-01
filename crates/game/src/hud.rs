@@ -1624,6 +1624,14 @@ pub(crate) fn demand_line(world: &World, d: &sim::Demand) -> String {
 
 /// A post holder's demand and the days left to meet it.
 pub(crate) fn post_demand_line(world: &World, d: &sim::PostDemand) -> String {
+    if world.holder(d.post).is_none() {
+        let post = d.post.name();
+        return format!(
+            "The {post} demands {}: waiting for a {}",
+            ask_words(d.ask),
+            post.to_lowercase()
+        );
+    }
     let days = d.deadline.saturating_sub(world.tick()) / sim::DAY_TICKS;
     format!(
         "The {} demands {}: {days} day{} left",
