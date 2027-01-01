@@ -62,6 +62,19 @@ fn a_soaked_book_dries_in_some_days_and_comes_to_no_harm() {
 }
 
 #[test]
+fn a_book_is_drawn_anew_when_it_gets_wet_and_when_it_is_dry() {
+    let mut w = hall();
+    let p = at(10, 5);
+    let (b, _) = book(&mut w, p, Medium::Scroll, Quality::Fine);
+    let dry = w.goods_version();
+    under(&mut w, p, 3, 2 * SOAK_PERIOD);
+    assert!(w.book_wet(b));
+    assert_eq!(w.goods_version(), dry + 1, "once, not at each look");
+    dries(&mut w, b);
+    assert_eq!(w.goods_version(), dry + 2);
+}
+
+#[test]
 fn a_long_soaking_costs_one_step_and_never_below_plain() {
     let mut w = hall();
     let p = at(10, 5);

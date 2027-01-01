@@ -159,6 +159,7 @@ impl World {
             })
             .collect();
         let step = SOAK_PERIOD as u32;
+        let mut looks_changed = false;
         for (book, item, at, lies) in paper {
             if self.water_depth(at) > 0 {
                 if !lies {
@@ -166,6 +167,7 @@ impl World {
                 }
                 let s = self.book_state.soaked.entry(book).or_default();
                 let harmed = u64::from(s.under) > HARM_TICKS;
+                looks_changed |= s.left == 0;
                 s.left = DRY_TICKS as u32 * USUAL;
                 s.under += step;
                 s.total += step;
@@ -175,6 +177,7 @@ impl World {
                 } else if !harmed && under > HARM_TICKS {
                     let i = self.items.get_mut(item).expect("listed");
                     i.quality = Quality::ALL[(i.quality as usize).saturating_sub(1)];
+                    looks_changed = true;
                 }
             } else if self.book_wet(book) {
                 let dried = step * self.drying_speed(at);
@@ -182,9 +185,11 @@ impl World {
                 s.left = s.left.saturating_sub(dried);
                 if s.left == 0 {
                     s.under = 0;
+                    looks_changed = true;
                 }
             }
         }
+        self.goods_version += u64::from(looks_changed);
     }
 }
 
