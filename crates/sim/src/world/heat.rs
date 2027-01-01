@@ -220,6 +220,12 @@ impl World {
             && !self.magma_near(at)
     }
 
+    /// The benches that work by magma and have none in reach.
+    pub fn cold_shops(&self) -> impl Iterator<Item = (Pos, WorkshopKind)> {
+        let kinds = self.workshops.iter().map(|(&p, w)| (p, w.kind));
+        kinds.filter(|&(p, _)| self.magma_out(p))
+    }
+
     /// Whether `piece` has the magma it needs to be put at `at`.
     pub(super) fn magma_fits(&self, at: Pos, piece: Furniture) -> bool {
         !matches!(piece, Furniture::Workshop(k) if k.needs_magma()) || self.magma_near(at)

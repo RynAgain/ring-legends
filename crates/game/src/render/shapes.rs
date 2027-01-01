@@ -38,6 +38,8 @@ pub enum Thing {
     Statue(Likeness),
     /// A statue put down on its back.
     LaidStatue,
+    /// A bench that works by magma, with none in reach.
+    Cold(WorkshopKind),
 }
 
 /// One tile of a thing, which may stand on several.
@@ -184,8 +186,10 @@ impl Part {
 
 /// Units across and down the footprint of a thing.
 fn size(whole: Thing) -> (f32, f32) {
-    let Thing::Piece(whole) = whole else {
-        return (UNIT, UNIT);
+    let whole = match whole {
+        Thing::Piece(whole) => whole,
+        Thing::Cold(kind) => Furniture::Workshop(kind),
+        _ => return (UNIT, UNIT),
     };
     let tiles = whole.footprint(Pos::new(8, 8, 0));
     let span = |of: fn(&Pos) -> i32| {
@@ -253,6 +257,10 @@ pub enum Stuff {
     Diamond,
     /// A cut gem, dyed by its own colour.
     Gem,
+    /// Magma let into a bench, and what is left of it gone cold.
+    Lava,
+    Crust,
+    Basalt,
 }
 
 /// A box: its near and far corners, in units from the north west corner of
@@ -327,7 +335,7 @@ fn turn(rot: u8, (wide, deep): (f32, f32), (x, y): (f32, f32)) -> (f32, f32) {
 impl Stuff {
     /// Lit by itself.
     pub fn glows(self) -> bool {
-        matches!(self, Stuff::Ember)
+        matches!(self, Stuff::Ember | Stuff::Lava)
     }
 
     /// Coloured by what the piece was built from.
@@ -514,6 +522,16 @@ impl Stuff {
             }
             Stuff::PoleEnd => wood::face(made).map_or([214, 172, 112], |c| scale(c, 1.12)),
             Stuff::Hollow => fine([52, 41, 34], 0.1),
+            // Broad bright pools, with a darker skin in places.
+            Stuff::Lava => match noise(u / 6, v / 5, 23) % 5 + noise(u / 2, v / 2, 29) % 3 {
+                0 => [255, 226, 120],
+                1 | 2 => [255, 176, 56],
+                3 | 4 => [250, 132, 32],
+                5 => [232, 96, 26],
+                _ => [176, 56, 24],
+            },
+            Stuff::Crust => coarse([66, 50, 50], 0.22),
+            Stuff::Basalt => coarse([62, 56, 66], 0.16),
             Stuff::Wet => scale(
                 goods_color(made),
                 if (u / 3 + v) % 6 == 0 { 1.25 } else { 1.0 },
@@ -676,6 +694,16 @@ fn cubes(thing: Thing) -> Option<Vec<Cube>> {
         Thing::Coffin => shut_coffin(&mut kit),
         Thing::Statue(shows) => statues::statue(&mut kit, shows),
         Thing::LaidStatue => statues::lying(&mut kit),
+        Thing::Cold(kind) => {
+            bench(&mut kit, kind);
+            for c in &mut kit.0 {
+                c.stuff = match c.stuff {
+                    Stuff::Ember => Stuff::Steel,
+                    Stuff::Lava => Stuff::Crust,
+                    other => other,
+                };
+            }
+        }
     }
     Some(kit.0)
 }
@@ -775,7 +803,35 @@ fn bench(k: &mut Kit, kind: WorkshopKind) {
                 k.cube(PaleStone, (x, x + 5.0), (y, y + 4.0), (1.0, 3.5));
             }
         }
-        WorkshopKind::Smelter | WorkshopKind::MagmaSmelter => {
+        WorkshopKind::MagmaSmelter => {
+            k.cube(Stone, all, all, (0.0, 1.0));
+            // A round crucible bound in iron, full to the brim.
+            k.drum(Basalt, (32.0, 29.0), 25.0, (1.0, 20.0))
+                .drum(Iron, (32.0, 29.0), 26.0, (20.0, 23.0))
+                .drum(Lava, (32.0, 29.0), 20.0, (23.0, 23.5));
+            // Its front stands on posts, the heat showing between them.
+            k.cube(Lava, (16.0, 48.0), (44.0, 56.0), (1.0, 13.0)).cube(
+                Basalt,
+                (14.0, 50.0),
+                (44.0, 58.0),
+                (13.0, 17.0),
+            );
+            for x in [14.0, 24.5, 35.0, 45.5] {
+                k.cube(Basalt, (x, x + 4.5), (44.0, 58.0), (1.0, 13.0));
+            }
+            // It runs down a spout and along to the moulds.
+            k.cube(Basalt, (54.0, 82.0), (20.0, 36.0), (1.0, 16.0))
+                .cube(Lava, (48.0, 60.0), (25.0, 31.0), (16.0, 24.0))
+                .cube(Lava, (58.0, 78.0), (24.0, 32.0), (16.0, 17.0))
+                .cube(Lava, (71.0, 79.0), (32.0, 68.0), (1.0, 4.0))
+                .cube(Basalt, (66.0, 71.0), (36.0, 68.0), (1.0, 6.0))
+                .cube(Basalt, (79.0, 84.0), (36.0, 68.0), (1.0, 6.0))
+                .cube(Iron, (6.0, 88.0), (66.0, 90.0), (1.0, 7.0));
+            for (x, in_it) in [(11.0, Steel), (30.0, Steel), (49.0, Lava), (68.0, Lava)] {
+                k.cube(in_it, (x, x + 14.0), (70.0, 86.0), (7.0, 7.5));
+            }
+        }
+        WorkshopKind::Smelter => {
             k.cube(Stone, all, all, (0.0, 1.0));
             k.cube(Brick, (18.0, 78.0), (4.0, 32.0), (1.0, 17.0))
                 .cube(Brick, (28.0, 68.0), (6.0, 26.0), (17.0, 21.0))
@@ -832,7 +888,37 @@ fn bench(k: &mut Kit, kind: WorkshopKind) {
                 );
             }
         }
-        WorkshopKind::Forge | WorkshopKind::MagmaForge => {
+        WorkshopKind::MagmaForge => {
+            k.cube(Stone, all, all, (0.0, 1.0));
+            // A long trough of magma with slots down its front.
+            k.cube(Basalt, (4.0, 92.0), (4.0, 10.0), (1.0, 18.0))
+                .cube(Basalt, (4.0, 92.0), (30.0, 35.0), (1.0, 11.0))
+                .cube(Basalt, (4.0, 10.0), (10.0, 30.0), (1.0, 14.0))
+                .cube(Basalt, (86.0, 92.0), (10.0, 30.0), (1.0, 14.0))
+                .cube(Lava, (10.0, 86.0), (10.0, 30.0), (1.0, 12.0));
+            for x in [12.0, 32.0, 52.0, 72.0] {
+                k.cube(Lava, (x, x + 12.0), (34.0, 36.0), (3.0, 8.0));
+            }
+            // An iron frame over it holds a blade in the heat.
+            k.cube(Iron, (18.0, 23.0), (4.0, 9.0), (18.0, 27.0))
+                .cube(Iron, (73.0, 78.0), (4.0, 9.0), (18.0, 27.0))
+                .cube(Iron, (16.0, 80.0), (4.0, 9.0), (26.0, 30.0))
+                .cube(Iron, (46.0, 50.0), (9.0, 20.0), (26.0, 29.0))
+                .cube(Iron, (46.5, 49.5), (17.0, 20.0), (14.0, 26.0))
+                .cube(Steel, (36.0, 60.0), (16.0, 21.0), (12.0, 15.0));
+            // A great anvil with two horns, a hot blade on it.
+            k.cube(Basalt, (14.0, 46.0), (62.0, 84.0), (1.0, 7.0))
+                .cube(Iron, (20.0, 40.0), (66.0, 80.0), (7.0, 11.0))
+                .cube(Iron, (14.0, 46.0), (64.0, 82.0), (11.0, 17.0))
+                .cube(Iron, (46.0, 53.0), (67.0, 79.0), (12.5, 17.0))
+                .cube(Iron, (53.0, 58.0), (70.0, 76.0), (14.5, 17.0))
+                .cube(Iron, (6.0, 14.0), (69.0, 77.0), (13.0, 17.0))
+                .cube(Ember, (18.0, 42.0), (71.0, 75.0), (17.0, 18.5));
+            // A stone trough of water.
+            k.cube(Basalt, (70.0, 90.0), (56.0, 88.0), (1.0, 10.0))
+                .cube(Water, (73.0, 87.0), (59.0, 85.0), (10.0, 10.5));
+        }
+        WorkshopKind::Forge => {
             k.cube(Stone, all, all, (0.0, 1.0));
             // The hearth under its hood.
             k.cube(Brick, (5.0, 47.0), (4.0, 32.0), (1.0, 13.0))
@@ -2078,6 +2164,32 @@ mod tests {
             Thing::Statue(shows) => vec![Part::statue(shows)],
             Thing::Grave => vec![Part::grave(false)],
             Thing::Coffin => vec![Part::grave(true)],
+            Thing::Cold(kind) => parts(Thing::Piece(Furniture::Workshop(kind)))
+                .into_iter()
+                .map(|part| Part { whole, ..part })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_magma_bench_glows_till_it_has_gone_cold() {
+        for kind in [WorkshopKind::MagmaForge, WorkshopKind::MagmaSmelter] {
+            let lit = parts(Thing::Piece(Furniture::Workshop(kind)));
+            let cold = parts(Thing::Cold(kind));
+            assert_eq!(lit.len(), cold.len());
+            let glows = |part: Part| part.cubes().unwrap().iter().any(|c| c.stuff.glows());
+            assert!(lit.iter().all(|&p| glows(p)), "{kind:?}");
+            assert!(!cold.iter().any(|&p| glows(p)), "{kind:?}");
+            let bright = |parts: &[Part]| {
+                let dots = parts
+                    .iter()
+                    .flat_map(|&p| from_above(p, material::STONE).unwrap());
+                dots.flatten()
+                    .filter(|d| d.c[0] > 210 && d.c[2] < 140)
+                    .count()
+            };
+            assert!(bright(&lit) > 300, "{kind:?}: {}", bright(&lit));
+            assert_eq!(bright(&cold), 0, "{kind:?}");
         }
     }
 

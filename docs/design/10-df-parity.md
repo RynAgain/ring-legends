@@ -215,7 +215,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Wells, cisterns, irrigation, muddying | Match | M2 + M8 | |
 | Temperature, freezing, melting, fire, magma safety | Match | M2 (fire), M8 | Coarse temperature (see 07) |
 | Fire spread over grass, wood and items; burning items | Match | M2 | Basic fire in: trees, furniture and wood piles burn and spread, water puts it out, creatures are hurt. Grass, crops and loose items do not burn yet; no natural ignition |
-| Obsidian casting, magma forges | Match | M8 | |
+| Obsidian casting, magma forges | Match | M8 | Both built (see 03 and 09) |
 | Weather, rain, snow, ice | Match | M4 | |
 
 ## Modes and meta

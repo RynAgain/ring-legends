@@ -82,7 +82,7 @@ pub(crate) struct MapArt {
     pub(crate) cache: render::LevelCache,
     /// Era, then map, orders, goods, reach, rooms, trees and farms versions,
     /// and level last checked.
-    pub(crate) drawn: Option<([u64; 10], i32, bool)>,
+    pub(crate) drawn: Option<([u64; 11], i32, bool)>,
 }
 
 /// Sprite images for creatures, made once at start.
@@ -1058,6 +1058,7 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
         Some((p, piece, e.facing))
     });
     render::lay_facings(map, &mut marks, engines, z);
+    render::lay_cold(map, &mut marks, world.cold_shops(), z);
     render::lay_graves(map, &mut marks, world.graves().keys().copied(), z);
     let statues = (world.furniture().keys()).filter(|p| p.z == z);
     let statues = statues.filter_map(|&p| Some((p, world.statue_at(p)?.shows)));
@@ -1197,9 +1198,13 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
 }
 
 /// Era, then map, orders, goods, reach, rooms, trees, farms, plants,
-/// and plan setting: what a drawn map depends on besides the view.
-pub(crate) fn map_versions(sim: &Sim, view: &View) -> [u64; 10] {
+/// plan setting, and magma benches gone cold: what a drawn map depends on besides the view.
+pub(crate) fn map_versions(sim: &Sim, view: &View) -> [u64; 11] {
     let world = &sim.world;
+    let cold = world.cold_shops().fold(0u64, |key, (p, _)| {
+        let at = (p.z as u64) << 40 | (p.y as u64) << 20 | p.x as u64;
+        key.wrapping_mul(31).wrapping_add(at + 1)
+    });
     [
         sim.era,
         world.map().version(),
@@ -1211,6 +1216,7 @@ pub(crate) fn map_versions(sim: &Sim, view: &View) -> [u64; 10] {
         world.farms_version(),
         world.plants_version(),
         u64::from(view.feel.other_plans),
+        cold,
     ]
 }
 

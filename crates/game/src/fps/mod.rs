@@ -26,6 +26,8 @@ mod farm_shots;
 #[cfg(test)]
 pub(crate) mod jewel_shots;
 #[cfg(test)]
+mod magma_shots;
+#[cfg(test)]
 pub(crate) mod shots;
 #[cfg(test)]
 mod slab_tests;

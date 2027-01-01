@@ -32,7 +32,7 @@ pub(crate) use pixel::{trunk_half, trunk_side};
 pub const BEAST_SIDE: usize = pixel::BIG;
 pub use pixel::{BED_GHOST, MonsterLook, dig_color, piece_color, zone_color};
 pub(crate) use pixel::{FELL_MARK, FURROW, SPROUT, crop_color, mix, noise, scale};
-use shapes::Part;
+use shapes::{Part, Thing};
 use sim::{
     CHUNK, CropKind, DigKind, Furniture, ItemKind, LifeStage, Map, MaterialId, Piece, Pos,
     Priority, Sex, Shape, Species, Tile, ZoneKind, material,
@@ -803,6 +803,22 @@ pub fn lay_facings(
 ) {
     for (p, piece, facing) in engines.filter(|(p, ..)| p.z == z) {
         let parts = Part::of(piece, p).map(|(q, part)| (q, Part { facing, ..part }));
+        lay_parts(map, decor, parts, false);
+    }
+}
+
+/// Takes the glow out of the magma benches on level `z`, laid by
+/// [`lay_rooms`], that have no magma in reach.
+pub fn lay_cold(
+    map: &Map,
+    decor: &mut [Decor],
+    shops: impl Iterator<Item = (Pos, sim::WorkshopKind)>,
+    z: i32,
+) {
+    for (p, kind) in shops.filter(|(p, _)| p.z == z) {
+        let whole = Thing::Cold(kind);
+        let parts = Part::of(Furniture::Workshop(kind), p);
+        let parts = parts.map(|(q, part)| (q, Part { whole, ..part }));
         lay_parts(map, decor, parts, false);
     }
 }
