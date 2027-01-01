@@ -2,7 +2,7 @@
 //! out, and light is painted into the corners.
 
 use super::atlas::{Atlas, Over, Tex, uv};
-use super::scene::{BRIM, Cell, Grid, Kind, LAKE, LEVEL};
+use super::scene::{BRIM, Cell, Grid, Kind, LAKE, LEVEL, SLAB};
 use crate::render::shapes::{Cube, LEAF, Part, Stuff, UNIT};
 use crate::render::{Decor, TreeLook, trunk_half};
 use bevy::math::Vec3;
@@ -68,6 +68,8 @@ const ROOFED: f32 = 0.55;
 const LIFT: f32 = 0.02;
 /// How high in units a thing must hang for its underside to show.
 const EYE_LOW: f32 = 18.0;
+/// North, east, south and west, as the sides of a box go.
+const SIDES: [(i32, i32); 4] = [(0, -1), (1, 0), (0, 1), (-1, 0)];
 /// Plans are as easy to read at night and under a roof.
 const PLAIN: [f32; 4] = [1.0; 4];
 
@@ -167,15 +169,8 @@ impl Builder<'_> {
         foot: f32,
         shown: [bool; 4],
     ) {
-        // Each side from its left end to its right as seen from outside.
-        let ends = [
-            ([x1, z0], [x0, z0], 0.82),
-            ([x1, z1], [x1, z0], 0.7),
-            ([x0, z1], [x1, z1], 0.9),
-            ([x0, z0], [x0, z1], 0.76),
-        ];
         let v = 1.0 - ((y1 - y0) / LEVEL).min(1.0);
-        for ((left, right, shade), shown) in ends.into_iter().zip(shown) {
+        for ((left, right, shade), shown) in ends([x0, z0], [x1, z1]).into_iter().zip(shown) {
             if !shown {
                 continue;
             }
@@ -216,7 +211,9 @@ impl Builder<'_> {
 
     fn cube(&mut self, p: Pos, part: Part, cube: Cube, made: MaterialId) {
         let (west, north) = part.corner();
-        let (from, to) = ([west, north, 0.0], [west + UNIT, north + UNIT, UNIT]);
+        // What reaches up into the floor overhead would show at its rim.
+        let room = self.headroom(p) / LEVEL * UNIT;
+        let (from, to) = ([west, north, 0.0], [west + UNIT, north + UNIT, room]);
         let a = [0, 1, 2].map(|k| cube.lo[k].max(from[k]));
         let b = [0, 1, 2].map(|k| cube.hi[k].min(to[k]));
         if (0..3).any(|k| a[k] >= b[k]) {
@@ -301,7 +298,7 @@ impl Builder<'_> {
                 // One texture for a kind's whole trunk, but for the moss
                 // on the lowest level.
                 let bark = Tex::Bark(tree);
-                self.boxed(p, 0.5 - half, LEVEL, bark, bark);
+                self.boxed(p, 0.5 - half, self.headroom(p), bark, bark);
             }
             TreePart::Crown => self.crossed(p, 2.2, -0.35, 1.85, Tex::Tree(tree)),
             TreePart::Branch => self.crossed(p, 1.4, 0.0, LEVEL, Tex::Tree(tree)),
@@ -342,18 +339,73 @@ impl Builder<'_> {
             && !self.grid.cell(q).solid()
     }
 
+    /// From the floor of `p` to what is over it.
+    fn headroom(&self, p: Pos) -> f32 {
+        if self.grid.cell(p.up()).kind.floored() {
+            LEVEL - SLAB
+        } else {
+            LEVEL
+        }
+    }
+
+    /// Which sides of the floor of `p` show: those where neither a floor
+    /// nor rock goes on.
+    fn rims(&self, p: Pos) -> [bool; 4] {
+        let cell = self.grid.cell(p);
+        let under = self.grid.cell(p.down());
+        // On rock of its own kind it is one with it, as is a lake's bed.
+        let one = cell.kind == Kind::Liquid || cell.material == under.material;
+        if !cell.kind.floored() || under.solid() && one {
+            return [false; 4];
+        }
+        SIDES.map(|(dx, dy)| {
+            let beside = p.offset(dx, dy, 0);
+            let low = beside.down();
+            !self.grid.cell(beside).kind.floored()
+                && !self.grid.cell(low).solid()
+                // Behind the top of a ramp that leads up to it.
+                && self.grid.slope(low) != Some((-dx, -dy))
+        })
+    }
+
+    fn rim(&mut self, p: Pos, m: MaterialId) {
+        let (x, y, z) = (p.x as f32, p.z as f32 * LEVEL, p.y as f32);
+        let tex = if self.grid.cell(p).kind == Kind::Liquid {
+            Tex::Floor(m)
+        } else {
+            wall_tex(p.down(), m)
+        };
+        let ends = ends([x, z], [x + 1.0, z + 1.0]);
+        for (i, shown) in self.rims(p).into_iter().enumerate() {
+            if !shown {
+                continue;
+            }
+            let (left, right, shade) = ends[i];
+            let (dx, dy) = SIDES[i];
+            let (layer, tint) = self.light(p.offset(dx, dy, -1), 1.0);
+            // The top of the wall's picture, so the two run on.
+            let v = SLAB / LEVEL;
+            let face = [
+                ([left[0], y, left[1]], [0.0, 0.0], shade),
+                ([right[0], y, right[1]], [1.0, 0.0], shade),
+                ([right[0], y - SLAB, right[1]], [1.0, v], shade),
+                ([left[0], y - SLAB, left[1]], [0.0, v], shade),
+            ];
+            self.quad(layer, tex, face, tint);
+        }
+    }
+
     fn solid(&mut self, p: Pos, cell: Cell) {
         let tex = if cell.kind == Kind::Hidden {
             Tex::Unknown
         } else {
-            let variant = (p.x * 7 + p.y * 13 + p.z * 5).rem_euclid(4) as u8;
-            Tex::Wall(cell.material, variant)
+            wall_tex(p, cell.material)
         };
         let dim = if cell.kind == Kind::Hidden { 0.6 } else { 1.0 };
         let mark = cell.things.mark.map(|m| Tex::Over(Over::Mark(m)));
         let (x, y, z) = (p.x as f32, p.z as f32 * LEVEL, p.y as f32);
-        let sides = [(0, -1), (1, 0), (0, 1), (-1, 0)];
-        for (i, (dx, dy)) in sides.into_iter().enumerate() {
+        let mut rims = None;
+        for (i, (dx, dy)) in SIDES.into_iter().enumerate() {
             let q = p.offset(dx, dy, 0);
             if !self.open_to(q) {
                 continue;
@@ -361,7 +413,9 @@ impl Builder<'_> {
             let (layer, tint) = self.light(q, dim);
             let mut shown = [false; 4];
             shown[i] = true;
-            let top = [x + 1.0, y + LEVEL, z + 1.0];
+            let rims = *rims.get_or_insert_with(|| self.rims(p.up()));
+            let tall = if rims[i] { LEVEL - SLAB } else { LEVEL };
+            let top = [x + 1.0, y + tall, z + 1.0];
             self.sides(layer, tex, [x, y, z], top, tint, 0.75, shown);
             if let Some(mark) = mark {
                 let low = [x - LIFT, y, z - LIFT];
@@ -369,12 +423,16 @@ impl Builder<'_> {
                 self.sides(Layer::Liquid, mark, low, high, PLAIN, 1.0, shown);
             }
         }
-        if self.open_to(p.up()) && self.grid.cell(p.up()).kind != Kind::Floor {
+        let above = self.grid.cell(p.up()).kind;
+        if self.open_to(p.up()) && !above.floored() {
             let (layer, tint) = self.light(p.up(), dim);
             self.flat(layer, tex, p, y + LEVEL, true, tint);
-            if let Some(mark) = mark {
-                self.flat(Layer::Liquid, mark, p, y + LEVEL + LIFT, true, PLAIN);
-            }
+        }
+        if let Some(mark) = mark
+            && self.open_to(p.up())
+            && above != Kind::Floor
+        {
+            self.flat(Layer::Liquid, mark, p, y + LEVEL + LIFT, true, PLAIN);
         }
         if self.open_to(p.down()) {
             let (layer, tint) = self.light(p.down(), dim * 0.75);
@@ -405,15 +463,17 @@ impl Builder<'_> {
         let below = p.down();
         if p.z > 0 && !self.grid.cell(below).solid() {
             let (layer, tint) = self.light(below, 0.7);
-            self.flat(layer, Tex::Floor(m), p, y, false, tint);
+            self.flat(layer, Tex::Floor(m), p, y - SLAB, false, tint);
         }
+        self.rim(p, m);
     }
 
     fn ramp(&mut self, p: Pos, m: MaterialId) {
         let Some((dx, dy)) = self.grid.slope(p) else {
             return self.slab(p, m, true);
         };
-        self.slab(p, m, false);
+        // On rock the floor is drawn too, as the rock leaves its top to it.
+        self.slab(p, m, self.grid.cell(p.down()).solid());
         let (x, y, z) = (p.x as f32, p.z as f32 * LEVEL, p.y as f32);
         let high = |cx: f32, cz: f32| {
             let along = match (dx, dy) {
@@ -473,7 +533,8 @@ impl Builder<'_> {
             [0.0, (1.0 - W) / 2.0],
         ];
         let tex = Tex::Wall(m, 0);
-        for (i, [ox, oz]) in ring.into_iter().enumerate() {
+        // The last is the landing above.
+        for (i, [ox, oz]) in ring.into_iter().take(7).enumerate() {
             let top = y + (i + 1) as f32 * LEVEL / 8.0;
             // As thick as it rises, so each step meets the next.
             let under = top - LEVEL / 8.0;
@@ -600,6 +661,21 @@ fn trunk_of(n: u8) -> (f32, [f32; 2]) {
     )
 }
 
+/// Each side of a box from its left end to its right as seen from outside,
+/// and how bright it is, in the order of [`SIDES`].
+fn ends([x0, z0]: [f32; 2], [x1, z1]: [f32; 2]) -> [([f32; 2], [f32; 2], f32); 4] {
+    [
+        ([x1, z0], [x0, z0], 0.82),
+        ([x1, z1], [x1, z0], 0.7),
+        ([x0, z1], [x1, z1], 0.9),
+        ([x0, z0], [x0, z1], 0.76),
+    ]
+}
+
+fn wall_tex(p: Pos, m: MaterialId) -> Tex {
+    Tex::Wall(m, (p.x * 7 + p.y * 13 + p.z * 5).rem_euclid(4) as u8)
+}
+
 /// Toward the side a door draws back to: a solid one, where there is one.
 pub fn jamb(grid: &Grid, p: Pos) -> Vec3 {
     let solid = |dx, dy| grid.cell(p.offset(dx, dy, 0)).solid();
@@ -631,6 +707,7 @@ pub fn door(atlas: &mut Atlas, grid: &Grid, p: Pos) -> Quads {
     for cube in part.leaf() {
         b.cube(p, part, cube, things.made);
     }
+    let tall = b.headroom(p);
     // The leaf fills the whole doorway: there is no frame to walk through.
     let mut slab = std::mem::take(&mut b.out.layers[b.light(p, 1.0).0 as usize]);
     let fit = |v: f32, (from, to): (f32, f32)| (v * UNIT - from) / (to - from);
@@ -638,7 +715,7 @@ pub fn door(atlas: &mut Atlas, grid: &Grid, p: Pos) -> Quads {
         (*x, *z) = (*x - p.x as f32, *z - p.y as f32);
         let across = if east_west { &mut *x } else { &mut *z };
         *across = fit(*across, LEAF.0);
-        *y = fit(*y / LEVEL - p.z as f32, LEAF.1) * LEVEL;
+        *y = fit(*y / LEVEL - p.z as f32, LEAF.1) * tall;
         (*x, *z) = (*x - 0.5, *z - 0.5);
     }
     slab

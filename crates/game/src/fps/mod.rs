@@ -17,6 +17,8 @@ mod walk;
 #[cfg(test)]
 pub(crate) mod shots;
 #[cfg(test)]
+mod slab_tests;
+#[cfg(test)]
 mod tests;
 
 pub(crate) use view::{in_fort, plugin};

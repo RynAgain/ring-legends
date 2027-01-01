@@ -823,105 +823,121 @@ fn pictures_of_benches() {
     }
 }
 
-/// The yard of every bench and piece as the eye sees it, each sheet made of
-/// one picture a piece.
-#[test]
-#[ignore = "draws with the GPU to $YARD_OUT"]
-fn pictures_of_the_yard() {
-    use crate::render::yard::{MACHINES, Yard, Z, bench_at, out};
-    use sim::{Furniture, WorkshopKind};
-    const SIZE: (u32, u32) = (480, 300);
-    let (yard, art) = (Yard::new(), crate::render::Baked::new());
-    let grid = Grid::build(&yard.map, |z| yard.decor(z));
-    let mut atlas = Atlas::default();
-    let mut app = headless();
-    let (sx, sy, sz) = yard.map.size();
-    let mut quads = Vec::new();
-    for cz in 0..sz / 16 {
-        for (cx, cy) in (0..sx / 16).flat_map(|x| (0..sy / 16).map(move |y| (x, y))) {
-            let built = mesh::build(&grid, &mut atlas, (cx, cy, cz));
-            quads.extend(built.layers);
-            for p in built.doors {
-                let mut slab = mesh::door(&mut atlas, &grid, p);
-                let middle = middle(p);
-                for [x, y, z] in &mut slab.positions {
-                    (*x, *y, *z) = (*x + middle.x, *y + p.z as f32 * LEVEL, *z + middle.y);
+/// A camera in no window before all of `grid`, still.
+struct Stage {
+    app: App,
+    target: Handle<Image>,
+    camera: Entity,
+}
+
+const VIEW: (u32, u32) = (480, 300);
+
+impl Stage {
+    fn new(grid: &Grid) -> Stage {
+        let art = &crate::render::Baked::new();
+        let mut atlas = Atlas::default();
+        let mut app = headless();
+        let (sx, sy, sz) = grid.size;
+        let mut quads = Vec::new();
+        for cz in 0..sz / 16 {
+            for (cx, cy) in (0..sx / 16).flat_map(|x| (0..sy / 16).map(move |y| (x, y))) {
+                let built = mesh::build(grid, &mut atlas, (cx, cy, cz));
+                quads.extend(built.layers);
+                for p in built.doors {
+                    let mut slab = mesh::door(&mut atlas, grid, p);
+                    let middle = middle(p);
+                    for [x, y, z] in &mut slab.positions {
+                        (*x, *y, *z) = (*x + middle.x, *y + p.z as f32 * LEVEL, *z + middle.y);
+                    }
+                    let none = mesh::Quads::default;
+                    quads.extend([slab, none(), none(), none()]);
                 }
-                let none = mesh::Quads::default;
-                quads.extend([slab, none(), none(), none()]);
             }
         }
-    }
-    println!("{} atlas slots", atlas.len());
-    let mut rgba = vec![0u8; super::atlas::SIDE * super::atlas::SIDE * 4];
-    for slot in 0..atlas.len() {
-        atlas.paint(&art, slot, &mut rgba);
-    }
-    let size = bevy::render::render_resource::Extent3d {
-        width: super::atlas::SIDE as u32,
-        height: super::atlas::SIDE as u32,
-        depth_or_array_layers: 1,
-    };
-    let world = app.world_mut();
-    let mut picture = Image::new(
-        size,
-        bevy::render::render_resource::TextureDimension::D2,
-        rgba,
-        bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
-        bevy::asset::RenderAssetUsages::default(),
-    );
-    picture.sampler = bevy::image::ImageSampler::nearest();
-    let picture = world.resource_mut::<Assets<Image>>().add(picture);
-    for (i, q) in quads.into_iter().enumerate() {
-        if q.positions.is_empty() || i % 4 == 3 {
-            continue;
+        println!("{} atlas slots", atlas.len());
+        let mut rgba = vec![0u8; super::atlas::SIDE * super::atlas::SIDE * 4];
+        for slot in 0..atlas.len() {
+            atlas.paint(art, slot, &mut rgba);
         }
-        let mesh = world.resource_mut::<Assets<Mesh>>().add(bevy_mesh(q));
-        let material = world
-            .resource_mut::<Assets<StandardMaterial>>()
-            .add(StandardMaterial {
-                base_color_texture: Some(picture.clone()),
-                unlit: true,
-                alpha_mode: if i % 4 < 2 {
-                    AlphaMode::Mask(0.5)
-                } else {
-                    AlphaMode::Blend
-                },
-                ..default()
-            });
-        world.spawn((Mesh3d(mesh), MeshMaterial3d(material)));
-    }
-    let target = world
-        .resource_mut::<Assets<Image>>()
-        .add(Image::new_target_texture(
-            SIZE.0,
-            SIZE.1,
+        let size = bevy::render::render_resource::Extent3d {
+            width: super::atlas::SIDE as u32,
+            height: super::atlas::SIDE as u32,
+            depth_or_array_layers: 1,
+        };
+        let world = app.world_mut();
+        let mut picture = Image::new(
+            size,
+            bevy::render::render_resource::TextureDimension::D2,
+            rgba,
             bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
-            None,
-        ));
-    let camera = world
-        .spawn((
-            Camera3d::default(),
-            Projection::Perspective(PerspectiveProjection {
-                fov: 70f32.to_radians(),
-                near: 0.05,
-                ..default()
-            }),
-            RenderTarget::Image(target.clone().into()),
-            Transform::default(),
-        ))
-        .id();
-    let mut sheet = |name: &str, across: usize, views: Vec<(Vec2, Vec2, f32)>| {
-        let (w, h) = (SIZE.0 as usize, SIZE.1 as usize);
+            bevy::asset::RenderAssetUsages::default(),
+        );
+        picture.sampler = bevy::image::ImageSampler::nearest();
+        let picture = world.resource_mut::<Assets<Image>>().add(picture);
+        for (i, q) in quads.into_iter().enumerate() {
+            if q.positions.is_empty() || i % 4 == 3 {
+                continue;
+            }
+            let mesh = world.resource_mut::<Assets<Mesh>>().add(bevy_mesh(q));
+            let material = world
+                .resource_mut::<Assets<StandardMaterial>>()
+                .add(StandardMaterial {
+                    base_color_texture: Some(picture.clone()),
+                    unlit: true,
+                    alpha_mode: if i % 4 < 2 {
+                        AlphaMode::Mask(0.5)
+                    } else {
+                        AlphaMode::Blend
+                    },
+                    ..default()
+                });
+            world.spawn((Mesh3d(mesh), MeshMaterial3d(material)));
+        }
+        let target = world
+            .resource_mut::<Assets<Image>>()
+            .add(Image::new_target_texture(
+                VIEW.0,
+                VIEW.1,
+                bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+                None,
+            ));
+        let camera = world
+            .spawn((
+                Camera3d::default(),
+                Projection::Perspective(PerspectiveProjection {
+                    fov: 70f32.to_radians(),
+                    near: 0.05,
+                    ..default()
+                }),
+                RenderTarget::Image(target.clone().into()),
+                Transform::default(),
+            ))
+            .id();
+        Stage {
+            app,
+            target,
+            camera,
+        }
+    }
+
+    /// One picture for each pair of an eye and what it looks at.
+    fn sheet(&mut self, name: &str, across: usize, views: Vec<(Vec3, Vec3)>) {
+        use crate::render::yard::out;
+        let (w, h) = (VIEW.0 as usize, VIEW.1 as usize);
         let mut all =
             crate::render::iso::dump::Image::new(w * across, h * views.len().div_ceil(across));
-        for (i, (from, to, high)) in views.into_iter().enumerate() {
-            let foot = Z as f32 * LEVEL;
-            *app.world_mut().get_mut::<Transform>(camera).expect("it") =
-                Transform::from_xyz(from.x, foot + 0.85, from.y)
-                    .looking_at(Vec3::new(to.x, foot + high, to.y), Vec3::Y);
-            let one = out().join("one.png");
-            shoot(&mut app, target.clone(), one.to_str().expect("a path"));
+        for (i, (from, to)) in views.into_iter().enumerate() {
+            *self
+                .app
+                .world_mut()
+                .get_mut::<Transform>(self.camera)
+                .expect("it") = Transform::from_translation(from).looking_at(to, Vec3::Y);
+            let one = out().join(format!("one-{name}"));
+            shoot(
+                &mut self.app,
+                self.target.clone(),
+                one.to_str().expect("a path"),
+            );
             let file = std::io::BufReader::new(std::fs::File::open(&one).expect("drawn"));
             let mut png = png::Decoder::new(file).read_info().expect("a png");
             let mut buf = vec![0; png.output_buffer_size().expect("small")];
@@ -939,6 +955,26 @@ fn pictures_of_the_yard() {
             std::fs::remove_file(one).expect("gone");
         }
         all.save(&out().join(name));
+    }
+}
+
+/// The yard of every bench and piece as the eye sees it, each sheet made of
+/// one picture a piece.
+#[test]
+#[ignore = "draws with the GPU to $YARD_OUT"]
+fn pictures_of_the_yard() {
+    use crate::render::yard::{MACHINES, Yard, Z, bench_at};
+    use sim::{Furniture, WorkshopKind};
+    let yard = Yard::new();
+    let grid = Grid::build(&yard.map, |z| yard.decor(z));
+    let mut stage = Stage::new(&grid);
+    let mut sheet = |name: &str, across: usize, views: Vec<(Vec2, Vec2, f32)>| {
+        let foot = Z as f32 * LEVEL;
+        let views = views.into_iter().map(|(from, to, high)| {
+            let eye = Vec3::new(from.x, foot + 0.85, from.y);
+            (eye, Vec3::new(to.x, foot + high, to.y))
+        });
+        stage.sheet(name, across, views.collect());
     };
     let benches = WorkshopKind::ALL.iter().enumerate();
     sheet(
@@ -982,4 +1018,67 @@ fn pictures_of_the_yard() {
             })
             .collect(),
     );
+}
+
+/// A hut, a balcony, bridges, a stairwell and a ramp from outside, from
+/// under and from within.
+#[test]
+#[ignore = "draws with the GPU to $YARD_OUT"]
+fn pictures_of_floor_edges() {
+    let (map, decor) = super::slab_tests::fort();
+    let grid = Grid::build(&map, |z| decor[z as usize].clone());
+    let mut stage = Stage::new(&grid);
+    // Across, down and how high over the ground.
+    let at = |(x, y, up): (f32, f32, f32)| {
+        Vec3::new(x, super::slab_tests::GROUND as f32 * LEVEL + up, y)
+    };
+    for (name, views) in [
+        (
+            "hut.png",
+            [
+                ((8.5, 11.5, 0.85), (5.0, 7.0, 0.8)),
+                ((5.5, 10.2, 0.85), (5.5, 7.0, 1.0)),
+                ((4.6, 4.6, 0.85), (5.6, 8.0, 0.9)),
+                ((9.5, 11.0, 2.6), (5.0, 6.0, 0.9)),
+            ],
+        ),
+        (
+            "balcony.png",
+            [
+                ((18.5, 12.5, 0.85), (15.0, 8.5, 1.3)),
+                ((15.0, 11.5, 0.85), (15.0, 8.0, 1.4)),
+                ((14.5, 7.5, 2.1), (16.0, 11.5, 1.0)),
+                ((11.0, 9.0, 1.15), (16.0, 9.0, 1.2)),
+            ],
+        ),
+        (
+            "bridge.png",
+            [
+                ((14.5, 13.5, 0.85), (10.5, 15.5, -0.2)),
+                ((14.5, 15.5, -0.1), (11.0, 15.5, -0.2)),
+                ((23.5, 13.3, 0.85), (20.5, 15.5, -0.2)),
+                ((20.5, 12.5, 0.85), (20.5, 16.0, 0.0)),
+            ],
+        ),
+        (
+            "stairwell.png",
+            [
+                ((27.8, 9.5, 0.85), (24.5, 5.5, 1.2)),
+                ((24.5, 7.8, 0.85), (24.5, 5.2, 1.5)),
+                ((22.5, 7.5, 2.1), (24.5, 5.0, 1.3)),
+                ((24.5, 8.5, 0.5), (24.5, 4.5, 1.25)),
+            ],
+        ),
+        (
+            "ramp.png",
+            [
+                ((31.5, 29.5, 0.85), (28.0, 25.0, 1.0)),
+                ((28.5, 29.0, 0.85), (28.5, 25.5, 1.0)),
+                ((29.3, 23.2, 0.85), (28.4, 27.0, 0.6)),
+                ((25.0, 28.0, 0.85), (28.5, 25.5, 1.0)),
+            ],
+        ),
+    ] {
+        stage.sheet(name, 2, views.map(|(a, b)| (at(a), at(b))).to_vec());
+    }
 }

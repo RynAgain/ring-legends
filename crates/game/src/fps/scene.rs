@@ -6,6 +6,9 @@ use sim::{CHUNK, Map, MaterialId, Pos, Shape};
 
 /// Height of one level in tiles, so a corridor is not a crawl space.
 pub const LEVEL: f32 = 1.25;
+/// How thick a floor is, all of it below the height walked at: one tread of
+/// a stair's eight, so the last of them is the landing itself.
+pub const SLAB: f32 = LEVEL / 8.0;
 /// How high over its bed the top of a full tile of flowing water is.
 pub const BRIM: f32 = LEVEL * 0.8;
 /// How high over its tile's floor a lake lies: level with the shore, but
@@ -22,6 +25,13 @@ pub enum Kind {
     Stair,
     Ramp,
     Liquid,
+}
+
+impl Kind {
+    /// Stands on a floor [`SLAB`] thick.
+    pub fn floored(self) -> bool {
+        matches!(self, Kind::Floor | Kind::Stair | Kind::Ramp | Kind::Liquid)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
