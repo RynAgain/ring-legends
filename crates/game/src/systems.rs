@@ -891,6 +891,11 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
         world.zones().iter().map(|(_, z)| (z.area, z.kind)),
         z,
     );
+    let engines = world.engines().iter().filter_map(|(&p, e)| {
+        let piece = *world.furniture().get(&p)?;
+        Some((p, piece, e.facing))
+    });
+    render::lay_facings(map, &mut marks, engines, z);
     render::lay_made(
         map,
         &mut marks,

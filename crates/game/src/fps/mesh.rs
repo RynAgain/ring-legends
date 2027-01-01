@@ -3,6 +3,7 @@
 
 use super::atlas::{Atlas, Over, Tex, uv};
 use super::scene::{Cell, Grid, Kind, LEVEL};
+use crate::render::shapes::{Cube, Part, Stuff, UNIT};
 use crate::render::{Decor, TreeLook, trunk_half};
 use bevy::math::Vec3;
 use sim::{CHUNK, Furniture, MaterialId, MechKind, Pos, TreePart, material};
@@ -65,6 +66,8 @@ struct Builder<'a> {
 const ROOFED: f32 = 0.55;
 /// How far plans are drawn off what they lie on.
 const LIFT: f32 = 0.02;
+/// How high in units a thing must hang for its underside to show.
+const EYE_LOW: f32 = 18.0;
 /// Plans are as easy to read at night and under a roof.
 const PLAIN: [f32; 4] = [1.0; 4];
 
@@ -204,6 +207,71 @@ impl Builder<'_> {
         self.quad(layer, top, lid, tint);
     }
 
+    /// What of a piece of furniture stands on `p`, which is its `part`.
+    fn shape(&mut self, p: Pos, part: Part, made: MaterialId) {
+        for cube in part.cubes().unwrap_or_default() {
+            self.cube(p, part, cube, made);
+        }
+    }
+
+    fn cube(&mut self, p: Pos, part: Part, cube: Cube, made: MaterialId) {
+        let (west, north) = part.corner();
+        let (from, to) = ([west, north, 0.0], [west + UNIT, north + UNIT, UNIT]);
+        let a = [0, 1, 2].map(|k| cube.lo[k].max(from[k]));
+        let b = [0, 1, 2].map(|k| cube.hi[k].min(to[k]));
+        if (0..3).any(|k| a[k] >= b[k]) {
+            return;
+        }
+        let (mut layer, mut tint) = self.light(p, 1.0);
+        if cube.stuff.glows() {
+            (layer, tint) = (Layer::Indoor, [1.25, 1.2, 1.1, 1.0]);
+        }
+        let at = |[x, y, h]: [f32; 3]| {
+            [
+                p.x as f32 + (x - west) / UNIT,
+                (p.z as f32 + h / UNIT) * LEVEL,
+                p.y as f32 + (y - north) / UNIT,
+            ]
+        };
+        // Each side from its left end to its right as seen from outside,
+        // but for those where the box goes on in the next tile.
+        let sides = [
+            ([b[0], a[1]], [a[0], a[1]], 0.72, 1, a[1] == cube.lo[1]),
+            ([b[0], b[1]], [b[0], a[1]], 0.64, 0, b[0] == cube.hi[0]),
+            ([a[0], b[1]], [b[0], b[1]], 0.82, 1, b[1] == cube.hi[1]),
+            ([a[0], a[1]], [a[0], b[1]], 0.7, 0, a[0] == cube.lo[0]),
+        ];
+        let sides = sides.into_iter().filter(|s| s.4).map(|(l, r, s, axis, _)| {
+            let up = |[x, y]: [f32; 2], h: f32| [x, y, h];
+            let corners = [up(l, b[2]), up(r, b[2]), up(r, a[2]), up(l, a[2])];
+            let foot = if a[2] <= 1.0 { s * 0.75 } else { s };
+            (axis, corners, [s, s, foot, foot])
+        });
+        let lid = [[a[0], a[1]], [b[0], a[1]], [b[0], b[1]], [a[0], b[1]]];
+        let lid = (2, lid.map(|[x, y]| [x, y, b[2]]), [1.0; 4]);
+        // The eye only sees under what hangs about as high as itself.
+        let under = [[b[0], a[1]], [a[0], a[1]], [a[0], b[1]], [b[0], b[1]]];
+        let under = (2, under.map(|[x, y]| [x, y, a[2]]), [0.5; 4]);
+        let under = (a[2] >= EYE_LOW).then_some(under);
+        for (axis, corners, shades) in sides.chain([lid]).chain(under) {
+            let spots = corners.map(|c| cube.texel(axis, c));
+            let cell = |uv: fn(&(Stuff, f32, f32)) -> f32| {
+                let low = spots.iter().map(uv).fold(f32::MAX, f32::min);
+                (low / UNIT).floor() * UNIT
+            };
+            let (u0, v0) = (cell(|s| s.1), cell(|s| s.2));
+            let stuff = spots[0].0;
+            let dye = if stuff.dyed() { made } else { material::WOOD };
+            let mut face = [([0.0; 3], [0.0; 2], 1.0); 4];
+            for (i, out) in face.iter_mut().enumerate() {
+                let (_, u, v) = spots[i];
+                let shade = if stuff.glows() { 1.0 } else { shades[i] };
+                *out = (at(corners[i]), [(u - u0) / UNIT, (v - v0) / UNIT], shade);
+            }
+            self.quad(layer, Tex::Stuff(stuff, dye), face, tint);
+        }
+    }
+
     /// Two upright pictures crossed in the middle of `p`, seen both ways.
     fn crossed(&mut self, p: Pos, width: f32, low: f32, high: f32, tex: Tex) {
         let (layer, tint) = self.light(p, 1.0);
@@ -253,10 +321,10 @@ impl Builder<'_> {
         }
     }
 
-    fn card(&mut self, p: Pos, size: f32, tex: Tex) {
+    fn card(&mut self, p: Pos, up: f32, size: f32, tex: Tex) {
         let slot = self.atlas.slot(tex);
         let (layer, _) = self.light(p, 1.0);
-        let at = [p.x as f32 + 0.5, p.z as f32 * LEVEL, p.y as f32 + 0.5];
+        let at = [p.x as f32 + 0.5, p.z as f32 * LEVEL + up, p.y as f32 + 0.5];
         self.out.cards.push(Card {
             at,
             size,
@@ -446,10 +514,16 @@ impl Builder<'_> {
     fn plans(&mut self, p: Pos, things: Decor) {
         let floor = p.z as f32 * LEVEL + LIFT;
         let mark = things.mark.map(Over::Mark);
-        let top = things.piece.map_or(0.0, |piece| measure(piece).1);
+        let top = match (things.part, things.piece) {
+            (Some(part), _) => part.height() / UNIT * LEVEL,
+            (None, Some(piece)) => measure(piece).1,
+            _ => 0.0,
+        };
+        let site = things.plan.map(Over::Plan);
+        let site = site.or(things.site.map(Over::Site));
         let plans = [
             (mark, Layer::Liquid, floor + top),
-            (things.site.map(Over::Site), Layer::Liquid, floor),
+            (site, Layer::Liquid, floor),
             (
                 things.stockpile.then_some(Over::Stockpile),
                 Layer::Areas,
@@ -469,7 +543,9 @@ impl Builder<'_> {
 
     fn things(&mut self, p: Pos, cell: Cell) {
         let things = cell.things;
-        if let Some(piece) = things.piece {
+        if let Some(part) = things.part {
+            self.shape(p, part, things.made);
+        } else if let Some(piece) = things.piece {
             let (inset, height) = measure(piece);
             let wood = Tex::Wall(material::WOOD, 0);
             self.boxed(p, inset, height, Tex::Floor(material::WOOD), wood);
@@ -496,11 +572,12 @@ impl Builder<'_> {
         if let Some(plant) = things.plant {
             self.crossed(p, 0.7, 0.0, 0.7, Tex::Plant(plant));
         }
+        let up = things.part.map_or(0.0, |part| part.rest() / UNIT * LEVEL);
         if let Some(goods) = things.goods {
-            self.card(p, 0.7, Tex::Goods(goods));
+            self.card(p, up, 0.7, Tex::Goods(goods));
         }
         if let Some(item) = things.item {
-            self.card(p, 0.6, Tex::Item(item));
+            self.card(p, up, 0.6, Tex::Item(item));
         }
     }
 }
@@ -532,7 +609,6 @@ fn measure(piece: Furniture) -> (f32, f32) {
         Furniture::Chair => (0.3, 0.4),
         Furniture::Table => (0.1, 0.5),
         Furniture::Bookcase => (0.06, 1.05),
-        Furniture::Workshop(_) | Furniture::Annex => (0.02, 0.55),
         Furniture::Axle | Furniture::Gear | Furniture::Belt(_) | Furniture::Track => (0.05, 0.08),
         _ => (0.15, 0.6),
     }
@@ -651,5 +727,31 @@ mod tests {
         };
         let seen: BTreeSet<_> = (0..TREE_FORMS).map(bark).collect();
         assert_eq!(seen.len(), usize::from(TREE_FORMS));
+    }
+
+    #[test]
+    fn each_tile_of_a_bench_stands_on_it_and_reaches_no_further() {
+        let grid = Grid::new(&sim::Map::new(1, 1, 1, Default::default()));
+        let mut atlas = Atlas::default();
+        let whole = |kind| Part::of(Furniture::Workshop(kind), Pos::new(8, 8, 2));
+        for (p, part) in sim::WorkshopKind::ALL.into_iter().flat_map(whole) {
+            let mut b = Builder {
+                grid: &grid,
+                atlas: &mut atlas,
+                out: ChunkMesh::default(),
+            };
+            b.shape(p, part, material::OAK);
+            let all = b.out.layers.iter().flat_map(|q| &q.positions);
+            let mut top = 0.0f32;
+            for &[x, h, y] in all {
+                let (x, y) = (x - p.x as f32, y - p.y as f32);
+                let h = h - p.z as f32 * LEVEL;
+                assert!((-1e-4..=1.0001).contains(&x), "{part:?} at {x}");
+                assert!((-1e-4..=1.0001).contains(&y), "{part:?} at {y}");
+                assert!((-1e-4..LEVEL).contains(&h), "{part:?} at {h}");
+                top = top.max(h);
+            }
+            assert!(top > 0.0, "{part:?} is not there");
+        }
     }
 }

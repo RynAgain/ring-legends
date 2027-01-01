@@ -1,6 +1,7 @@
 //! One picture holding every texture the fort needs, painted by the same
 //! art as the fort view.
 
+use crate::render::shapes::{Part, Stuff};
 use crate::render::{
     Art, Decor, Goods, ItemLook, Mark, MechLook, PlantLook, PlotLook, Rgb, TreeLook, trunk_side,
 };
@@ -30,6 +31,8 @@ pub enum Tex {
     Magma,
     /// The shape of a thing alone, clear around it.
     Piece(Furniture),
+    /// A part of a piece with a shape of its own.
+    Stuff(Stuff, MaterialId),
     /// Laid thinly over what is there.
     Over(Over),
     Tree(TreeLook),
@@ -47,6 +50,7 @@ pub enum Tex {
 pub enum Over {
     Mark(Mark),
     Site(Piece),
+    Plan(Part),
     Stockpile,
     Gather,
     Zone(ZoneKind),
@@ -245,6 +249,11 @@ fn paint(art: &dyn Art, tex: Tex) -> Vec<[u8; 4]> {
             piece: Some(piece),
             ..none
         }),
+        Tex::Stuff(stuff, made) => opaque(
+            (0..PX * PX)
+                .map(|i| stuff.pixel(made, (i % PX) as i32, (i / PX) as i32))
+                .collect(),
+        ),
         Tex::Over(over) => lifted(
             art,
             match over {
@@ -254,6 +263,10 @@ fn paint(art: &dyn Art, tex: Tex) -> Vec<[u8; 4]> {
                 },
                 Over::Site(site) => Decor {
                     site: Some(site),
+                    ..none
+                },
+                Over::Plan(part) => Decor {
+                    plan: Some(part),
                     ..none
                 },
                 Over::Stockpile => Decor {

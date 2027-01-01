@@ -13,9 +13,12 @@ mod item_art;
 mod pixel;
 #[cfg(test)]
 mod preview;
+pub(crate) mod shapes;
 #[cfg(test)]
 mod showcase;
 mod wood;
+#[cfg(test)]
+pub(crate) mod yard;
 
 pub use baked::Baked;
 pub use creature_frames::{
@@ -26,6 +29,7 @@ pub(crate) use pixel::{trunk_half, trunk_side};
 /// Side of a great beast's drawing.
 pub const BEAST_SIDE: usize = pixel::BIG;
 pub use pixel::{BED_GHOST, MonsterLook, dig_color, piece_color, zone_color};
+use shapes::Part;
 use sim::{
     CHUNK, CropKind, DigKind, Furniture, ItemKind, LifeStage, Map, MaterialId, Piece, Pos,
     Priority, Sex, Shape, Species, Tile, Weather, ZoneKind, material,
@@ -222,6 +226,9 @@ pub struct Decor {
     pub weather: Option<Weather>,
     pub goods: Option<Goods>,
     pub piece: Option<Furniture>,
+    /// Which tile of a bench or an engine stands here, and of one planned.
+    pub part: Option<Part>,
+    pub plan: Option<Part>,
     /// What the furniture or door here is made of.
     pub made: MaterialId,
     /// A piece still to be built.
@@ -574,9 +581,41 @@ pub fn lay_rooms(
     }
     for (p, piece) in pieces.filter(|(p, _)| p.z == z) {
         decor[(p.y * sx + p.x) as usize].piece = Some(piece);
+        lay_parts(map, decor, Part::of(piece, p), false);
     }
     for (p, piece) in sites.filter(|(p, _)| p.z == z) {
         decor[(p.y * sx + p.x) as usize].site = Some(piece);
+        if let Piece::Furniture(f) = piece {
+            lay_parts(map, decor, Part::of(f, p), true);
+        }
+    }
+}
+
+/// Lays each part of a piece on its own tile, which is how a tile beside a
+/// workshop's own knows what stands on it.
+fn lay_parts(
+    map: &Map,
+    decor: &mut [Decor],
+    parts: impl Iterator<Item = (Pos, Part)>,
+    planned: bool,
+) {
+    let sx = map.size().0;
+    for (p, part) in parts.filter(|&(p, part)| part.drawn() && map.get(p).is_some()) {
+        let d = &mut decor[(p.y * sx + p.x) as usize];
+        *(if planned { &mut d.plan } else { &mut d.part }) = Some(part);
+    }
+}
+
+/// Turns the engines on level `z`, laid by [`lay_rooms`], the way they aim.
+pub fn lay_facings(
+    map: &Map,
+    decor: &mut [Decor],
+    engines: impl Iterator<Item = (Pos, Furniture, u8)>,
+    z: i32,
+) {
+    for (p, piece, facing) in engines.filter(|(p, ..)| p.z == z) {
+        let parts = Part::of(piece, p).map(|(q, part)| (q, Part { facing, ..part }));
+        lay_parts(map, decor, parts, false);
     }
 }
 

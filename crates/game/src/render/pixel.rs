@@ -6,7 +6,7 @@ use super::{Goods, MechLook, PlotLook, Rgb, TreeLook};
 use sim::TreePart;
 use sim::{
     BeastKind, CropKind, DigKind, Furniture, MaterialId, MechKind, MonsterBreed, Piece, Species,
-    WorkshopKind, ZoneKind, material,
+    ZoneKind, material,
 };
 
 /// Pixels per tile edge.
@@ -229,73 +229,6 @@ fn bed_pixel(px: i32, py: i32) -> Option<Rgb> {
     })
 }
 
-/// A workbench of planks with a mark for what it makes in the middle.
-fn bench_pixel(kind: WorkshopKind, px: i32, py: i32) -> Option<Rgb> {
-    if !(4..=27).contains(&px) || !(8..=23).contains(&py) {
-        return None;
-    }
-    let mark = match kind {
-        WorkshopKind::Stonecutter => [176, 176, 186],
-        WorkshopKind::Smelter => [230, 120, 40],
-        WorkshopKind::Carpenter => [168, 118, 70],
-        WorkshopKind::Forge => [200, 60, 40],
-        WorkshopKind::Butcher => [178, 40, 48],
-        WorkshopKind::Smokehouse => [96, 88, 84],
-        WorkshopKind::Kitchen => [236, 160, 64],
-        WorkshopKind::Brewery => [150, 100, 40],
-        WorkshopKind::Mechanic => [150, 156, 170],
-        WorkshopKind::Loom => [214, 206, 232],
-        WorkshopKind::Tannery => [140, 92, 56],
-        WorkshopKind::Scriptorium => [236, 228, 200],
-        WorkshopKind::Quern => [196, 184, 150],
-        WorkshopKind::Millstone => [206, 200, 186],
-        WorkshopKind::Saw => [186, 140, 84],
-        WorkshopKind::TripHammer => [150, 60, 40],
-    };
-    let in_mark = (12..=19).contains(&px) && (12..=19).contains(&py);
-    Some(if px == 4 || px == 27 || py == 8 || py == 23 {
-        BENCH_FRAME
-    } else if in_mark && (px == 12 || px == 19 || py == 12 || py == 19) {
-        scale(mark, 0.62)
-    } else if in_mark && py == 13 {
-        scale(mark, 1.2)
-    } else if in_mark {
-        mark
-    } else if py == 13 || py == 18 {
-        scale(BENCH_TOP, 0.84)
-    } else if py == 22 {
-        scale(BENCH_TOP, 0.7)
-    } else {
-        BENCH_TOP
-    })
-}
-
-/// A ballista, drawn on the middle tile of its 3x3 footprint: a long
-/// stock down the middle, a bow across the front and a bolt laid on it,
-/// over the platform tiles around it.
-fn ballista_pixel(px: i32, py: i32) -> Option<Rgb> {
-    if !(1..=30).contains(&px) || !(1..=30).contains(&py) {
-        return None;
-    }
-    let stock = (14..=17).contains(&px) && (6..=28).contains(&py);
-    let bow = (3..=28).contains(&px) && (7..=9).contains(&py);
-    let string = (4..=27).contains(&px) && py == 11 && !(14..=17).contains(&px);
-    let bolt = (15..=16).contains(&px) && (2..=20).contains(&py);
-    Some(if bolt {
-        scale(BENCH_TOP, 1.3)
-    } else if stock {
-        BENCH_FRAME
-    } else if bow {
-        scale(BENCH_FRAME, 0.8)
-    } else if string {
-        scale(BENCH_TOP, 0.7)
-    } else if px == 1 || px == 30 || py == 1 || py == 30 {
-        scale(BENCH_FRAME, 0.7)
-    } else {
-        scale(BENCH_TOP, 0.9)
-    })
-}
-
 /// A chair at three quarters: a slatted back, the seat, and legs below.
 fn chair_pixel(px: i32, py: i32) -> Option<Rgb> {
     if !(9..=22).contains(&px) || !(5..=27).contains(&py) {
@@ -343,7 +276,7 @@ fn table_pixel(px: i32, py: i32) -> Option<Rgb> {
 pub(super) fn piece_pixel(piece: Furniture, px: i32, py: i32) -> Option<Rgb> {
     match piece {
         Furniture::Bed => bed_pixel(px, py),
-        Furniture::Workshop(kind) => bench_pixel(kind, px, py),
+        Furniture::Workshop(_) | Furniture::Ballista => None,
         Furniture::Chair => chair_pixel(px, py),
         Furniture::Table => table_pixel(px, py),
         Furniture::Well => well_pixel(px, py),
@@ -355,7 +288,6 @@ pub(super) fn piece_pixel(piece: Furniture, px: i32, py: i32) -> Option<Rgb> {
         | Furniture::ArmorStand
         | Furniture::ArcheryTarget
         | Furniture::Catapult => table_pixel(px, py),
-        Furniture::Ballista => ballista_pixel(px, py),
         Furniture::Axle
         | Furniture::Gear
         | Furniture::WaterWheel
@@ -3380,7 +3312,7 @@ mod tests {
         let (sx, sy, _) = map.size();
         let draw = |pieces: &[Pos], sites: &[Pos], zones: &[(sim::Area, ZoneKind)]| {
             let mut decor = designations(&map, std::iter::empty(), 8);
-            let shop = Furniture::Workshop(WorkshopKind::Smelter);
+            let shop = Furniture::Workshop(sim::WorkshopKind::Smelter);
             lay_rooms(
                 &map,
                 &mut decor,
@@ -3433,9 +3365,13 @@ mod tests {
             pixel(&map, &plain, 4, 4, 6, 12)
         );
         assert_ne!(pixel(&map, &zoned, 4, 4, 12, 8), BED_PILLOW);
-        assert_eq!(pixel(&map, &zoned, 6, 1, 4, 16), BENCH_FRAME);
-        assert_eq!(pixel(&map, &zoned, 6, 1, 8, 16), BENCH_TOP);
-        assert_eq!(pixel(&map, &zoned, 6, 1, 15, 15), [230, 120, 40]);
+        for (x, y) in [(5, 0), (6, 1), (7, 2)] {
+            assert_ne!(
+                pixel(&map, &zoned, x, y, 15, 24),
+                pixel(&map, &plain, x, y, 15, 24),
+                "the smelter stands on ({x}, {y})"
+            );
+        }
         assert_ne!(
             pixel(&map, &zoned, 1, 5, 2, 6),
             pixel(&map, &plain, 1, 5, 2, 6)

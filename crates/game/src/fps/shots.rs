@@ -819,3 +819,150 @@ fn pictures_of_benches() {
         walk.picture(at, middle(bench), -0.7, &format!("makes-{kind:?}.png"));
     }
 }
+
+/// The yard of every bench and piece as the eye sees it, each sheet made of
+/// one picture a piece.
+#[test]
+#[ignore = "draws with the GPU to $YARD_OUT"]
+fn pictures_of_the_yard() {
+    use crate::render::yard::{MACHINES, Yard, Z, bench_at, out};
+    use sim::{Furniture, WorkshopKind};
+    const SIZE: (u32, u32) = (480, 300);
+    let (yard, art) = (Yard::new(), crate::render::Baked::new());
+    let grid = Grid::build(&yard.map, |z| yard.decor(z));
+    let mut atlas = Atlas::default();
+    let mut app = headless();
+    let (sx, sy, sz) = yard.map.size();
+    let mut quads = Vec::new();
+    for cz in 0..sz / 16 {
+        for (cx, cy) in (0..sx / 16).flat_map(|x| (0..sy / 16).map(move |y| (x, y))) {
+            quads.extend(mesh::build(&grid, &mut atlas, (cx, cy, cz)).layers);
+        }
+    }
+    println!("{} atlas slots", atlas.len());
+    let mut rgba = vec![0u8; super::atlas::SIDE * super::atlas::SIDE * 4];
+    for slot in 0..atlas.len() {
+        atlas.paint(&art, slot, &mut rgba);
+    }
+    let size = bevy::render::render_resource::Extent3d {
+        width: super::atlas::SIDE as u32,
+        height: super::atlas::SIDE as u32,
+        depth_or_array_layers: 1,
+    };
+    let world = app.world_mut();
+    let mut picture = Image::new(
+        size,
+        bevy::render::render_resource::TextureDimension::D2,
+        rgba,
+        bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+        bevy::asset::RenderAssetUsages::default(),
+    );
+    picture.sampler = bevy::image::ImageSampler::nearest();
+    let picture = world.resource_mut::<Assets<Image>>().add(picture);
+    for (i, q) in quads.into_iter().enumerate() {
+        if q.positions.is_empty() || i % 4 == 3 {
+            continue;
+        }
+        let mesh = world.resource_mut::<Assets<Mesh>>().add(bevy_mesh(q));
+        let material = world
+            .resource_mut::<Assets<StandardMaterial>>()
+            .add(StandardMaterial {
+                base_color_texture: Some(picture.clone()),
+                unlit: true,
+                alpha_mode: if i % 4 < 2 {
+                    AlphaMode::Mask(0.5)
+                } else {
+                    AlphaMode::Blend
+                },
+                ..default()
+            });
+        world.spawn((Mesh3d(mesh), MeshMaterial3d(material)));
+    }
+    let target = world
+        .resource_mut::<Assets<Image>>()
+        .add(Image::new_target_texture(
+            SIZE.0,
+            SIZE.1,
+            bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+            None,
+        ));
+    let camera = world
+        .spawn((
+            Camera3d::default(),
+            Projection::Perspective(PerspectiveProjection {
+                fov: 70f32.to_radians(),
+                near: 0.05,
+                ..default()
+            }),
+            RenderTarget::Image(target.clone().into()),
+            Transform::default(),
+        ))
+        .id();
+    let mut sheet = |name: &str, across: usize, views: Vec<(Vec2, Vec2, f32)>| {
+        let (w, h) = (SIZE.0 as usize, SIZE.1 as usize);
+        let mut all =
+            crate::render::iso::dump::Image::new(w * across, h * views.len().div_ceil(across));
+        for (i, (from, to, high)) in views.into_iter().enumerate() {
+            let foot = Z as f32 * LEVEL;
+            *app.world_mut().get_mut::<Transform>(camera).expect("it") =
+                Transform::from_xyz(from.x, foot + 0.85, from.y)
+                    .looking_at(Vec3::new(to.x, foot + high, to.y), Vec3::Y);
+            let one = out().join("one.png");
+            shoot(&mut app, target.clone(), one.to_str().expect("a path"));
+            let file = std::io::BufReader::new(std::fs::File::open(&one).expect("drawn"));
+            let mut png = png::Decoder::new(file).read_info().expect("a png");
+            let mut buf = vec![0; png.output_buffer_size().expect("small")];
+            let info = png.next_frame(&mut buf).expect("a frame");
+            let n = info.color_type.samples();
+            for y in 0..h {
+                for x in 0..w {
+                    let (s, d) = (
+                        (y * w + x) * n,
+                        ((i / across * h + y) * w * across + i % across * w + x) * 4,
+                    );
+                    all.rgba[d..d + 3].copy_from_slice(&buf[s..s + 3]);
+                }
+            }
+            std::fs::remove_file(one).expect("gone");
+        }
+        all.save(&out().join(name));
+    };
+    let benches = WorkshopKind::ALL.iter().enumerate();
+    sheet(
+        "fps-benches.png",
+        4,
+        benches
+            .map(|(i, kind)| {
+                let bench = bench_at(i);
+                let low = Furniture::Workshop(*kind).footprint(bench);
+                let front = low.iter().map(|p| p.y).max().expect("tiles") - bench.y;
+                let m = middle(bench);
+                (m + Vec2::new(0.9, front as f32 + 1.45), m, 0.3)
+            })
+            .collect(),
+    );
+    sheet(
+        "fps-hall.png",
+        2,
+        [
+            ((32.3, 11.3), (26.0, 4.5), 0.2),
+            ((23.5, 8.5), (29.0, 5.0), 0.3),
+            ((24.5, 4.5), (24.5, 2.0), 0.3),
+            ((28.5, 14.8), (28.5, 11.0), 0.6),
+            ((27.5, 26.5), (25.5, 23.5), 0.3),
+            ((38.5, 6.0), (38.5, 3.0), 0.1),
+        ]
+        .map(|(a, b, h)| (Vec2::from(a), Vec2::from(b), h))
+        .to_vec(),
+    );
+    sheet(
+        "fps-machines.png",
+        6,
+        (0..MACHINES.len() as i32)
+            .map(|i| {
+                let m = middle(Pos::new(23 + 2 * (i % 8), 15 + 2 * (i / 8), Z));
+                (m + Vec2::new(0.45, 1.2), m, 0.3)
+            })
+            .collect(),
+    );
+}

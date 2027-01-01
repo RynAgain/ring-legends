@@ -12,6 +12,7 @@ use super::pixel::{
     noise, piece_frame, piece_pixel, plot_pixel, scale, shade_leaf, tree_pixel, tree_shadow,
     zone_color,
 };
+use super::shapes::{Dot, Part, from_above};
 use super::wood;
 use super::{
     Around, Art, CitizenLook, Decor, Ghost, Goods, ItemLook, Mark, MechLook, MonsterLook,
@@ -61,6 +62,8 @@ enum Layer {
     Plant(PlantLook),
     Tree(TreeLook),
     Piece(Furniture, MaterialId),
+    Part(Part, MaterialId),
+    Plan(Part),
     Cart,
     Site(Piece),
     Goods(Goods),
@@ -272,9 +275,12 @@ impl Art for Baked {
             decor.plot.map(Layer::Plot),
             decor.plant.map(Layer::Plant),
             decor.tree.map(Layer::Tree),
-            decor.piece.map(|f| Layer::Piece(f, decor.made)),
+            match (decor.part, decor.piece) {
+                (Some(part), _) => Some(Layer::Part(part, decor.made)),
+                (None, piece) => piece.map(|f| Layer::Piece(f, decor.made)),
+            },
             decor.cart.then_some(Layer::Cart),
-            decor.site.map(Layer::Site),
+            decor.plan.map(Layer::Plan).or(decor.site.map(Layer::Site)),
             decor.goods.map(Layer::Goods),
             decor.mech.map(|m| Layer::Mech(m, decor.made)),
             decor.gore.then_some(Layer::Gore),
@@ -364,6 +370,19 @@ fn overlay(at: impl Fn(i32, i32) -> Option<(Rgb, u8)>) -> Overlay {
     out
 }
 
+/// An overlay from what `part` shows from above.
+fn shape(
+    part: Part,
+    made: MaterialId,
+    look: impl Fn(i32, i32, Dot) -> Option<(Rgb, u8)>,
+) -> Overlay {
+    let dots = from_above(part, made).unwrap_or_default();
+    overlay(|x, y| {
+        let dot = *dots.get((y * PX + x) as usize)?;
+        look(x, y, dot?)
+    })
+}
+
 /// Falling rain as slanting streaks and snow as flecks, spread so no two
 /// neighbouring tiles repeat the same line.
 fn sky_pixel(weather: Weather, x: i32, y: i32) -> Option<(Rgb, u8)> {
@@ -412,6 +431,11 @@ fn bake_layer(layer: Layer) -> Overlay {
         }),
         Layer::Piece(piece, made) => overlay(|dx, dy| {
             piece_pixel(piece, dx, dy).map(|c| (wood::furnish(c, made, dx, dy), 255))
+        }),
+        Layer::Part(part, made) => shape(part, made, |_, _, dot| Some((dot.c, 255))),
+        Layer::Plan(part) => shape(part, material::WOOD, |dx, dy, dot| {
+            let frame = piece_frame(part.whole);
+            (dot.edge && (dx + dy) % 6 < 3).then_some((frame, 179))
         }),
         Layer::Site(Piece::Furniture(f)) => overlay(|dx, dy| {
             let frame = piece_frame(f);

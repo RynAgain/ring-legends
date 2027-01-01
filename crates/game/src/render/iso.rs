@@ -6,8 +6,11 @@
 //! and the creatures walk between them.
 
 use super::pixel::{shade_leaf, tree_pixel};
-use super::{Art, CHUNK, Decor, Rgb, TREE_FORMS};
+use super::shapes::{Dot, Part, from_corner};
+use super::{Art, CHUNK, Decor, Rgb, TREE_FORMS, dig_color};
 use sim::{Map, MaterialId, Pos, Shape, material};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 /// Diamond width and height of one tile, and pixels one level rises.
 pub const W: i32 = 64;
@@ -201,6 +204,11 @@ const CLEAR: Texel = Texel {
 
 /// Rows of a block's image: the tile's diamond and the tallest block.
 const STAMP_H: i32 = H + Z;
+/// The row of a shape's image where the middle of its tile's floor is.
+const FOOT: i32 = STAMP_H - H / 2 - 1;
+
+/// A tile's pixels, shared by every tile that looks like it.
+type Picture = Arc<Vec<u8>>;
 
 /// The shapes of blocks as pixel maps over the art, which differ per
 /// quarter turn and art size only; each is `W` by `STAMP_H`.
@@ -212,6 +220,8 @@ pub struct Stamps {
     floor: Vec<Texel>,
     /// Ramps climbing toward +x, -x, +y and -y of the turned view.
     wedge: [Vec<Texel>; 4],
+    /// Furniture drawn so far, by what it is made of.
+    shapes: Mutex<HashMap<(Part, MaterialId), Picture>>,
 }
 
 impl Stamps {
@@ -224,7 +234,27 @@ impl Stamps {
             stair: block_stamp(rot, px, Z / 2, true),
             floor: block_stamp(rot, px, LIP, false),
             wedge: wedge_up.map(|up| wedge_stamp(rot, px, up)),
+            shapes: Mutex::default(),
         }
+    }
+
+    /// `part` standing up, `W` by [`STAMP_H`] pixels.
+    fn shape(&self, part: Part, made: MaterialId) -> Picture {
+        let mut shapes = self.shapes.lock().expect("shape cache");
+        let draw = || {
+            let dots = from_corner(part, made, self.rot, (W, STAMP_H), FOOT);
+            let rgba = |dot| match dot {
+                Some(Dot { c: [r, g, b], .. }) => [r, g, b, 255],
+                None => [0; 4],
+            };
+            Arc::new(
+                dots.unwrap_or_default()
+                    .into_iter()
+                    .flat_map(rgba)
+                    .collect(),
+            )
+        };
+        shapes.entry((part, made)).or_insert_with(draw).clone()
     }
 
     pub fn matches(&self, rot: u8, px: i32) -> bool {
@@ -350,6 +380,8 @@ pub enum Kind {
     Block,
     /// A tree or plant cut out of the tile's art, standing on the tile.
     Standing,
+    /// One tile of a piece of furniture, as large as a block.
+    Shape,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -428,6 +460,10 @@ impl Layer {
                 (x, y + (Z / 2) as f32 - cut as f32 / 2.0)
             }
             Kind::Standing => standing_centre(frame, tile, piece.feet, self.px),
+            Kind::Shape => {
+                let (x, y) = frame.screen(tile, piece.feet as f32);
+                (x, y + (FOOT - STAMP_H / 2) as f32)
+            }
         }
     }
 
@@ -437,6 +473,8 @@ impl Layer {
         match piece.kind {
             Kind::Block => frame.block_depth(turned, piece.at.z, levels),
             Kind::Standing => frame.standing_depth(turned, piece.at.z, levels),
+            // Behind what lies on it.
+            Kind::Shape => frame.standing_depth(turned, piece.at.z, levels) - 0.02,
         }
     }
 
@@ -462,8 +500,16 @@ pub fn tree_place(frame: Frame, p: Pos, px: i32, levels: i32) -> (f32, f32, f32)
     (x, y, frame.layer(depth, levels))
 }
 
-/// A tile to bake: its piece, bare art, standing art, shape and ramp climb.
-type Cell = (Piece, Vec<Rgb>, Option<Vec<u8>>, Shape, Option<(i32, i32)>);
+/// A tile to bake: its piece, bare art, standing art, shape, ramp climb and
+/// furniture.
+type Cell = (
+    Piece,
+    Vec<Rgb>,
+    Option<Vec<u8>>,
+    Shape,
+    Option<(i32, i32)>,
+    Option<Vec<u8>>,
+);
 
 /// Bakes level `z` of chunk `chunk` for a view cut at `view`. `decor` is
 /// that level's, as the top-down view draws it.
@@ -486,7 +532,12 @@ pub fn bake_layer(
             let (x, y) = (chunk.0 * CHUNK + lx, chunk.1 * CHUNK + ly);
             let p = Pos::new(x, y, z);
             let shape = map.get(p).map_or(Shape::Open, |t| t.shape());
-            let d = decor[(y * sx + x) as usize];
+            let all = decor[(y * sx + x) as usize];
+            let d = Decor {
+                part: None,
+                piece: all.piece.filter(|_| all.part.is_none()),
+                ..all
+            };
             let stands =
                 d.tree.is_some() || d.plant.is_some() || d.item.is_some() || d.goods.is_some();
             if shape == Shape::Open && !stands {
@@ -532,17 +583,32 @@ pub fn bake_layer(
                 slot: 0,
                 feet: feet(shape, z),
             };
+            let form = all.part.map(|part| {
+                let mut rgba = stamps.shape(part, d.made).to_vec();
+                if let Some(mark) = d.mark {
+                    let [r, g, b] = dig_color(mark.kind);
+                    for c in rgba.as_chunks_mut::<4>().0 {
+                        for (v, over) in c.iter_mut().zip([r, g, b]) {
+                            *v = ((u16::from(*v) + u16::from(over)) / 2) as u8;
+                        }
+                    }
+                }
+                rgba
+            });
             let mut face = bare.clone();
             if shape == Shape::Ramp {
                 clear_marks(&mut face);
             }
-            cells.push((piece, face, standing, shape, up));
+            cells.push((piece, face, standing, shape, up, form));
         }
     }
     let mut wanted: Vec<usize> = Vec::new();
     for c in &cells {
         if extent(c.3, z).is_some() {
             wanted.push(class_of(Some(block_rows(c.3, c.4.is_some()))));
+        }
+        if c.5.is_some() {
+            wanted.push(class_of(Some(STAMP_H)));
         }
         if c.2.is_some() {
             wanted.push(STANDING);
@@ -586,7 +652,7 @@ pub fn bake_layer(
         layer.rects.push(rect);
         rect
     };
-    for (piece, art_px, standing, shape, up) in cells {
+    for (piece, art_px, standing, shape, up, form) in cells {
         if extent(shape, z).is_some() {
             let slot = layer.pieces.len();
             let piece = Piece { slot, ..piece };
@@ -610,20 +676,29 @@ pub fn bake_layer(
             }
             layer.pieces.push(piece);
         }
-        if let Some(rgba) = standing {
+        let mut lay = |rgba: &[u8], kind, feet| {
             let slot = layer.pieces.len();
-            let piece = Piece {
-                slot,
-                kind: Kind::Standing,
-                ..piece
-            };
-            let (l, t, ..) = put(&mut layer, STANDING);
-            for sy in 0..px as usize {
+            let class = class_of((kind == Kind::Shape).then_some(STAMP_H));
+            let (l, t, wide, tall) = put(&mut layer, class);
+            let row = wide as usize * 4;
+            for sy in 0..tall as usize {
                 let o = ((t as usize + sy) * layer.w + l as usize) * 4;
-                let s = sy * px as usize * 4;
-                layer.rgba[o..o + px as usize * 4].copy_from_slice(&rgba[s..s + px as usize * 4]);
+                layer.rgba[o..o + row].copy_from_slice(&rgba[sy * row..(sy + 1) * row]);
             }
-            layer.pieces.push(piece);
+            layer.pieces.push(Piece {
+                slot,
+                kind,
+                feet,
+                ..piece
+            });
+        };
+        if let Some(rgba) = form {
+            lay(&rgba, Kind::Shape, piece.feet);
+        }
+        if let Some(rgba) = standing {
+            let part = decor[(piece.at.y * sx + piece.at.x) as usize].part;
+            let up = part.map_or(0, |part| part.rest() as i32);
+            lay(&rgba, Kind::Standing, piece.feet + up);
         }
     }
     layer
@@ -1208,7 +1283,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod dump {
+pub mod dump {
     use super::*;
     use crate::render::{Baked, PlantLook, TreeLook, lay_plants, lay_trees};
     const SKY: [u8; 3] = [150, 190, 214];
@@ -1227,7 +1302,7 @@ mod dump {
     }
 
     impl Image {
-        fn new(w: usize, h: usize) -> Image {
+        pub fn new(w: usize, h: usize) -> Image {
             let mut rgba = vec![255; w * h * 4];
             for i in 0..w * h {
                 let shade = 100 - (i / w) as u32 * 18 / h as u32;
@@ -1235,6 +1310,35 @@ mod dump {
                     .copy_from_slice(&SKY.map(|c| (u32::from(c) * shade / 100) as u8));
             }
             Image { w, h, rgba }
+        }
+
+        /// The `w` by `h` pixels from `(l, t)`.
+        pub fn cut(&self, l: usize, t: usize, w: usize, h: usize) -> Image {
+            let mut out = Image::new(w, h);
+            for y in 0..h {
+                let (s, d) = (((t + y) * self.w + l) * 4, y * w * 4);
+                out.rgba[d..d + w * 4].copy_from_slice(&self.rgba[s..s + w * 4]);
+            }
+            out
+        }
+
+        /// Copies the `w` by `h` pixels from `(l, t)` of `src` to `to`,
+        /// leaving out what is off its edge.
+        pub fn paste(
+            &mut self,
+            src: &Image,
+            (l, t): (i32, i32),
+            (w, h): (i32, i32),
+            to: (i32, i32),
+        ) {
+            for (x, y) in (0..w).flat_map(|x| (0..h).map(move |y| (x, y))) {
+                let (sx, sy) = (l + x, t + y);
+                if (0..src.w as i32).contains(&sx) && (0..src.h as i32).contains(&sy) {
+                    let s = (sy as usize * src.w + sx as usize) * 4;
+                    let d = ((to.1 + y) as usize * self.w + (to.0 + x) as usize) * 4;
+                    self.rgba[d..d + 4].copy_from_slice(&src.rgba[s..s + 4]);
+                }
+            }
         }
 
         pub fn zoomed(&self, k: usize) -> Image {
