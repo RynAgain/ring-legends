@@ -52,6 +52,8 @@ Keepers of The One (see 05) write often and unpredictably: rare arcane books, hi
 
 A building type with shelves, reading seats and an optional scriptorium. Library value (count x quality x rarity) attracts visiting scholars, who can bring books, trade copies or stay.
 
+Haulers carry loose books (on the ground, a bench, a stockpile or a library floor) to a bookcase in a Library zone with room, on any level they can reach. A bookcase holds 10, books on their way counted. With no library shelf free, a bookcase elsewhere takes them, then a stockpile, and they move on once a library shelf is free. A shelved book or one lying in a library never goes to a stockpile. A guild book left in a guildhall stays there.
+
 ## Readable text
 
 Opening a book shows prose rendered from its `contents` through templates, in the author's voice (dry chronicle, boastful saga, fearful rumour). Lost or drifted details appear as they were written, not as the truth.

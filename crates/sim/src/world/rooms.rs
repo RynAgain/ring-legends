@@ -380,8 +380,11 @@ impl World {
         self.drop_belt(at);
         self.drop_lift_or_cart(at);
         self.part_made.remove(&at);
-        if self.furniture.remove(&at).is_some() {
+        if let Some(gone) = self.furniture.remove(&at) {
             self.rooms_version += 1;
+            if gone.book_capacity() > 0 {
+                self.release_carries(|_, k| k.to == at);
+            }
         }
         if let Some(item) = self.placed.remove(&at) {
             self.place_item(item, at);

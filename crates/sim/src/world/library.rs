@@ -4,7 +4,7 @@
 //! library, reads one book and comes away knowing what it told. Reading
 //! does not use the book up.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::mood::ThoughtKind;
 use super::{CitizenId, ItemKind, World, ZoneId, ZoneKind};
@@ -97,6 +97,62 @@ impl World {
             .flat_map(|(_, z)| z.area.positions())
             .filter(|&p| self.map.walkable(p))
             .collect()
+    }
+
+    /// Bookcases with room for more books and how many, counting books on
+    /// their way: those in a library first, then the others.
+    pub(super) fn open_shelves(&self) -> [BTreeMap<Pos, usize>; 2] {
+        let mut out = [BTreeMap::new(), BTreeMap::new()];
+        for (&p, f) in &self.furniture {
+            if f.book_capacity() == 0 {
+                continue;
+            }
+            let room = usize::from(f.book_capacity()).saturating_sub(self.books_for(p));
+            if room > 0 {
+                let library = self
+                    .zone_at(p)
+                    .is_some_and(|(_, z)| z.kind == ZoneKind::Library);
+                out[usize::from(!library)].insert(p, room);
+            }
+        }
+        out
+    }
+
+    /// Books lying on `p` and items on their way to it.
+    pub(super) fn books_for(&self, p: Pos) -> usize {
+        let lying = self
+            .items_at(p)
+            .iter()
+            .filter(|&&i| self.items.get(i).is_some_and(|i| i.kind == ItemKind::Book))
+            .count();
+        lying + self.items_bound.get(&p).copied().unwrap_or(0)
+    }
+
+    /// Where a hauler may take the `nth` book on `p`: how many ranks of
+    /// [`World::open_shelves`], and whether a stockpile will do. A shelved
+    /// book never goes to a stockpile, nor does one lying in a library, and
+    /// a guild's book stays in its hall.
+    pub(super) fn book_moves(&self, p: Pos, book: BookId, nth: usize) -> (usize, bool) {
+        let zone = self.zone_at(p).map(|(_, z)| z.kind);
+        let guild = || {
+            let books = &self.people.lore.books;
+            books.get(book as usize).is_some_and(|b| b.taught_level > 0)
+        };
+        if zone == Some(ZoneKind::Guildhall) && guild() {
+            return (0, false);
+        }
+        let held = self
+            .furniture
+            .get(&p)
+            .map_or(0, |f| usize::from(f.book_capacity()));
+        let library = zone == Some(ZoneKind::Library);
+        if nth <= held {
+            (usize::from(!library), false)
+        } else if library {
+            (1, false)
+        } else {
+            (2, !self.stockpile.contains(&p))
+        }
     }
 
     /// The books lying on the tiles of one library zone, with their

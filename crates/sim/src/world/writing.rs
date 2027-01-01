@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 
 use super::craft::Craft;
-use super::{CitizenId, ItemKind, World};
+use super::{CitizenId, World};
 use crate::book::{BookId, Knowledge, Medium};
 use crate::{Folk, Known, Labors, MaterialId, Names, Pos, Rng, Subject, material};
 
@@ -464,19 +464,13 @@ impl World {
     /// walkable region and `SHELF_REACH` tiles; there is no room map yet.
     pub(super) fn shelf_for(&self, bench: Pos) -> Pos {
         let region = self.reach.region(&self.map, bench);
-        let books_at = |p: Pos| {
-            self.items_at(p)
-                .iter()
-                .filter(|&&i| self.items.get(i).is_some_and(|i| i.kind == ItemKind::Book))
-                .count()
-        };
         self.furniture
             .iter()
             .filter(|(_, f)| f.book_capacity() > 0)
             .filter(|(p, f)| {
                 p.z == bench.z
                     && (p.x - bench.x).abs().max((p.y - bench.y).abs()) <= SHELF_REACH
-                    && books_at(**p) < usize::from(f.book_capacity())
+                    && self.books_for(**p) < usize::from(f.book_capacity())
                     && self.reach.region(&self.map, **p) == region
             })
             .map(|(&p, _)| p)

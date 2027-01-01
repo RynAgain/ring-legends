@@ -120,7 +120,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Command, DAY_TICKS, Folk, Knowledge, Map, Rng};
+    use crate::{Command, DAY_TICKS, Folk, Knowledge, Labors, Map, Rng};
 
     const AT: Pos = Pos::new(5, 5, 10);
 
@@ -184,6 +184,11 @@ mod tests {
         let slab = book(&mut w, AT.offset(1, 0, 0), Medium::Slab);
         let shelf = AT.offset(0, 1, 0);
         w.furniture.insert(shelf, Furniture::Bookcase);
+        // A hauler would shelve the scroll before it rots.
+        for i in 0..w.citizens.slot_count() {
+            let id = w.citizens.id_at(i).expect("live");
+            w.citizens.get_mut(id).expect("live").labors = Labors::MINING;
+        }
         let shelved = book(&mut w, shelf, Medium::Scroll);
         for _ in 0..40 * DAY_TICKS {
             w.step();

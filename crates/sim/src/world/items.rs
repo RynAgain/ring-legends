@@ -373,8 +373,14 @@ impl World {
         let (item_at, bound) = (&self.item_at, &self.items_bound);
         let fits =
             |q: Pos| map.walkable(q) && (!stockpile.contains(&q) || has_room(item_at, bound, q));
+        // A bookcase takes its books whatever else the tile is.
+        let shelved = self.items.get(item).expect("live").book.is_some()
+            && self
+                .furniture
+                .get(&p)
+                .is_some_and(|f| f.book_capacity() > 0);
         let mut at = p;
-        if !fits(p) {
+        if !fits(p) && !(shelved && map.walkable(p)) {
             let mut path = std::mem::take(&mut self.scratch_path);
             let found = self
                 .search
@@ -496,16 +502,22 @@ impl World {
         }
     }
 
-    /// Gives idle haulers items to carry. Each unclaimed item off the
-    /// stockpiles looks for the nearest stockpile tile with room, then
-    /// for its nearest idle hauler. Regions with no room are known up
-    /// front and skipped without a search.
+    /// Gives idle haulers items to carry. A loose book looks for a library
+    /// bookcase with room, then any other bookcase. What finds no shelf, and
+    /// is off the stockpiles, looks for the nearest stockpile tile with room.
+    /// Then each finds its nearest idle hauler. Regions with no room are
+    /// known up front and skipped without a search.
     pub(super) fn assign_carries(&mut self) {
-        if self.stockpile.is_empty() || self.item_at.is_empty() {
+        if self.item_at.is_empty() {
             return;
         }
         let mut waiting = self.waiting(Labors::HAULING);
         if waiting.is_empty() {
+            return;
+        }
+        let mut shelves = self.open_shelves();
+        let no_shelf = shelves.iter().all(BTreeMap::is_empty);
+        if no_shelf && self.stockpile.is_empty() {
             return;
         }
         let mut room = vec![false; self.reach.labels()];
@@ -516,42 +528,95 @@ impl World {
                 room[r as usize] = true;
             }
         }
-        let sources: Vec<(Pos, ItemId)> = self
-            .item_at
-            .iter()
-            .filter(|(p, _)| !self.stockpile.contains(p))
-            .flat_map(|(&p, ids)| ids.iter().map(move |&i| (p, i)))
-            .filter(|&(_, i)| self.items.get(i).expect("live").carrier.is_none())
-            .collect();
+        let mut shelf_room = [0, 1].map(|tier: usize| {
+            let mut room = vec![false; self.reach.labels()];
+            for &p in shelves[tier].keys() {
+                if let Some(r) = self.reach.region(&self.map, p) {
+                    room[r as usize] = true;
+                }
+            }
+            room
+        });
+        // Each with the shelf ranks it may go to and whether a stockpile
+        // will do.
+        let mut sources: Vec<(Pos, ItemId, usize, bool)> = Vec::new();
+        for (&p, ids) in &self.item_at {
+            let stocked = self.stockpile.contains(&p);
+            if stocked && no_shelf {
+                continue;
+            }
+            let mut books = 0;
+            for &i in ids {
+                let item = self.items.get(i).expect("live");
+                let (ranks, stock) = match item.book {
+                    Some(book) => {
+                        books += 1;
+                        self.book_moves(p, book, books)
+                    }
+                    None => (0, !stocked),
+                };
+                if item.carrier.is_none() && (stock || (ranks > 0 && !no_shelf)) {
+                    sources.push((p, i, ranks, stock));
+                }
+            }
+        }
         let first = (self.tick / super::ASSIGN_PERIOD) as usize % sources.len().max(1);
         let mut trips = 0;
-        for &(from, item) in sources[first..].iter().chain(&sources[..first]) {
+        for &(from, item, ranks, stock) in sources[first..].iter().chain(&sources[..first]) {
             let Some(region) = self.reach.region(&self.map, from) else {
                 continue;
             };
-            if !room[region as usize] || !waiting.any_in(region) {
+            let r = region as usize;
+            if !waiting.any_in(region) {
                 continue;
             }
-            let only: Option<BTreeSet<Pos>> = self.gives_to(from).cloned();
-            if let Some(only) = &only
-                && !only
-                    .iter()
-                    .any(|&q| self.item_room(q) && self.reach.region(&self.map, q) == Some(region))
-            {
-                continue;
-            }
-            let mut path = std::mem::take(&mut self.scratch_path);
-            let (stockpile, item_at, bound) = (&self.stockpile, &self.item_at, &self.items_bound);
-            let found = self.search.best(&self.map, from, &mut path, 0, |q| {
-                let linked = only.as_ref().is_none_or(|o| o.contains(&q));
-                (linked && stockpile.contains(&q) && has_room(item_at, bound, q)).then_some((0, ()))
-            });
-            self.scratch_path = path;
-            let Some((to, _)) = found else {
-                if only.is_none() {
-                    room[region as usize] = false;
+            let mut shelved = None;
+            for rank in 0..ranks {
+                if !shelf_room[rank][r] {
+                    continue;
                 }
-                continue;
+                let mut path = std::mem::take(&mut self.scratch_path);
+                let open = &shelves[rank];
+                let found = self.search.best(&self.map, from, &mut path, 0, |q| {
+                    open.contains_key(&q).then_some((0, ()))
+                });
+                self.scratch_path = path;
+                if let Some((to, _)) = found {
+                    shelved = Some((rank, to));
+                    break;
+                }
+                shelf_room[rank][r] = false;
+            }
+            let to = if let Some((_, to)) = shelved {
+                to
+            } else {
+                if !stock || !room[r] {
+                    continue;
+                }
+                let only: Option<BTreeSet<Pos>> = self.gives_to(from).cloned();
+                if let Some(only) = &only
+                    && !only.iter().any(|&q| {
+                        self.item_room(q) && self.reach.region(&self.map, q) == Some(region)
+                    })
+                {
+                    continue;
+                }
+                let mut path = std::mem::take(&mut self.scratch_path);
+                let (stockpile, item_at, bound) =
+                    (&self.stockpile, &self.item_at, &self.items_bound);
+                let found = self.search.best(&self.map, from, &mut path, 0, |q| {
+                    let linked = only.as_ref().is_none_or(|o| o.contains(&q));
+                    (linked && stockpile.contains(&q) && has_room(item_at, bound, q))
+                        .then_some((0, ()))
+                });
+                self.scratch_path = path;
+                let Some((to, _)) = found else {
+                    if only.is_none() {
+                        room[r] = false;
+                    }
+                    continue;
+                };
+                to
             };
             let Some((cid, path)) = self.nearest_waiting(from, 1, &mut waiting).pop() else {
                 continue;
@@ -566,8 +631,17 @@ impl World {
                 to,
                 carrying: false,
             });
-            if !self.item_room(to) {
-                room[region as usize] = self
+            if let Some((rank, to)) = shelved {
+                let left = shelves[rank].get_mut(&to).expect("open");
+                *left -= 1;
+                if *left == 0 {
+                    shelves[rank].remove(&to);
+                    shelf_room[rank][r] = shelves[rank]
+                        .keys()
+                        .any(|&q| self.reach.region(&self.map, q) == Some(region));
+                }
+            } else if !self.item_room(to) {
+                room[r] = self
                     .stockpile
                     .iter()
                     .any(|&q| self.item_room(q) && self.reach.region(&self.map, q) == Some(region));
@@ -622,8 +696,9 @@ impl World {
 
     /// Each item on the ground listed once on its tile, carried ones on
     /// no tile, each carrier and item pointing at each other, bound
-    /// counts matching the carries, and no stockpile tile holding more
-    /// than it takes.
+    /// counts matching the carries, each carry ending on a stockpile or,
+    /// for a book, on a shelf, and no stockpile tile holding more than it
+    /// takes.
     pub(super) fn items_consistent(&self) -> Result<(), Pos> {
         let mut listed: BTreeMap<ItemId, Pos> = BTreeMap::new();
         for (&p, ids) in &self.item_at {
@@ -641,7 +716,12 @@ impl World {
         for (cid, c) in self.citizens.iter() {
             if let Some(k) = c.carry {
                 *bound.entry(k.to).or_default() += 1;
-                if !self.stockpile.contains(&k.to) {
+                let shelf = self
+                    .furniture
+                    .get(&k.to)
+                    .is_some_and(|f| f.book_capacity() > 0)
+                    && self.items.get(k.item).is_some_and(|i| i.book.is_some());
+                if !self.stockpile.contains(&k.to) && !shelf {
                     return Err(k.to);
                 }
             }
@@ -757,7 +837,11 @@ impl World {
         // A tile made stockpile under a heap can hold more than it
         // takes, but nobody brings more to it.
         for (&p, &n) in &bound {
-            if self.items_at(p).len() + n > ITEMS_PER_TILE {
+            let shelf = self
+                .furniture
+                .get(&p)
+                .is_some_and(|f| f.book_capacity() > 0);
+            if !shelf && self.items_at(p).len() + n > ITEMS_PER_TILE {
                 return Err(p);
             }
         }
@@ -957,7 +1041,7 @@ impl World {
 mod tests {
     use super::*;
     use crate::world::testkit::{Z, citizen, hall};
-    use crate::{Furniture, Piece, WorkshopKind, material};
+    use crate::{Area, Furniture, Piece, Shape, Tile, WorkshopKind, ZoneKind, material};
 
     fn at(x: i32, y: i32) -> Pos {
         Pos::new(x, y, Z)
@@ -1192,5 +1276,194 @@ mod tests {
         w.add_workshop(p, Furniture::Workshop(WorkshopKind::Brewery));
         w.workshops.get_mut(&p).expect("shop").barrel = Some(bed);
         assert_eq!(w.items_consistent(), Err(p));
+    }
+
+    fn zone(w: &mut World, kind: Option<ZoneKind>, from: Pos, to: Pos) {
+        w.set_zone(Area::new(from, to), kind);
+    }
+
+    /// A hall with two haulers and a library bookcase at 20, 5.
+    fn reading_hall() -> World {
+        let mut w = hall();
+        citizen(&mut w, 1, 1);
+        citizen(&mut w, 2, 1);
+        w.furniture.insert(at(20, 5), Furniture::Bookcase);
+        zone(&mut w, Some(ZoneKind::Library), at(18, 3), at(24, 7));
+        w
+    }
+
+    fn book(w: &mut World, p: Pos) -> ItemId {
+        w.write_book(
+            p,
+            "Notes".into(),
+            None,
+            crate::Medium::Scroll,
+            crate::Folk::Men,
+            Vec::new(),
+        )
+    }
+
+    /// Steps on, checking the items and that no shelf takes an eleventh
+    /// book, those on their way counted.
+    fn run(w: &mut World, ticks: u32) {
+        for _ in 0..ticks {
+            w.step();
+            assert_eq!(w.items_consistent(), Ok(()));
+            for (&p, f) in &w.furniture {
+                if f.book_capacity() > 0 {
+                    assert!(w.books_for(p) <= usize::from(f.book_capacity()));
+                }
+            }
+        }
+    }
+
+    fn lies(w: &World, item: ItemId) -> Pos {
+        let i = w.items.get(item).expect("never lost");
+        assert_eq!(i.carrier, None);
+        i.at
+    }
+
+    /// Runs until a hauler is sent to `to`.
+    fn until_bound(w: &mut World, to: Pos) {
+        for _ in 0..200 {
+            if w.items_bound.contains_key(&to) {
+                return;
+            }
+            run(w, 1);
+        }
+        panic!("nobody sent to {to:?}");
+    }
+
+    #[test]
+    fn loose_books_reach_a_library_shelf_from_a_stockpile_a_bench_and_another_level() {
+        let mut w = reading_hall();
+        let stair = at(30, 10);
+        for p in [stair, stair.offset(0, 0, 1)] {
+            w.map.set(p, Tile::new(material::STONE, Shape::Stair));
+        }
+        w.reach.rebuild(&w.map);
+        w.stockpile.insert(at(5, 5));
+        let bench = Furniture::Workshop(WorkshopKind::Scriptorium);
+        w.furniture.insert(at(8, 8), bench);
+        w.add_workshop(at(8, 8), bench);
+        let books = [
+            book(&mut w, at(5, 5)),
+            book(&mut w, at(8, 8)),
+            book(&mut w, Pos::new(10, 5, Z + 1)),
+        ];
+        run(&mut w, 800);
+        for b in books {
+            assert_eq!(lies(&w, b), at(20, 5));
+        }
+    }
+
+    #[test]
+    fn a_full_shelf_gets_no_eleventh_and_the_rest_are_stocked_until_one_frees() {
+        let mut w = reading_hall();
+        w.stockpile.extend((0..4).map(|x| at(x, 10)));
+        let books: Vec<ItemId> = (0..13).map(|x| book(&mut w, at(x, 8))).collect();
+        run(&mut w, 1500);
+        assert_eq!(w.items_at(at(20, 5)).len(), 10);
+        let left: Vec<ItemId> = books
+            .iter()
+            .copied()
+            .filter(|&b| lies(&w, b) != at(20, 5))
+            .collect();
+        assert!(left.iter().all(|&b| w.stockpile.contains(&lies(&w, b))));
+        w.furniture.insert(at(22, 5), Furniture::Bookcase);
+        run(&mut w, 800);
+        assert!(left.iter().all(|&b| lies(&w, b) == at(22, 5)));
+    }
+
+    #[test]
+    fn shelved_books_and_books_on_a_library_floor_never_go_to_a_stockpile() {
+        let mut w = reading_hall();
+        w.stockpile.insert(at(5, 5));
+        let other = at(30, 5);
+        w.furniture.insert(other, Furniture::Bookcase);
+        for _ in 0..10 {
+            book(&mut w, at(20, 5));
+        }
+        let floor = book(&mut w, at(19, 5));
+        let outside: Vec<ItemId> = (0..10).map(|_| book(&mut w, other)).collect();
+        run(&mut w, 400);
+        assert_eq!(w.items_at(at(20, 5)).len(), 10);
+        assert_eq!(lies(&w, floor), at(19, 5));
+        assert!(outside.iter().all(|&b| lies(&w, b) == other));
+        assert!(w.items_bound.is_empty());
+    }
+
+    #[test]
+    fn a_library_shelf_comes_before_a_nearer_one_outside() {
+        let mut w = reading_hall();
+        let other = at(4, 8);
+        w.furniture.insert(other, Furniture::Bookcase);
+        let first = book(&mut w, at(3, 8));
+        run(&mut w, 400);
+        assert_eq!(lies(&w, first), at(20, 5));
+        zone(&mut w, None, at(18, 3), at(24, 7));
+        w.drop_furniture(at(20, 5));
+        w.stockpile.insert(at(10, 10));
+        let second = book(&mut w, at(3, 9));
+        run(&mut w, 400);
+        assert_eq!(lies(&w, second), other);
+    }
+
+    #[test]
+    fn a_book_is_not_lost_when_its_shelf_or_library_goes_mid_trip() {
+        for bookcase in [true, false] {
+            for carrying in [false, true] {
+                let mut w = reading_hall();
+                let b = book(&mut w, at(6, 12));
+                until_bound(&mut w, at(20, 5));
+                while carrying && w.items_at(at(6, 12)).contains(&b) {
+                    run(&mut w, 1);
+                }
+                if bookcase {
+                    w.drop_furniture(at(20, 5));
+                    assert_eq!(w.items_consistent(), Ok(()));
+                } else {
+                    zone(&mut w, None, at(18, 3), at(24, 7));
+                }
+                run(&mut w, 400);
+                let end = lies(&w, b);
+                assert!(w.items_at(end).contains(&b));
+                if !bookcase {
+                    assert_eq!(end, at(20, 5));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_guild_book_stays_in_its_hall_and_other_books_leave_it() {
+        let mut w = reading_hall();
+        zone(&mut w, Some(ZoneKind::Guildhall), at(2, 10), at(6, 14));
+        let guild = book(&mut w, at(3, 11));
+        let id = w.items.get(guild).and_then(|i| i.book).expect("a book");
+        w.people.lore.books[id as usize].taught_level = 3;
+        let plain = book(&mut w, at(4, 11));
+        run(&mut w, 400);
+        assert_eq!(lies(&w, guild), at(3, 11));
+        assert_eq!(lies(&w, plain), at(20, 5));
+    }
+
+    #[test]
+    fn a_bookcase_on_a_stockpile_takes_ten_books_and_new_books_count_those_coming() {
+        let mut w = reading_hall();
+        w.stockpile.insert(at(20, 5));
+        for x in 0..9 {
+            book(&mut w, at(x, 8));
+        }
+        let bench = at(22, 5);
+        assert_eq!(w.shelf_for(bench), at(20, 5));
+        until_bound(&mut w, at(20, 5));
+        while w.books_for(at(20, 5)) < 9 {
+            run(&mut w, 1);
+        }
+        book(&mut w, at(20, 5));
+        assert_eq!(w.shelf_for(bench), bench);
+        run(&mut w, 1000);
+        assert_eq!(w.items_at(at(20, 5)).len(), 10);
     }
 }
