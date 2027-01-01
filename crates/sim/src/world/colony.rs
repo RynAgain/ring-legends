@@ -137,6 +137,7 @@ impl World {
             clad: crate::material::CLOTH,
             pack: Vec::new(),
             carry: None,
+            bears: None,
             hunt: None,
             farm: None,
             compost: None,

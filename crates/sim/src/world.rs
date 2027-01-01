@@ -267,6 +267,7 @@ pub use squads::{
     kinds_for, slot_name,
 };
 pub use tavern::{NOTABLE_SCORE, REVEL_EVERY, REVEL_TICKS, Revel, Revelry, Show};
+pub use tombs::{LastTrip, Remains};
 pub use tools::{Skipped, Tool};
 pub use trees::{
     CROWDED, FELL_TICKS, FELL_TRIPS_PER_PASS, Fell, GROW_PERIOD, GROWN_AT, SAPLING_WOOD,
@@ -417,6 +418,9 @@ pub struct Citizen {
     /// The player lives as them; see [`play`].
     #[serde(skip)]
     pub played: bool,
+    /// The dead they fetch or carry to a tomb; see [`World::remains`].
+    #[serde(skip)]
+    pub bears: Option<PersonId>,
 }
 
 /// A child on the way.
@@ -445,6 +449,7 @@ impl Citizen {
             && self.engrave.is_none()
             && self.smooth.is_none()
             && self.carry.is_none()
+            && self.bears.is_none()
             && self.hunt.is_none()
             && self.farm.is_none()
             && self.compost.is_none()
@@ -938,6 +943,8 @@ pub struct World {
     /// What post holders ask for now.
     post_demands: Vec<nobles::PostDemand>,
     debug: debug::DebugState,
+    /// The dead without a grave; see [`tombs`].
+    remains: BTreeMap<PersonId, tombs::Remains>,
 }
 
 impl World {
@@ -1001,6 +1008,7 @@ impl World {
             election: Default::default(),
             post_demands: Vec::new(),
             debug: Default::default(),
+            remains: BTreeMap::new(),
             housing: Housing::default(),
             roles: roles::starter_roles(),
             next_role: roles::starter_roles().len() as RoleId,
@@ -1118,6 +1126,7 @@ impl World {
         }
         self.reach = Reach::new(&self.map);
         self.water = water::Water::default();
+        self.rebuild_bearers();
         // A loaded world reads its supply now, as the saved one had read
         // it a few ticks ago, so machines do not stand still after a load.
         self.read_power(true);
@@ -1853,9 +1862,11 @@ impl World {
         self.assign_pulls();
         self.assign_loaders();
         self.assign_tools();
+        self.settle_remains();
         for level in self.priority_rounds() {
             self.labor_round = level;
             self.assign_jobs();
+            self.assign_burials();
             self.assign_hauls();
             self.assign_carries();
             self.assign_builds();
@@ -2075,6 +2086,10 @@ impl World {
                 }
                 if citizen.haul.is_some_and(|h| h.carrying)
                     || citizen.carry.is_some_and(|k| k.carrying)
+                    || citizen
+                        .bears
+                        .and_then(|who| self.remains.get(&who)?.trip)
+                        .is_some_and(|t| t.lifted)
                 {
                     citizen.skills.practice(Labors::HAULING);
                     if citizen.skills.level(Labors::HAULING) >= HAULING_STRIDE_LEVEL {
@@ -2114,6 +2129,10 @@ impl World {
             }
             if citizen.carry.is_some() {
                 self.work_carry(cid);
+                continue;
+            }
+            if citizen.bears.is_some() {
+                self.work_burial(cid);
                 continue;
             }
             if citizen.errand.is_some() {
@@ -2400,6 +2419,7 @@ impl World {
     fn abandon(&mut self, cid: CitizenId) {
         self.drop_haul(cid);
         self.drop_carry(cid);
+        self.drop_burial(cid);
         self.drop_build(cid);
         self.drop_craft(cid);
         self.drop_fell(cid);
@@ -2624,6 +2644,7 @@ impl World {
                 c.engrave.is_some(),
                 c.smooth.is_some(),
                 c.carry.is_some(),
+                c.bears.is_some(),
                 c.hunt.is_some(),
                 c.farm.is_some(),
                 c.compost.is_some(),
@@ -2690,6 +2711,7 @@ impl World {
             .and_then(|()| self.farms_consistent())
             .and_then(|()| self.compost_consistent())
             .and_then(|()| self.plants_consistent())
+            .and_then(|()| self.remains_consistent())
             .map_err(|at| Violation::RoomsMismatch { at })?;
         self.posts_consistent()
             .map_err(|citizen| Violation::PostMismatch { citizen })?;
@@ -3036,6 +3058,10 @@ impl World {
         for (&p, &who) in &self.tombs {
             h.pos(p);
             h.write(u64::from(who));
+        }
+        for (&who, r) in &self.remains {
+            h.write(u64::from(who));
+            h.write(fingerprint(r));
         }
         h.write(self.rank as u64);
         h.write(u64::from(self.allow_bans));

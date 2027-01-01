@@ -25,5 +25,7 @@ pub(crate) mod shots;
 mod slab_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) mod tomb_shots;
 
 pub(crate) use view::{in_fort, plugin};

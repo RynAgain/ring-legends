@@ -15,8 +15,8 @@ use crate::action::{Action, dispatch};
 use crate::motion::Glide;
 use crate::render::{Art, Baked};
 use crate::shell_spawn::{
-    AnimalSprite, CitizenSprite, MainCamera, MonsterSprite, RaiderSprite, UiButton, button_color,
-    button_row,
+    AnimalSprite, BodySprite, CitizenSprite, MainCamera, MonsterSprite, RaiderSprite, UiButton,
+    button_color, button_row,
 };
 use crate::systems::{Looks, citizen_look, level_decor, raider_look, sim_time, sync_monsters};
 use crate::tools::{Category, Tool};
@@ -1005,6 +1005,7 @@ type Seen<'a> = (
     &'a Glide,
     Option<&'a CitizenSprite>,
     Option<&'a RaiderSprite>,
+    Option<&'a BodySprite>,
 );
 
 type Creature = Or<(
@@ -1012,6 +1013,7 @@ type Creature = Or<(
     With<AnimalSprite>,
     With<RaiderSprite>,
     With<MonsterSprite>,
+    With<BodySprite>,
 )>;
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -1044,7 +1046,7 @@ fn creatures(
     let world = &sim.world;
     let now = sim_time(&sim);
     let mut gone = session.standing.clone();
-    for (entity, sprite, glide, citizen, raider) in &sprites {
+    for (entity, sprite, glide, citizen, raider, body) in &sprites {
         let tile = glide.tile();
         let cell = session.grid.cell(tile);
         if cell.kind == scene::Kind::Hidden {
@@ -1119,9 +1121,25 @@ fn creatures(
             (0.5 + fx * dx as f32 + fy * dy as f32).clamp(0.0, 1.0)
         });
         let foot = (tile.z as f32 + slope) * LEVEL;
-        let place = Vec3::new(at.x, foot + size / 2.0, at.y);
+        let mut place = Vec3::new(at.x, foot + size / 2.0, at.y);
+        if let Some(bearer) = body.and_then(|b| world.bearer(b.0)) {
+            if bearer == session.who {
+                continue;
+            }
+            // In their arms, so nearer the eye.
+            let near = (eye - place).normalize_or_zero() * 0.06;
+            place += near + Vec3::Y * 0.1;
+        }
+        let lies = body.is_some_and(|b| world.bearer(b.0).is_none());
+        let turned = if lies {
+            // Nearly flat, the far side up, so it shows from afar.
+            place.y = foot + 0.16;
+            facing(place, eye) * Quat::from_rotation_x(-1.1)
+        } else {
+            facing(place, eye)
+        };
         let place = Transform::from_translation(place)
-            .with_rotation(facing(place, eye))
+            .with_rotation(turned)
             .with_scale(Vec3::splat(size));
         gone.remove(&entity);
         match session
@@ -1160,7 +1178,7 @@ fn creatures(
 fn doors(
     time: Res<Time>,
     session: Option<Res<Session>>,
-    sprites: Query<&Glide, Creature>,
+    sprites: Query<&Glide, (Creature, Without<BodySprite>)>,
     mut doors: Query<(&Door, &mut Transform)>,
 ) {
     let Some(session) = session else {

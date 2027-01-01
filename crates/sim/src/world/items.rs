@@ -71,13 +71,15 @@ pub enum ItemKind {
     /// Forged with magic; see [`crate::Magic`].
     MagicRing,
     Amulet,
-    /// A war hammer, which crushes. Saves keep a kind's place in this
-    /// list: a new one goes last.
+    /// A war hammer, which crushes.
     Hammer,
+    /// Holds one of the dead in a tomb. Saves keep a kind's place in this
+    /// list: a new one goes last.
+    Coffin,
 }
 
 impl ItemKind {
-    pub const ALL: [ItemKind; 27] = [
+    pub const ALL: [ItemKind; 28] = [
         ItemKind::Chair,
         ItemKind::Table,
         ItemKind::Bed,
@@ -105,6 +107,7 @@ impl ItemKind {
         ItemKind::MagicRing,
         ItemKind::Amulet,
         ItemKind::Hammer,
+        ItemKind::Coffin,
     ];
 
     pub fn name(self) -> &'static str {
@@ -136,6 +139,7 @@ impl ItemKind {
             ItemKind::MagicRing => "magic ring",
             ItemKind::Amulet => "amulet",
             ItemKind::Hammer => "war hammer",
+            ItemKind::Coffin => "coffin",
         }
     }
 

@@ -185,6 +185,7 @@ impl Tool {
             Tool::Build(Piece::Furniture(Furniture::CompostBin)) => "Build: compost bin",
             Tool::Build(Piece::Furniture(Furniture::Depot)) => "Build: trade depot",
             Tool::Build(Piece::Furniture(Furniture::OfferingPlace)) => "Build: offering place",
+            Tool::Build(Piece::Furniture(Furniture::Coffin)) => "Set up: coffin",
             Tool::Build(Piece::Wall) => "Build: wall",
             Tool::Build(Piece::Floor) => "Build: floor or roof",
             Tool::Build(Piece::Stair) => "Build: stairwell",
@@ -393,6 +394,7 @@ pub(crate) const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Build(BED), "Bed"),
             (Tool::Build(Piece::Furniture(Furniture::Chair)), "Chair"),
             (Tool::Build(Piece::Furniture(Furniture::Table)), "Table"),
+            (Tool::Build(Piece::Furniture(Furniture::Coffin)), "Coffin"),
             (Tool::Build(Piece::Furniture(Furniture::Well)), "Well"),
             (
                 Tool::Build(Piece::Furniture(Furniture::CompostBin)),
@@ -745,7 +747,7 @@ pub(crate) fn tool_groups(tools: ToolButtons) -> Vec<(&'static str, Vec<(Tool, &
     groups
 }
 
-pub(crate) const PIECES: [Piece; 65] = [
+pub(crate) const PIECES: [Piece; 66] = [
     BED,
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Stonecutter)),
     Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter)),
@@ -791,6 +793,7 @@ pub(crate) const PIECES: [Piece; 65] = [
     Piece::Furniture(Furniture::CompostBin),
     Piece::Furniture(Furniture::Depot),
     Piece::Furniture(Furniture::OfferingPlace),
+    Piece::Furniture(Furniture::Coffin),
     Piece::Wall,
     Piece::Mechanism(MechKind::Lever),
     Piece::Mechanism(MechKind::Bridge),

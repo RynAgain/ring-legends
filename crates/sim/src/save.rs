@@ -12,7 +12,8 @@ pub(crate) const MAGIC: &[u8; 4] = b"RLSV";
 /// 88: five ranks, saved by position, so the four old ones load as
 /// Settlement, Village, Town and City; open demands of posts.
 /// 89: forced weather and the debug mark, last in the world.
-pub const SAVE_VERSION: u32 = 89;
+/// 90: the dead without a grave; the debug mark once more after the world.
+pub const SAVE_VERSION: u32 = 90;
 /// The oldest save still read; its labor experience counts on the old
 /// curve.
 pub(crate) const OLD_CURVE_VERSION: u32 = 74;
@@ -39,6 +40,9 @@ pub(crate) const ELECTION_VERSION: u32 = 87;
 const POST_DEMAND_VERSION: u32 = 88;
 /// The first version that saves the debug mark, the last byte of a save.
 const DEBUG_VERSION: u32 = 89;
+/// The first version that saves the dead without a grave, and writes the
+/// debug mark again behind the world, so that it stays the last byte.
+const REMAINS_VERSION: u32 = 90;
 pub(crate) const HEADER: usize = MAGIC.len() + 4;
 const ATLAS_MAGIC: &[u8; 4] = b"RLWD";
 pub const ATLAS_VERSION: u32 = 25;
@@ -81,7 +85,9 @@ impl World {
         let mut out = Vec::with_capacity(HEADER);
         out.extend_from_slice(MAGIC);
         out.extend_from_slice(&SAVE_VERSION.to_le_bytes());
-        postcard::to_extend(self, out).expect("a world always serializes")
+        let mut out = postcard::to_extend(self, out).expect("a world always serializes");
+        out.push(u8::from(self.debug_used()));
+        out
     }
 
     /// These bytes as `version` wrote them, for a world with nothing in
@@ -90,6 +96,10 @@ impl World {
     pub(crate) fn save_bytes_as(&self, version: u32) -> Vec<u8> {
         let mut bytes = self.save_bytes();
         bytes[MAGIC.len()..HEADER].copy_from_slice(&version.to_le_bytes());
+        if version < REMAINS_VERSION {
+            bytes.pop();
+            assert_eq!(bytes.pop(), Some(0), "nobody lies unburied");
+        }
         if version < DEBUG_VERSION {
             assert_eq!(bytes.pop(), Some(0), "no debug action was used");
             assert_eq!(bytes.pop(), Some(0), "no weather is forced");
@@ -184,6 +194,12 @@ impl World {
         if version < DEBUG_VERSION {
             // No forced weather, no debug action used.
             body.to_mut().extend_from_slice(&[0, 0]);
+        }
+        if version < REMAINS_VERSION {
+            // Nobody lies without a grave.
+            body.to_mut().push(0);
+        } else if body.len() > 1 {
+            body = body[..body.len() - 1].to_vec().into();
         }
         let (mut world, rest): (World, _) =
             postcard::take_from_bytes(&body).map_err(|e| LoadError::Corrupt(e.to_string()))?;

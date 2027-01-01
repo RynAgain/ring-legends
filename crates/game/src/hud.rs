@@ -894,7 +894,7 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
         bench.and_then(|at| world.workshops().get(&at)),
     ) {
         (Some(&Furniture::Bed), _) => s += ", bed",
-        (Some(&piece @ (Furniture::Chair | Furniture::Table)), _) => {
+        (Some(&piece @ (Furniture::Chair | Furniture::Table | Furniture::Coffin)), _) => {
             let made = world
                 .placed_items()
                 .get(&p)
@@ -1066,7 +1066,15 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
         s += " (not in a bedroom or dormitory, so unused)";
     }
     if let Some(who) = world.buried_at(p) {
-        s += &format!("   grave of {}", world.people().get(who).name());
+        let bed = if world.furniture().get(&p) == Some(&Furniture::Coffin) {
+            "in the coffin: "
+        } else {
+            "grave of "
+        };
+        s += &format!("   {bed}{}", dead_words(world, who));
+    }
+    for who in world.bodies_at(p) {
+        s += &format!("   body of {}", dead_words(world, who));
     }
     if let Some(pile) = world.piles().get(&p).filter(|pile| pile.amount > 0) {
         s += &format!(
@@ -1110,6 +1118,15 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
         s += &format!("   {note}");
     }
     s
+}
+
+/// Who it is and the year they died.
+fn dead_words(world: &World, who: sim::PersonId) -> String {
+    let person = world.people().get(who);
+    match person.gone {
+        Some((year, _)) => format!("{} (died in year {year})", person.name()),
+        None => person.name(),
+    }
 }
 
 /// The end of a site's tile text: the one material it is limited to, and
@@ -1271,8 +1288,18 @@ fn write_words(world: &World, shop: &sim::Workshop) -> String {
     format!("Writing {what}")
 }
 
-/// Reading or writing a book when there is no heavier work, else "Idle".
+/// What someone with no job does: takes a body to its grave, reads, or
+/// nothing.
 fn idle_words(world: &World, c: &Citizen) -> String {
+    if let Some(who) = c.bears {
+        let trip = world.remains().get(&who).and_then(|r| r.trip);
+        let verb = if trip.is_some_and(|t| t.lifted) {
+            "Carrying"
+        } else {
+            "Fetching"
+        };
+        return format!("{verb} the body of {}", world.people().get(who).name());
+    }
     if let Some(r) = c.reading {
         let books = &world.people().lore.books;
         return books

@@ -728,6 +728,15 @@ pub fn lay_facings(
     }
 }
 
+/// Shows who lies where on level `z`: a shut coffin, or a mound and a stone.
+pub fn lay_graves(map: &Map, decor: &mut [Decor], graves: impl Iterator<Item = Pos>, z: i32) {
+    let sx = map.size().0;
+    for p in graves.filter(|p| p.z == z) {
+        let d = &mut decor[(p.y * sx + p.x) as usize];
+        d.part = Some(Part::grave(d.piece == Some(Furniture::Coffin)));
+    }
+}
+
 /// Adds the ghost of level `z + 1` to `decor`: built walls and floors
 /// (stairs and ramps count as floor), and `plans` there that nothing is
 /// built on yet.

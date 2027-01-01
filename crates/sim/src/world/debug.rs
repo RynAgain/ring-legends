@@ -139,8 +139,8 @@ pub enum DebugAction {
     Jump,
 }
 
-/// What the Debug panel leaves in a save. `used` stays the last byte of a
-/// save, where the load list reads it.
+/// What the Debug panel leaves in a save. The load list reads `used` from
+/// the last byte, where the save writes it once more.
 #[derive(Default, Serialize, Deserialize, Hash)]
 pub(super) struct DebugState {
     /// A day and the weather forced on it.

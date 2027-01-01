@@ -5,7 +5,7 @@
 //! such moves are only listed, for the player to accept or dismiss.
 //!
 //! The same rules hand out offices, workshop benches (a crafter's
-//! workplace) and, through [`World::bury`], tombs. Everything runs only
+//! workplace) and, through [`World::buried_at`], tombs. Everything runs only
 //! when rooms, regions or the year change, never per tick.
 
 use std::collections::BTreeMap;

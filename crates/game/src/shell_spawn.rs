@@ -15,6 +15,9 @@ pub(crate) struct AnimalSprite(pub(crate) AnimalId);
 pub(crate) struct RaiderSprite(pub(crate) sim::RaiderId);
 #[derive(Component)]
 pub(crate) struct MonsterSprite(pub(crate) u32);
+/// The body of someone without a grave.
+#[derive(Component)]
+pub(crate) struct BodySprite(pub(crate) sim::PersonId);
 #[derive(Component)]
 pub(crate) struct HoverMarker;
 #[derive(Component)]

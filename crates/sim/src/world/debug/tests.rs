@@ -277,6 +277,21 @@ fn a_debug_action_marks_the_save_and_older_saves_load_unmarked() {
 }
 
 #[test]
+fn bodies_in_a_save_do_not_set_the_debug_mark() {
+    let mut w = hall();
+    let (cid, _) = crate::world::testkit::folk(&mut w, 4)[1];
+    w.people.set_age(1, 40);
+    w.kill(cid, crate::Death::Bled);
+    assert_eq!(w.remains().len(), 1);
+    let marked = |bytes: &[u8]| save_debug_used(&bytes[..8], *bytes.last().unwrap());
+    let bytes = w.save_bytes();
+    assert!(!marked(&bytes));
+    let back = World::load_bytes(&bytes).unwrap();
+    assert!(!back.debug_used());
+    assert_eq!(back.state_hash(), w.state_hash());
+}
+
+#[test]
 fn a_called_raid_and_the_beasts_are_healed_and_killed_for_real() {
     let mut w = hostile_colony(-80, 6);
     event(&mut w, DebugEvent::Raid);

@@ -137,6 +137,10 @@ pub enum ThoughtKind {
     Warded,
     /// Cheered by the magic they wear; the number is the lift.
     Cheered(i8),
+    /// The dead friend lies in a coffin.
+    FriendCoffined,
+    /// The dead kin lies in a coffin.
+    KinCoffined,
 }
 
 impl ThoughtKind {
@@ -162,6 +166,8 @@ impl ThoughtKind {
             ThoughtKind::KinDied => -12,
             ThoughtKind::FriendBuried => -4,
             ThoughtKind::KinBuried => -6,
+            ThoughtKind::FriendCoffined => -3,
+            ThoughtKind::KinCoffined => -5,
             ThoughtKind::NoOffice => -2,
             ThoughtKind::SoakedInRain | ThoughtKind::Cold => -1,
             ThoughtKind::Prayed => 3,
@@ -214,8 +220,12 @@ impl ThoughtKind {
             | ThoughtKind::HeardFineShow
             | ThoughtKind::HeardGreatShow => DAY_TICKS,
             ThoughtKind::HeardVisitors => 2 * DAY_TICKS,
-            ThoughtKind::FriendDied | ThoughtKind::FriendBuried => 6 * DAY_TICKS,
-            ThoughtKind::KinDied | ThoughtKind::KinBuried => 10 * DAY_TICKS,
+            ThoughtKind::FriendDied | ThoughtKind::FriendBuried | ThoughtKind::FriendCoffined => {
+                6 * DAY_TICKS
+            }
+            ThoughtKind::KinDied | ThoughtKind::KinBuried | ThoughtKind::KinCoffined => {
+                10 * DAY_TICKS
+            }
             ThoughtKind::DemandMet => 4 * DAY_TICKS,
             ThoughtKind::DemandFailed => 6 * DAY_TICKS,
             ThoughtKind::Inspired => 8 * DAY_TICKS,
@@ -254,6 +264,8 @@ impl ThoughtKind {
             ThoughtKind::KinDied => "mourning family",
             ThoughtKind::FriendBuried => "mourning a friend, at peace with the grave",
             ThoughtKind::KinBuried => "mourning family, at peace with the grave",
+            ThoughtKind::FriendCoffined => "mourning a friend, at peace with the coffin",
+            ThoughtKind::KinCoffined => "mourning family, at peace with the coffin",
             ThoughtKind::NoOffice => "has no office for the post",
             ThoughtKind::SoakedInRain => "soaked by the rain",
             ThoughtKind::Cold => "cold in the snow",
@@ -290,12 +302,26 @@ impl ThoughtKind {
     }
 }
 
-/// The grief thought for a death, the lighter one if there is a grave.
-fn grief_with_grave(grief: ThoughtKind, buried: bool) -> ThoughtKind {
-    match (grief, buried) {
-        (ThoughtKind::KinDied, true) => ThoughtKind::KinBuried,
-        (ThoughtKind::FriendDied, true) => ThoughtKind::FriendBuried,
-        _ => grief,
+/// How many times as long the heavy grief lasts while the body lies
+/// without a grave.
+const UNBURIED_GRIEF: u64 = 2;
+
+/// The heavy grief for kin or a friend.
+fn heavy_grief(kin: bool) -> ThoughtKind {
+    if kin {
+        ThoughtKind::KinDied
+    } else {
+        ThoughtKind::FriendDied
+    }
+}
+
+/// The grief once the dead have a grave.
+fn light_grief(kin: bool, coffin: bool) -> ThoughtKind {
+    match (kin, coffin) {
+        (true, true) => ThoughtKind::KinCoffined,
+        (true, false) => ThoughtKind::KinBuried,
+        (false, true) => ThoughtKind::FriendCoffined,
+        (false, false) => ThoughtKind::FriendBuried,
     }
 }
 
@@ -340,9 +366,12 @@ pub struct Feelings {
 impl Feelings {
     /// Has the thought, or gives it a new lifetime from `now`.
     pub(super) fn think(&mut self, kind: ThoughtKind, now: u64) {
-        let until = now + kind.lifetime();
+        self.think_until(kind, now + kind.lifetime());
+    }
+
+    fn think_until(&mut self, kind: ThoughtKind, until: u64) {
         if let Some(t) = self.thoughts.iter_mut().find(|t| t.kind == kind) {
-            t.until = until;
+            t.until = t.until.max(until);
             return;
         }
         if self.thoughts.len() >= MAX_THOUGHTS {
@@ -469,6 +498,7 @@ impl World {
     fn think_from_events(&mut self) {
         let now = self.tick;
         let mut thoughts: Vec<(CitizenId, ThoughtKind)> = Vec::new();
+        let mut mourners: Vec<(crate::PersonId, CitizenId, bool)> = Vec::new();
         for e in &self.events {
             match *e {
                 Event::Relished { citizen, .. } => {
@@ -490,9 +520,14 @@ impl World {
                         }
                         let near = c.pos.z == at.z
                             && (c.pos.x - at.x).abs().max((c.pos.y - at.y).abs()) <= WITNESS_RANGE;
-                        if let Some(grief) = dead.and_then(|d| self.grief_for(id, d)) {
-                            let buried = dead.is_some_and(|d| self.has_grave(d));
-                            thoughts.push((id, grief_with_grave(grief, buried)));
+                        if let Some(d) = dead
+                            && let Some(grief) = self.grief_for(id, d)
+                        {
+                            if self.remains.contains_key(&d) {
+                                mourners.push((d, id, grief == ThoughtKind::KinDied));
+                            } else {
+                                thoughts.push((id, grief));
+                            }
                         } else if near {
                             thoughts.push((id, ThoughtKind::SawDeath));
                         }
@@ -504,6 +539,15 @@ impl World {
         for (_, dead) in std::mem::take(&mut self.mourned) {
             self.forget_dead(dead);
         }
+        for (dead, cid, kin) in mourners {
+            let heavy = heavy_grief(kin);
+            let r = self.remains.get_mut(&dead).expect("seen above");
+            r.mourners.push((cid, kin));
+            let until = r.died + UNBURIED_GRIEF * heavy.lifetime();
+            if let Some(c) = self.citizens.get_mut(cid) {
+                c.feelings.think_until(heavy, until);
+            }
+        }
         for (cid, kind) in thoughts {
             if let Some(c) = self.citizens.get_mut(cid) {
                 c.feelings.think(kind, now);
@@ -511,6 +555,28 @@ impl World {
                     c.feelings.forget(ThoughtKind::SleptInOwnRoom);
                     c.feelings.forget(ThoughtKind::SleptInFineRoom);
                 }
+            }
+        }
+    }
+
+    /// The heavy grief for `dead`, who has a grave now, gives way to the
+    /// lighter one for what is left of its time. It stays while another
+    /// they grieve for in the same way still lies unburied.
+    pub(super) fn ease_grief(&mut self, dead: &super::Remains, coffin: bool) {
+        let now = self.tick;
+        for &(cid, kin) in &dead.mourners {
+            let (heavy, light) = (heavy_grief(kin), light_grief(kin, coffin));
+            let another = self.remains.values().any(|r| {
+                r.mourners.contains(&(cid, kin)) && now < r.died + UNBURIED_GRIEF * heavy.lifetime()
+            });
+            let Some(c) = self.citizens.get_mut(cid).filter(|_| !another) else {
+                continue;
+            };
+            let grieves = c.feelings.thoughts.iter().any(|t| t.kind == heavy);
+            c.feelings.forget(heavy);
+            let until = dead.died + light.lifetime();
+            if grieves && until > now {
+                c.feelings.think_until(light, until);
             }
         }
     }

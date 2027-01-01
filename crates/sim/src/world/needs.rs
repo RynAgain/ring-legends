@@ -272,7 +272,7 @@ impl World {
                 _ => {}
             }
             if !young {
-                self.bury(cid, person, citizen.pos);
+                self.lay_out(cid, person, citizen.pos);
             }
         }
         self.reach_version += 1;

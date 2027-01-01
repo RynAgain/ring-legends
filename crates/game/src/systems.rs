@@ -183,6 +183,14 @@ pub(crate) fn raider_look(world: &World, raider: &sim::Raider, looks: sim::Looks
     }
 }
 
+fn outfit(dress: sim::Dress) -> Outfit {
+    match dress {
+        sim::Dress::Tunic => Outfit::Tunic,
+        sim::Dress::Apron => Outfit::Apron,
+        sim::Dress::Coat => Outfit::Coat,
+    }
+}
+
 /// `looks` are theirs by [`sim::Looks::of`], which the callers that run
 /// each frame keep.
 pub(crate) fn citizen_look(
@@ -194,17 +202,12 @@ pub(crate) fn citizen_look(
     let person = citizen.person.map(|id| world.people().get(id));
     let sex = person.map_or(sim::Sex::Male, |p| p.sex);
     let folk = person.map_or(sim::Folk::Men, |p| p.folk);
-    let outfit = match looks.dress {
-        sim::Dress::Tunic => Outfit::Tunic,
-        sim::Dress::Apron => Outfit::Apron,
-        sim::Dress::Coat => Outfit::Coat,
-    };
     CitizenLook {
         folk,
         looks,
         kit: kit(citizen.arms.worn.iter().map(|w| (w.kind, w.material))),
         hurts: hurts(&citizen.body),
-        ..CitizenLook::colony(world.stage_of(id), sex, outfit)
+        ..CitizenLook::colony(world.stage_of(id), sex, outfit(looks.dress))
     }
 }
 
@@ -998,6 +1001,7 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
         Some((p, piece, e.facing))
     });
     render::lay_facings(map, &mut marks, engines, z);
+    render::lay_graves(map, &mut marks, world.graves().keys().copied(), z);
     render::lay_made(
         map,
         &mut marks,
@@ -1366,6 +1370,111 @@ pub(crate) fn sync_citizens(
             }
             None => *visibility = Visibility::Hidden,
         }
+    }
+}
+
+/// How somebody dead looks: as in life, without what they wore in a fight.
+pub(crate) fn body_look(world: &World, who: sim::PersonId, looks: sim::Looks) -> CitizenLook {
+    let p = world.people().get(who);
+    let died = p.gone.map_or(world.people().year, |(year, _)| year);
+    let old = p.age(died) >= p.folk.old_age();
+    let stage = if old {
+        LifeStage::Elder
+    } else {
+        LifeStage::Adult
+    };
+    CitizenLook {
+        folk: p.folk,
+        looks,
+        ..CitizenLook::colony(stage, p.sex, outfit(looks.dress))
+    }
+}
+
+/// Paler than the living.
+const PALLOR: Color = Color::srgb(0.74, 0.77, 0.86);
+
+/// Draws the dead where they lie, or in the arms of whoever carries them.
+#[allow(clippy::type_complexity)]
+pub(crate) fn sync_bodies(
+    mut commands: Commands,
+    sim: Res<Sim>,
+    mut looks: ResMut<Looks>,
+    mut images: ResMut<Assets<Image>>,
+    view: Res<View>,
+    bearers: Query<(&CitizenSprite, &Glide), Without<BodySprite>>,
+    mut sprites: Query<(
+        Entity,
+        &BodySprite,
+        &mut Glide,
+        &mut Sprite,
+        &mut Transform,
+        &mut Visibility,
+    )>,
+) {
+    let world = &sim.world;
+    if world.remains().is_empty() && sprites.is_empty() {
+        return;
+    }
+    let size = world.map().size();
+    let now = sim_time(&sim);
+    let depth = Depth::new(size);
+    let stand = |who: sim::PersonId, r: &sim::Remains| {
+        let bearer = world.bearer(who);
+        if let Some(carried) = bearer.and_then(|b| bearers.iter().find(|(s, _)| s.0 == b)) {
+            return *carried.1;
+        }
+        let at = bearer
+            .and_then(|b| world.citizens().get(b))
+            .map_or(r.pos, |c| c.pos);
+        let centre = render::tile_center(size, at.x, at.y);
+        Glide::standing(at, motion::spot(centre, Who::body(who)))
+    };
+    let place = |who: sim::PersonId, glide: &Glide| {
+        let at = glide.at(now);
+        let at = match world.bearer(who) {
+            Some(b) => (at - Vec2::Y * 5.0).extend(depth.above(depth.of(at.y, Who::citizen(b)))),
+            // Whoever stands there stands in front.
+            None => at.extend(depth.of(at.y + TILE as f32 / 2.0, Who::body(who))),
+        };
+        let z = glide.tile().z;
+        (
+            placed(&view, world.map(), at, z, TILE as f32),
+            visible_on(z, &view),
+        )
+    };
+    let mut seen = Vec::new();
+    for (entity, body, mut glide, mut sprite, mut transform, mut visibility) in &mut sprites {
+        let Some(r) = world.remains().get(&body.0) else {
+            commands.entity(entity).despawn();
+            continue;
+        };
+        seen.push(body.0);
+        *glide = stand(body.0, r);
+        let look = body_look(world, body.0, looks.people.looks(world, Some(body.0)));
+        let image = looks.people.citizen(look, &mut images);
+        if sprite.image != image {
+            sprite.image = image;
+        }
+        (transform.translation, *visibility) = place(body.0, &glide);
+    }
+    for (&who, r) in world
+        .remains()
+        .iter()
+        .filter(|(who, _)| !seen.contains(who))
+    {
+        let look = body_look(world, who, looks.people.looks(world, Some(who)));
+        let mut sprite = creature(looks.people.citizen(look, &mut images), 1.0);
+        sprite.color = PALLOR;
+        show_frame(
+            &mut sprite,
+            &looks,
+            look.stage,
+            render::Pose::Dead.start(look.stage),
+        );
+        let glide = stand(who, r);
+        let (at, visibility) = place(who, &glide);
+        let at = Transform::from_translation(at);
+        commands.spawn((sprite, at, visibility, glide, BodySprite(who)));
     }
 }
 
@@ -2692,5 +2801,149 @@ mod monster_tests {
             lore_kind(&lore, sim::MonsterBreed::Megabeast(1)),
             sim::BeastKind::Titan
         );
+    }
+}
+
+#[cfg(test)]
+mod body_tests {
+    use super::*;
+    use crate::fps::tomb_shots::hall;
+    use crate::tests::test_view;
+    use sim::PersonId;
+
+    fn sprites(app: &mut App) -> Vec<(PersonId, Pos, Vec3)> {
+        let world = app.world_mut();
+        world
+            .query::<(&BodySprite, &Glide, &Transform)>()
+            .iter(world)
+            .map(|(b, g, t)| (b.0, g.tile(), t.translation))
+            .collect()
+    }
+
+    #[test]
+    fn a_body_lies_where_it_is_or_goes_with_its_bearer_until_the_burial() {
+        let sim = hall();
+        let world = &sim.world;
+        let (&carried, trip) = world
+            .remains()
+            .iter()
+            .find_map(|(who, r)| Some((who, r.trip.filter(|t| t.lifted)?)))
+            .expect("someone is carried");
+        let lying: BTreeMap<PersonId, Pos> = world
+            .remains()
+            .iter()
+            .filter(|&(&who, _)| who != carried)
+            .map(|(&who, r)| (who, r.pos))
+            .collect();
+        assert_eq!(lying.len(), 5);
+        let mut view = test_view();
+        view.z = trip.to.z;
+        let mut app = App::new();
+        app.insert_resource(Looks {
+            people: crate::people_art::PeopleArt::new(Box::new(render::Baked::new())),
+            animals: Vec::new(),
+            monsters: HashMap::new(),
+            layouts: default(),
+        })
+        .init_resource::<Assets<Image>>()
+        .insert_resource(sim)
+        .insert_resource(view)
+        .add_systems(Update, (sync_citizens, sync_bodies).chain());
+        app.update();
+        let drawn = sprites(&mut app);
+        assert_eq!(drawn.len(), 6);
+        for (who, tile, _) in &drawn {
+            let world = &app.world().resource::<Sim>().world;
+            let want = lying
+                .get(who)
+                .copied()
+                .unwrap_or_else(|| world.citizens().get(trip.by).expect("live").pos);
+            assert_eq!(*tile, want);
+        }
+        let world = app.world_mut();
+        let bearer = world
+            .query::<(&CitizenSprite, &Transform)>()
+            .iter(world)
+            .find(|(s, _)| s.0 == trip.by)
+            .expect("drawn")
+            .1
+            .translation;
+        let body = drawn.iter().find(|(who, ..)| *who == carried).unwrap().2;
+        assert!(body.z > bearer.z, "in front of whoever carries it");
+        assert!(body.truncate().distance(bearer.truncate()) < TILE as f32);
+
+        let world = &mut app.world_mut().resource_mut::<Sim>().world;
+        for _ in 0..3000 {
+            if world.remains().is_empty() {
+                break;
+            }
+            world.step();
+        }
+        assert!(world.remains().is_empty(), "all are buried");
+        app.update();
+        assert!(sprites(&mut app).is_empty());
+    }
+
+    #[test]
+    fn a_body_keeps_the_looks_of_the_person() {
+        let mut sim = hall();
+        let world = &mut sim.world;
+        let (id, c) = world.citizens().iter().last().expect("someone lives");
+        let (who, at) = (c.person.expect("somebody"), c.pos);
+        let looks = sim::Looks::of(world.people(), who);
+        let alive = citizen_look(world, id, c, looks);
+        world.die_for_tests(id, at);
+        let dead = body_look(world, who, sim::Looks::of(world.people(), who));
+        assert_eq!(dead.looks, alive.looks);
+        assert_eq!((dead.folk, dead.sex), (alive.folk, alive.sex));
+        assert_eq!(dead.outfit, alive.outfit);
+    }
+
+    #[test]
+    fn a_hover_says_who_lies_there_and_when_they_died() {
+        let sim = hall();
+        let world = &sim.world;
+        let mut view = test_view();
+        let mut says = |p: Pos, what: &str, who: PersonId| {
+            view.hover = Some(p);
+            view.z = p.z;
+            let person = world.people().get(who);
+            let (year, _) = person.gone.expect("dead");
+            let want = format!("{what}{} (died in year {year})", person.name()).to_lowercase();
+            let text = crate::hud::hover_text(&sim, &view).to_lowercase();
+            assert!(text.contains(&want), "{want} in {text}");
+        };
+        let (mut graves, mut coffins) = (0, 0);
+        for (&p, &who) in world.graves() {
+            if world.furniture().get(&p) == Some(&sim::Furniture::Coffin) {
+                says(p, "in the coffin: ", who);
+                coffins += 1;
+            } else {
+                says(p, "grave of ", who);
+                graves += 1;
+            }
+        }
+        assert!(graves > 0 && coffins > 0);
+        for (&who, r) in world.remains().iter().filter(|(_, r)| r.trip.is_none()) {
+            says(r.pos, "body of ", who);
+        }
+    }
+
+    #[test]
+    fn a_taken_tomb_tile_is_marked_and_a_free_one_is_not() {
+        let sim = hall();
+        let world = &sim.world;
+        let (sx, ..) = world.map().size();
+        let (&grave, _) = world.graves().iter().next().expect("one");
+        let decor = level_decor(world, grave.z, true);
+        let on = |p: Pos| &decor[(p.y * sx + p.x) as usize];
+        for &p in world.graves().keys() {
+            assert!(on(p).part.is_some(), "{p:?}");
+            let shut = on(p).piece == Some(sim::Furniture::Coffin);
+            assert_eq!(on(p).part, Some(render::shapes::Part::grave(shut)));
+        }
+        let free = Pos::new(32, 12, grave.z);
+        assert_eq!(world.buried_at(free), None);
+        assert!(on(free).part.is_none());
     }
 }

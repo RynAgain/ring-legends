@@ -214,6 +214,7 @@ pub use world::{
     LIBRARY_CAP, NOTABLE_SCORE, READ_EVERY, READ_TICKS, REVEL_EVERY, REVEL_TICKS, Reading, Revel,
     Revelry, Show,
 };
+pub use world::{LastTrip, Remains};
 pub use world::{MAX_ROLES, Role, RoleId};
 pub use world::{MOST_PULL, Post, UNMANAGED_ORDERS, blurred};
 pub use world::{ManEdit, Posting, SHIFT_TICKS, engine_posts};

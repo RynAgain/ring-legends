@@ -82,6 +82,9 @@ pub enum Furniture {
     /// Where a cart stops and unloads into the stockpile beside it. See
     /// [`super::carts`].
     TrackStop,
+    /// Set up from a coffin item. In a tomb it is taken before a bare
+    /// tile. Saves keep a piece's place in this list: a new one goes last.
+    Coffin,
 }
 
 /// Tiles the smallest warehouse covers.
@@ -146,6 +149,7 @@ impl Furniture {
             Furniture::Track => 141,
             Furniture::MotorTrack => 142,
             Furniture::TrackStop => 143,
+            Furniture::Coffin => 144,
         }
     }
 }
@@ -174,7 +178,7 @@ pub enum ZoneKind {
     Library,
     /// Piles here cannot be stolen. See [`super::justice`].
     Vault,
-    /// Where the dead are buried. See [`World::bury`].
+    /// Where the dead are buried. See [`World::remains`].
     Tomb,
     /// A room for a post holder who needs an office. See
     /// [`super::posts::Post::needs_office`].

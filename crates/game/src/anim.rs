@@ -80,7 +80,8 @@ pub fn facts_of(world: &World, id: CitizenId, moving: bool) -> Facts {
                 k.fetch.is_some_and(|f| f.carrying) || k.barrel.is_some_and(|i| i.carrying)
             })
             || c.carry.is_some_and(|k| k.carrying)
-            || c.crew.is_some_and(|k| k.carrying),
+            || c.crew.is_some_and(|k| k.carrying)
+            || world.bearing(id).is_some(),
         down: c.body.harm() >= DOWN_AT,
         fighting: c.body.can_fight() && foe_beside(world, c.pos),
         hammer: c.arms.worn.iter().any(|w| w.kind == ItemKind::Hammer),
@@ -222,7 +223,7 @@ pub fn frame_index(pose: Pose, step: Step, clock: Clock, who: Who) -> usize {
         }
         Pose::Sleep => cycle(1.2),
         Pose::Sit => cycle(0.7),
-        Pose::Down => 0,
+        Pose::Down | Pose::Dead => 0,
     }
 }
 

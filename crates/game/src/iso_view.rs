@@ -257,6 +257,7 @@ pub(crate) fn grow(
             With<AnimalSprite>,
             With<RaiderSprite>,
             With<MonsterSprite>,
+            With<BodySprite>,
         )>,
     >,
 ) {

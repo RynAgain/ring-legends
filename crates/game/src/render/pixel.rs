@@ -460,7 +460,8 @@ pub fn piece_color(piece: Piece) -> Rgb {
             | Furniture::Track
             | Furniture::MotorTrack
             | Furniture::TrackStop
-            | Furniture::OfferingPlace,
+            | Furniture::OfferingPlace
+            | Furniture::Coffin,
         ) => BENCH_TOP,
         Piece::Wall | Piece::Floor | Piece::Stair | Piece::Ramp => goods_color(material::BLOCK),
         Piece::Mechanism(_) => MECH_IRON,

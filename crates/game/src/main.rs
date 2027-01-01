@@ -238,7 +238,7 @@ fn game(app: &mut App) {
                 (draw_map, draw_iso, canopy, rain::pass, rain::draw).chain(),
                 sync_citizens,
                 sync_animals,
-                (sync_raiders, sync_monsters),
+                (sync_raiders, sync_monsters, sync_bodies),
                 (
                     markers,
                     iso_view::iso_quad,

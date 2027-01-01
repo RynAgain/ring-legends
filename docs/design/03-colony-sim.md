@@ -31,6 +31,15 @@ The colony is lost when no citizen the player directs is left alive. Founders gr
 
 Status: in. `World::lost`, `Event::ColonyLost` at the last death and `Command::SendSettlers` (a group with provisions at the first walkable edge tile from a random point). The client shows a panel with "Send settlers to reclaim it" while the colony is lost; starting a new colony comes with the title screen.
 
+## Bodies and tombs
+
+- An adult citizen who dies on the map leaves a body where they fell. It lies on the floor below if they fell, and is washed to the nearest dry floor from deep water. Magma leaves none. Raiders, animals and beasts leave none yet.
+- Bodies are a list of their own in the world, not items: a body has no material, quality or worth and is never stored, sold or stolen.
+- A hauler carries a body to a free tile of a Tomb zone on any level they can walk to. A tile with a coffin comes first, and with the Family housing rule the tomb of their kin before that. Without a free tile the body waits. Nobody goes to a body, or to a grave, beside raiders, beasts, fire or magma.
+- Coffins are made of wood at the carpenter, of stone at the stonecutter and of metal at the forge, and set up from the Build menu. Taking one down leaves whoever lay in it in a plain grave. Digging away or walling up a grave brings the body out, to be buried again.
+- Grief, in mood lost and days from the death: for kin 12 for up to 20 days while the body lies, 6 for up to 10 in a grave, 5 in a coffin; for a friend 8 for up to 12, then 4 for up to 6, or 3 in a coffin. A burial replaces the grief of the death and never adds to it.
+- The auto fort lays out its tomb as before and makes no coffins.
+
 ## Jobs
 
 - A **job board** of open jobs (dig, haul, craft, cook, write, ...). Each job has requirements, a location and a priority.

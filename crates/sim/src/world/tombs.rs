@@ -1,11 +1,49 @@
-//! Tombs. When an adult citizen dies, the body goes to the nearest free
-//! tile of a Tomb zone on its level, and the tile keeps the name. Nobody
-//! carries the body there; the grave simply takes the tile where the
-//! zone has room. Those who loved the dead grieve less when there is a
-//! grave, and a post holder's burial is written in the colony's history.
+//! Bodies and tombs. An adult citizen who dies on the map leaves a body
+//! where they fell. A hauler carries it to a free tile of a Tomb zone on
+//! any level they can walk to, a tile with a coffin first, and the tile
+//! keeps the name. Without a free tile the body waits. Those who loved the
+//! dead grieve hard while the body lies and less once it has a grave, and
+//! a post holder's burial is written in the colony's history.
+//!
+//! A body is kept in a list of its own and is no item: it has no material,
+//! quality or worth, is never stored, sold or stolen, and belongs in one
+//! kind of place only.
 
-use super::{CitizenId, World, ZoneKind};
-use crate::{Happened, PersonId, Pos};
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::{Citizen, CitizenId, Furniture, World, ZoneId, ZoneKind};
+use crate::{Happened, Labors, PersonId, Pos, Shape};
+
+/// Most bodies a pass looks for a grave and a hauler for.
+const TRIPS_PER_PASS: usize = 4;
+/// How far a body is washed or pushed from a tile it cannot lie on.
+const WASH_RANGE: i32 = 8;
+/// Water from here up carries a body off.
+const WASH_DEPTH: u8 = 4;
+
+/// A dead citizen with no grave yet.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Remains {
+    /// Where the body lies, or was lifted from.
+    pub pos: Pos,
+    /// The tick of the death.
+    pub died: u64,
+    /// Held a post, so the burial goes into the history.
+    post: bool,
+    /// Who grieves, and whether as kin.
+    pub(super) mourners: Vec<(CitizenId, bool)>,
+    pub trip: Option<LastTrip>,
+}
+
+/// A body on its way to a grave.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct LastTrip {
+    pub by: CitizenId,
+    /// The tomb tile kept for it.
+    pub to: Pos,
+    /// Off the ground and in their arms.
+    pub lifted: bool,
+}
 
 impl World {
     /// Who lies at `p`, if it is a grave.
@@ -13,31 +51,433 @@ impl World {
         self.tombs.get(&p).copied()
     }
 
-    /// Whether `person` has a grave.
-    pub(super) fn has_grave(&self, person: PersonId) -> bool {
-        self.tombs.values().any(|&who| who == person)
+    /// Every grave and who lies there.
+    pub fn graves(&self) -> &BTreeMap<Pos, PersonId> {
+        &self.tombs
     }
 
-    /// Lays `person`, who died at `at`, in the nearest free tomb tile.
-    pub(super) fn bury(&mut self, cid: CitizenId, person: PersonId, at: Pos) {
-        let with_kin = self.buries_with_kin();
-        let spot = self
-            .zones
+    /// The dead without a grave.
+    pub fn remains(&self) -> &BTreeMap<PersonId, Remains> {
+        &self.remains
+    }
+
+    /// The bodies that lie at `p`, leaving out one being carried past.
+    pub fn bodies_at(&self, p: Pos) -> impl Iterator<Item = PersonId> {
+        self.remains
             .iter()
-            .filter(|(_, z)| z.kind == ZoneKind::Tomb)
-            .flat_map(|(id, z)| {
-                let kin = with_kin && self.tomb_has_kin(id, person);
-                z.area.positions().map(move |p| (!kin, p))
-            })
-            .filter(|(_, p)| p.z == at.z && !self.tombs.contains_key(p) && self.map.walkable(*p))
-            .min_by_key(|(far, p)| (*far, (p.x - at.x).abs() + (p.y - at.y).abs(), *p))
-            .map(|(_, p)| p);
-        let Some(spot) = spot else {
+            .filter(move |(_, r)| r.pos == p && !r.trip.is_some_and(|t| t.lifted))
+            .map(|(&who, _)| who)
+    }
+
+    /// Whose body the citizen has in their arms.
+    pub fn bearing(&self, cid: CitizenId) -> Option<PersonId> {
+        let who = self.citizens.get(cid)?.bears?;
+        self.bearer(who).map(|_| who)
+    }
+
+    /// Who has the body in their arms.
+    pub fn bearer(&self, who: PersonId) -> Option<CitizenId> {
+        let trip = self.remains.get(&who)?.trip?;
+        trip.lifted.then_some(trip.by)
+    }
+
+    /// Whether the tile is part of a tomb.
+    pub fn in_tomb(&self, p: Pos) -> bool {
+        self.zone_at(p)
+            .is_some_and(|(_, z)| z.kind == ZoneKind::Tomb)
+    }
+
+    pub(super) fn has_coffin(&self, p: Pos) -> bool {
+        self.furniture.get(&p) == Some(&Furniture::Coffin)
+    }
+
+    /// Lays out the body of `person`, who died at `at`. Magma leaves none.
+    pub(super) fn lay_out(&mut self, cid: CitizenId, person: PersonId, at: Pos) {
+        if self.map.get(at).is_none() || self.magma_depth(at) > 0 {
             return;
+        }
+        let post = self.post_of(cid).is_some();
+        self.remains.insert(
+            person,
+            Remains {
+                pos: self.resting_place(at),
+                died: self.tick,
+                post,
+                mourners: Vec::new(),
+                trip: None,
+            },
+        );
+        self.goods_version += 1;
+    }
+
+    /// Where a body at `p` comes to lie: there, on the ground below an open
+    /// tile, or on the nearest dry floor. It stays put when there is none.
+    fn resting_place(&self, p: Pos) -> Pos {
+        let dry = |q: Pos| {
+            self.map.walkable(q) && self.water_depth(q) < WASH_DEPTH && self.magma_depth(q) == 0
         };
-        self.tombs.insert(spot, person);
-        if self.post_of(cid).is_some() {
-            self.chronicle(Happened::ColonyBurial { person });
+        let mut at = p;
+        while !self.map.walkable(at)
+            && self.map.get(at).is_some_and(|t| t.shape() == Shape::Open)
+            && self.map.get(at.down()).is_some()
+        {
+            at = at.down();
+        }
+        if dry(at) {
+            return at;
+        }
+        let home = self.reach.region(&self.map, at);
+        (-WASH_RANGE..=WASH_RANGE)
+            .flat_map(|dy| (-WASH_RANGE..=WASH_RANGE).map(move |dx| at.offset(dx, dy, 0)))
+            .filter(|&q| dry(q))
+            .min_by_key(|&q| {
+                let apart = home.is_some() && self.reach.region(&self.map, q) != home;
+                (apart, (q.x - at.x).abs() + (q.y - at.y).abs(), q)
+            })
+            .unwrap_or(p)
+    }
+
+    /// Whether a hauler at `p` would walk into a fight, a beast, fire or
+    /// magma.
+    fn deadly(&self, p: Pos) -> bool {
+        let burns = (-1..=1)
+            .flat_map(|dy| (-1..=1).map(move |dx| p.offset(dx, dy, 0)))
+            .any(|q| self.fire_at(q) > 0 || self.magma_depth(q) > 0);
+        burns
+            || self.raider_near(p)
+            || self.giant_near(p)
+            || self.monsters().iter().any(|m| super::fight::near(p, m.pos))
+    }
+
+    /// Bodies on ground that went away, under water or in magma, and trips
+    /// that lost their grave or became deadly.
+    pub(super) fn settle_remains(&mut self) {
+        if self.remains.is_empty() {
+            return;
+        }
+        let all: Vec<PersonId> = self.remains.keys().copied().collect();
+        for who in all {
+            let r = &self.remains[&who];
+            let (pos, trip) = (r.pos, r.trip);
+            if let Some(t) = trip
+                && (!self.in_tomb(t.to)
+                    || self.tombs.contains_key(&t.to)
+                    || !self.map.walkable(t.to)
+                    || self.deadly(t.to)
+                    || !t.lifted && self.deadly(pos))
+            {
+                self.end_trip(who);
+            }
+            if trip.is_some_and(|t| t.lifted) {
+                continue;
+            }
+            if self.magma_depth(pos) > 0 {
+                self.end_trip(who);
+                self.remains.remove(&who);
+                self.goods_version += 1;
+                continue;
+            }
+            let to = self.resting_place(pos);
+            if to != pos {
+                self.end_trip(who);
+                self.remains.get_mut(&who).expect("listed").pos = to;
+                self.goods_version += 1;
+            }
         }
     }
+
+    /// Sends haulers for bodies. The free tomb tiles are listed once a pass
+    /// and only when a body waits and someone could fetch it, so a colony
+    /// without bodies pays nothing.
+    pub(super) fn assign_burials(&mut self) {
+        let lying: Vec<(PersonId, Pos)> = self
+            .remains
+            .iter()
+            .filter(|(_, r)| r.trip.is_none())
+            .map(|(&who, r)| (who, r.pos))
+            .collect();
+        if lying.is_empty() {
+            return;
+        }
+        let mut waiting = self.waiting(Labors::HAULING);
+        if waiting.is_empty() {
+            return;
+        }
+        let mut free = self.free_tomb_tiles();
+        let with_kin = self.buries_with_kin();
+        let first = (self.tick / super::ASSIGN_PERIOD) as usize % lying.len();
+        let mut tries = 0;
+        for &(who, from) in lying[first..].iter().chain(&lying[..first]) {
+            if free.is_empty() || tries == TRIPS_PER_PASS {
+                return;
+            }
+            let Some(region) = self.reach.region(&self.map, from) else {
+                continue;
+            };
+            if !waiting.any_in(region) || self.deadly(from) {
+                continue;
+            }
+            tries += 1;
+            let kin: BTreeSet<ZoneId> = if with_kin {
+                let zones: BTreeSet<ZoneId> = free.values().map(|&(_, z)| z).collect();
+                zones
+                    .into_iter()
+                    .filter(|&z| self.tomb_has_kin(z, who))
+                    .collect()
+            } else {
+                BTreeSet::new()
+            };
+            let rank = |&(coffin, zone): &(bool, ZoneId)| {
+                2 * u8::from(!kin.contains(&zone)) + u8::from(!coffin)
+            };
+            let best = free
+                .iter()
+                .filter(|&(&p, _)| self.reach.region(&self.map, p) == Some(region))
+                .map(|(_, tile)| rank(tile))
+                .min();
+            let Some(best) = best else {
+                continue;
+            };
+            let mut path = std::mem::take(&mut self.scratch_path);
+            let found = self.search.best(&self.map, from, &mut path, best, |p| {
+                free.get(&p).map(|tile| (rank(tile), ()))
+            });
+            self.scratch_path = path;
+            let Some((to, _)) = found.filter(|&(to, _)| !self.deadly(to)) else {
+                continue;
+            };
+            let able: BTreeSet<CitizenId> = self
+                .citizens
+                .iter()
+                .filter(|&(id, c)| self.alert.may_work(id, c, &self.burrows, from))
+                .map(|(id, _)| id)
+                .collect();
+            let fit = |id: CitizenId, _: &Citizen| able.contains(&id);
+            let Some((cid, path)) = self.nearest_fit(to, from, &mut waiting, fit) else {
+                continue;
+            };
+            free.remove(&to);
+            self.remains.get_mut(&who).expect("listed").trip = Some(LastTrip {
+                by: cid,
+                to,
+                lifted: false,
+            });
+            let c = self.citizens.get_mut(cid).expect("live");
+            c.path = path;
+            c.bears = Some(who);
+        }
+    }
+
+    /// Tomb tiles nobody lies in and no trip ends at: whether each has a
+    /// coffin, and its zone.
+    fn free_tomb_tiles(&self) -> BTreeMap<Pos, (bool, ZoneId)> {
+        let kept: BTreeSet<Pos> = self
+            .remains
+            .values()
+            .filter_map(|r| r.trip.map(|t| t.to))
+            .collect();
+        self.zones
+            .iter()
+            .filter(|(_, z)| z.kind == ZoneKind::Tomb)
+            .flat_map(|(id, z)| z.area.positions().map(move |p| (p, id)))
+            .filter(|(p, _)| {
+                !self.tombs.contains_key(p) && !kept.contains(p) && self.map.walkable(*p)
+            })
+            .map(|(p, id)| (p, (self.has_coffin(p), id)))
+            .collect()
+    }
+
+    /// At the body, or at the grave with it.
+    pub(super) fn work_burial(&mut self, cid: CitizenId) {
+        let c = self.citizens.get(cid).expect("live");
+        let (at, who) = (c.pos, c.bears.expect("called for bearers"));
+        let Some((pos, trip)) = self
+            .remains
+            .get(&who)
+            .and_then(|r| r.trip.map(|t| (r.pos, t)))
+        else {
+            self.citizens.get_mut(cid).expect("live").bears = None;
+            return;
+        };
+        if trip.lifted {
+            if at == trip.to && !self.tombs.contains_key(&at) {
+                self.entomb(who, at);
+            } else {
+                self.end_trip(who);
+            }
+            return;
+        }
+        if at != pos || self.deadly(at) {
+            self.end_trip(who);
+            return;
+        }
+        let mut path = std::mem::take(&mut self.citizens.get_mut(cid).expect("live").path);
+        let found = self.search.best(&self.map, at, &mut path, 0, |p| {
+            (p == trip.to).then_some((0, ()))
+        });
+        self.citizens.get_mut(cid).expect("live").path = path;
+        if found.is_none() {
+            self.end_trip(who);
+            return;
+        }
+        let r = self.remains.get_mut(&who).expect("checked above");
+        r.trip = Some(LastTrip {
+            lifted: true,
+            ..trip
+        });
+        self.goods_version += 1;
+    }
+
+    fn entomb(&mut self, who: PersonId, at: Pos) {
+        let Some(r) = self.remains.remove(&who) else {
+            return;
+        };
+        if let Some(t) = r.trip
+            && let Some(c) = self.citizens.get_mut(t.by)
+        {
+            c.bears = None;
+            c.path.clear();
+        }
+        self.tombs.insert(at, who);
+        self.goods_version += 1;
+        self.rooms_version += 1;
+        if r.post {
+            self.chronicle(Happened::ColonyBurial { person: who });
+        }
+        self.ease_grief(&r, self.has_coffin(at));
+    }
+
+    /// A coffin of `made` at `at`.
+    #[doc(hidden)]
+    pub fn put_coffin_for_tests(&mut self, at: Pos, made: crate::MaterialId) {
+        let id = self.make_item(at, crate::ItemKind::Coffin, made, 0, None);
+        self.lift_item(id);
+        self.placed.insert(at, id);
+        self.place_furniture(crate::Area::single(at), Furniture::Coffin);
+    }
+
+    /// Kills the citizen at `at`, where they are buried at once if it is a
+    /// tomb.
+    #[doc(hidden)]
+    pub fn die_for_tests(&mut self, cid: CitizenId, at: Pos) {
+        let c = self.citizens.get_mut(cid).expect("live");
+        c.pos = at;
+        let person = c.person.expect("somebody");
+        self.kill(cid, crate::Death::Bled);
+        if self.in_tomb(at) {
+            self.entomb(person, at);
+        }
+    }
+
+    /// Puts a carried body down where its bearer stands and frees them and
+    /// the grave.
+    fn end_trip(&mut self, who: PersonId) {
+        let Some(t) = self.remains.get_mut(&who).and_then(|r| r.trip.take()) else {
+            return;
+        };
+        if let Some(c) = self.citizens.get_mut(t.by) {
+            c.bears = None;
+            c.path.clear();
+            if t.lifted {
+                self.remains.get_mut(&who).expect("checked above").pos = c.pos;
+                self.goods_version += 1;
+            }
+        }
+    }
+
+    pub(super) fn drop_burial(&mut self, cid: CitizenId) {
+        if let Some(who) = self.citizens.get_mut(cid).expect("live").bears.take() {
+            self.end_trip(who);
+        }
+    }
+
+    /// Moves the bodies on `p` to `to` when the tile under them goes away.
+    /// A grave there opens: whoever lay in it waits for a new one.
+    pub(super) fn displace_remains(&mut self, p: Pos, to: Pos) {
+        if self.remains.is_empty() && self.tombs.is_empty() {
+            return;
+        }
+        if let Some(who) = self.tombs.remove(&p) {
+            self.remains.insert(
+                who,
+                Remains {
+                    pos: to,
+                    died: self.tick,
+                    post: false,
+                    mourners: Vec::new(),
+                    trip: None,
+                },
+            );
+            self.goods_version += 1;
+            self.rooms_version += 1;
+        }
+        let hit: Vec<PersonId> = self
+            .remains
+            .iter()
+            .filter(|(_, r)| {
+                r.trip.is_some_and(|t| t.to == p) || r.pos == p && !r.trip.is_some_and(|t| t.lifted)
+            })
+            .map(|(&who, _)| who)
+            .collect();
+        for who in hit {
+            self.end_trip(who);
+            let r = self.remains.get_mut(&who).expect("listed");
+            if r.pos == p {
+                r.pos = to;
+                self.goods_version += 1;
+            }
+        }
+    }
+
+    /// Tells each bearer again what they carry, which a save leaves to the
+    /// list of bodies.
+    pub(super) fn rebuild_bearers(&mut self) {
+        for (&who, r) in &mut self.remains {
+            let Some(t) = r.trip else {
+                continue;
+            };
+            match self.citizens.get_mut(t.by) {
+                Some(c) => c.bears = Some(who),
+                None => r.trip = None,
+            }
+        }
+    }
+
+    /// Every trip has one bearer who knows of it, ends at a tile of its
+    /// own, and nobody both lies out and has a grave.
+    pub(super) fn remains_consistent(&self) -> Result<(), Pos> {
+        let mut ends = BTreeSet::new();
+        for (&who, r) in &self.remains {
+            if let Some(t) = r.trip
+                && (self.citizens.get(t.by).and_then(|c| c.bears) != Some(who)
+                    || !ends.insert(t.to))
+            {
+                return Err(r.pos);
+            }
+            if self.map.get(r.pos).is_none() {
+                return Err(r.pos);
+            }
+        }
+        if !self.remains.is_empty()
+            && let Some((&p, _)) = self
+                .tombs
+                .iter()
+                .find(|(_, w)| self.remains.contains_key(w))
+        {
+            return Err(p);
+        }
+        let bearers = self.citizens.iter().filter(|(_, c)| c.bears.is_some());
+        for (cid, c) in bearers {
+            let who = c.bears.expect("filtered");
+            let known = self.remains.get(&who).and_then(|r| r.trip);
+            if known.is_none_or(|t| t.by != cid) {
+                return Err(c.pos);
+            }
+        }
+        Ok(())
+    }
 }
+
+#[cfg(test)]
+#[path = "tombs_tests.rs"]
+mod tests;

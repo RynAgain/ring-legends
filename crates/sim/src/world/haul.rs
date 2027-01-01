@@ -284,6 +284,7 @@ impl World {
             self.drop_goods(to, pile.material, pile.amount);
         }
         self.displace_items(p, to);
+        self.displace_remains(p, to);
     }
 
     /// Fallen fruit is carried off only from the Gather zone; outside it,

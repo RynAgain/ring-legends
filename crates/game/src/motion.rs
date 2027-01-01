@@ -116,6 +116,9 @@ impl Who {
     pub fn monster(id: u32) -> Who {
         Who(3, id)
     }
+    pub fn body(id: sim::PersonId) -> Who {
+        Who(4, id)
+    }
 
     #[cfg(test)]
     pub fn animal_for_tests(index: u32) -> Who {

@@ -20,10 +20,12 @@ pub enum Pose {
     Down,
     /// Fighting with a war hammer.
     Smash,
+    /// Dead, a sheet over the legs.
+    Dead,
 }
 
 impl Pose {
-    pub const ALL: [Pose; 11] = [
+    pub const ALL: [Pose; 12] = [
         Pose::Idle,
         Pose::Walk,
         Pose::Dig,
@@ -35,6 +37,7 @@ impl Pose {
         Pose::Sit,
         Pose::Down,
         Pose::Smash,
+        Pose::Dead,
     ];
 
     /// Frames in the strip of this pose, the same for every look.
@@ -49,7 +52,7 @@ impl Pose {
             | Pose::Fight
             | Pose::Smash => 4,
             Pose::Sleep | Pose::Sit => 2,
-            Pose::Down => 1,
+            Pose::Down | Pose::Dead => 1,
         }
     }
 
@@ -305,7 +308,7 @@ fn lying(look: CitizenLook, up: i32) -> Frame {
 
 /// The whole figure laid on its back, head to the left: the standing
 /// sprite turned a quarter, squeezed a little so a body is not as wide as
-/// it was tall, a shadow under it and a small stain by the head.
+/// it was tall, and a shadow under it.
 fn fallen(standing: &Frame, child: bool) -> Frame {
     let (x0, x1, y0, y1) = standing.bounds();
     let (w, h) = (x1 - x0 + 1, y1 - y0 + 1);
@@ -346,6 +349,12 @@ fn fallen(standing: &Frame, child: bool) -> Frame {
             f.set(x, y + 1, [20, 24, 18, 120]);
         }
     }
+    f
+}
+
+/// Blood by the head of somebody fallen.
+fn stain(f: &mut Frame) {
+    let left = f.bounds().0;
     let under = (0..S)
         .rev()
         .find(|&y| f.get(left + 3, y)[3] != 0)
@@ -353,7 +362,50 @@ fn fallen(standing: &Frame, child: bool) -> Frame {
     for (dx, dy) in [(2, 0), (3, 0), (3, 1)] {
         f.set(left + dx, under + dy, rgba([176, 36, 40]));
     }
-    f
+}
+
+/// A linen sheet over somebody fallen, from the waist to the feet, close
+/// to the body.
+fn sheet(f: &mut Frame) {
+    let (x0, x1, ..) = f.bounds();
+    let waist = x0 + (x1 - x0) * 11 / 20;
+    let solid = |x: i32| {
+        let mut ys = (0..S).filter(|&y| f.get(x, y)[3] == 255);
+        let top = ys.next()?;
+        Some((top, ys.next_back().unwrap_or(top)))
+    };
+    let spans: Vec<Option<(i32, i32)>> = (waist..=x1).map(solid).collect();
+    let last = spans.len() - 1;
+    for (i, span) in spans.iter().enumerate() {
+        let Some((mut top, mut low)) = *span else {
+            continue;
+        };
+        // Gaps between the legs and steps in the outline are bridged.
+        for &(t, l) in spans[i.saturating_sub(1)..=(i + 1).min(last)]
+            .iter()
+            .flatten()
+        {
+            (top, low) = (top.min(t), low.max(l));
+        }
+        if i == last {
+            (top, low) = (top + 2, low - 2);
+        }
+        for y in top..=low {
+            let fold = (y - top) % 5 == 3 && i % 7 != 2;
+            let colour = if i == last || y == top || y == low {
+                [104, 94, 88]
+            } else if i == 0 || i == 2 {
+                [196, 184, 164]
+            } else if i == 1 || y == top + 1 {
+                [255, 250, 236]
+            } else if fold || y >= low - 1 {
+                [206, 194, 174]
+            } else {
+                [238, 228, 208]
+            };
+            f.set(waist + i as i32, y, rgba(colour));
+        }
+    }
 }
 
 /// The frames of one pose of one look, each `SPRITE` square RGBA. Nobody
@@ -408,7 +460,14 @@ pub fn citizen_frames(look: CitizenLook, pose: Pose) -> Vec<Vec<u8>> {
             .collect(),
         Pose::Down => {
             let child = look.stage == LifeStage::Child;
-            vec![fallen(&figure(flat, &shut), child)]
+            let mut f = fallen(&figure(flat, &shut), child);
+            stain(&mut f);
+            vec![f]
+        }
+        Pose::Dead => {
+            let mut f = fallen(&figure(flat, &shut), false);
+            sheet(&mut f);
+            vec![f]
         }
     };
     debug_assert_eq!(frames.len(), pose.frames());

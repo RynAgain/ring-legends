@@ -216,7 +216,7 @@ impl Walk {
         Walk { app, target }
     }
 
-    fn sim(&self) -> &crate::Sim {
+    pub(crate) fn sim(&self) -> &crate::Sim {
         self.app.world().resource::<crate::Sim>()
     }
 
@@ -231,7 +231,7 @@ impl Walk {
         self.enter_as(adult)
     }
 
-    fn enter_as(&mut self, who: sim::CitizenId) -> Vec<Duration> {
+    pub(crate) fn enter_as(&mut self, who: sim::CitizenId) -> Vec<Duration> {
         self.app
             .world_mut()
             .resource_mut::<crate::view::View>()

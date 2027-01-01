@@ -287,6 +287,7 @@ impl World {
         if !labors.contains(Labors::HAULING) {
             self.drop_haul(citizen);
             self.drop_carry(citizen);
+            self.drop_burial(citizen);
         }
         if !labors.contains(Labors::MEDICINE)
             && self

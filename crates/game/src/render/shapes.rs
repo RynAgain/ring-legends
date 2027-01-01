@@ -23,6 +23,10 @@ pub enum Thing {
     Mech(MechKind, bool),
     /// A barrel put down somewhere.
     Barrel,
+    /// A mound with a headstone.
+    Grave,
+    /// A coffin with someone in it.
+    Coffin,
 }
 
 /// One tile of a thing, which may stand on several.
@@ -99,6 +103,16 @@ impl Part {
             y: 0,
             facing: 0,
         })
+    }
+
+    /// Where somebody lies, in a coffin or in the ground.
+    pub fn grave(coffin: bool) -> Part {
+        Part {
+            whole: if coffin { Thing::Coffin } else { Thing::Grave },
+            x: 0,
+            y: 0,
+            facing: 0,
+        }
     }
 
     /// A door's leaf without its frame.
@@ -185,6 +199,7 @@ pub enum Stuff {
     Bread,
     Green,
     Grain,
+    Earth,
 }
 
 /// A box: its near and far corners, in units from the north west corner of
@@ -404,6 +419,7 @@ impl Stuff {
             Stuff::Bread => coarse([214, 152, 80], 0.1),
             Stuff::Green => coarse([104, 156, 70], 0.18),
             Stuff::Grain => fine([226, 202, 130], 0.12),
+            Stuff::Earth => coarse([96, 74, 54], 0.22),
         }
     }
 }
@@ -528,6 +544,8 @@ fn cubes(thing: Thing) -> Option<Vec<Cube>> {
                 (19.4, 20.4),
             );
         }
+        Thing::Grave => grave(&mut kit),
+        Thing::Coffin => shut_coffin(&mut kit),
     }
     Some(kit.0)
 }
@@ -975,6 +993,77 @@ fn ballista(k: &mut Kit) {
         .cube(Iron, (13.0, 17.0), (70.5, 89.5), (2.0, 12.5));
 }
 
+/// A coffin's outline from the head down: half its width, and from where to
+/// where.
+const COFFIN: [(f32, Span); 4] = [
+    (5.5, (2.0, 6.0)),
+    (8.5, (6.0, 14.0)),
+    (7.0, (14.0, 22.0)),
+    (5.5, (22.0, 30.0)),
+];
+
+/// The lid off and leaning on the side, nobody in it.
+fn open_coffin(k: &mut Kit) {
+    use Stuff::*;
+    let (mid, thick, top) = (11.5, 1.8, 10.0);
+    for (half, y) in COFFIN {
+        let x = (mid - half, mid + half);
+        let inside = (y.0.max(3.8), y.1.min(28.2));
+        k.cube(Wood, x, y, (0.0, 2.0))
+            .cube(Soot, (x.0 + thick, x.1 - thick), inside, (2.0, 2.4))
+            .cube(Wood, (x.0, x.0 + thick), y, (2.0, top))
+            .cube(Wood, (x.1 - thick, x.1), y, (2.0, top));
+        let third = half * 0.4;
+        for (i, x) in [28.0, 24.8, 21.6].into_iter().enumerate() {
+            let low = third * i as f32;
+            k.cube(Wood, (x, x + 3.4), y, (low, low + third));
+        }
+    }
+    for y in [(2.0, 3.8), (28.2, 30.0)] {
+        k.cube(Wood, (mid - 5.5, mid + 5.5), y, (2.0, top));
+    }
+}
+
+fn shut_coffin(k: &mut Kit) {
+    use Stuff::*;
+    for (half, y) in COFFIN {
+        k.cube(Wood, (16.0 - half, 16.0 + half), y, (0.0, 9.0))
+            .cube(
+                DarkWood,
+                (15.0 - half, 17.0 + half),
+                (y.0 - 0.8, y.1 + 0.8),
+                (9.0, 11.0),
+            )
+            .cube(Wood, (18.0 - half, 14.0 + half), y, (11.0, 13.5));
+    }
+    k.cube(Brass, (12.5, 19.5), (7.5, 12.0), (13.5, 14.3)).cube(
+        Brass,
+        (15.0, 17.0),
+        (14.5, 25.0),
+        (13.5, 14.3),
+    );
+}
+
+fn grave(k: &mut Kit) {
+    use Stuff::*;
+    for (half, y, high) in [
+        (7.0, (8.0, 10.5), 3.0),
+        (8.5, (10.5, 27.0), 2.5),
+        (6.8, (10.0, 25.5), 4.5),
+        (4.0, (11.5, 22.5), 6.0),
+        (6.5, (27.0, 29.5), 2.0),
+        (3.5, (29.5, 30.8), 1.0),
+    ] {
+        k.cube(Earth, (16.0 - half, 16.0 + half), y, (0.0, high));
+    }
+    k.cube(Stone, (6.0, 26.0), (1.5, 8.0), (0.0, 3.0))
+        .cube(PaleStone, (8.0, 24.0), (2.5, 6.5), (3.0, 20.0))
+        .cube(PaleStone, (10.5, 21.5), (2.5, 6.5), (20.0, 23.5));
+    for h in [9.0, 12.5, 16.0] {
+        k.cube(Slate, (11.0, 21.0), (6.5, 6.9), (h, h + 1.5));
+    }
+}
+
 /// The rest of the furniture, its front to the south; engines and belts
 /// face east.
 fn furnishing(k: &mut Kit, piece: Furniture) -> Option<()> {
@@ -1023,6 +1112,7 @@ fn furnishing(k: &mut Kit, piece: Furniture) -> Option<()> {
                 .cube(Wood, (1.0, 31.0), (9.0, 24.0), (25.0, 27.5))
                 .cube(Wood, (1.0, 31.0), (13.0, 20.0), (27.5, 30.0));
         }
+        Furniture::Coffin => open_coffin(k),
         Furniture::CompostBin => {
             k.cube(Leather, (5.0, 27.0), (5.0, 27.0), (0.0, 9.0))
                 .drum(Green, (12.0, 12.0), 5.0, (9.0, 12.0))
@@ -1733,7 +1823,7 @@ mod tests {
             .into_iter()
             .map(Thing::Piece)
             .chain(mechs)
-            .chain([Thing::Barrel])
+            .chain([Thing::Barrel, Thing::Grave, Thing::Coffin])
             .collect()
     }
 
@@ -1745,6 +1835,8 @@ mod tests {
             }
             Thing::Mech(kind, on) => vec![Part::mech(kind, on, false).unwrap()],
             Thing::Barrel => Part::item(barrel()).into_iter().collect(),
+            Thing::Grave => vec![Part::grave(false)],
+            Thing::Coffin => vec![Part::grave(true)],
         }
     }
 

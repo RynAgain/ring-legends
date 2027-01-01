@@ -246,6 +246,7 @@ const STONECUTTER: &[Recipe] = &[
     Recipe::item(material::STONE, 2, 100, ItemKind::Table),
     Recipe::item(material::STONE, 3, 100, ItemKind::Bed),
     Recipe::item(material::STONE, 1, 80, ItemKind::Mechanism),
+    Recipe::item(material::STONE, 3, 100, ItemKind::Coffin),
 ];
 const SMELTER: &[Recipe] = &[
     Recipe::bulk(material::ORE, 2, 80, material::METAL, 1),
@@ -280,6 +281,7 @@ const CARPENTER: &[Recipe] = &[
     Recipe::item(material::WOOD, 2, 70, ItemKind::Shield),
     Recipe::item(material::WOOD, 1, 40, ItemKind::Arrow),
     Recipe::item(material::WOOD, 2, 60, ItemKind::BallistaBolt),
+    Recipe::item(material::WOOD, 3, 90, ItemKind::Coffin),
 ];
 /// The metals a forge order can name, besides any metal.
 const METALS: [MaterialId; 5] = [
@@ -307,15 +309,15 @@ const fn with_metals(list: &[Recipe]) -> usize {
 }
 
 /// [`FORGE_BASE`], then each of its metal recipes again for each of
-/// [`METALS`], then [`FORGE_LATER`] the same way. Saves keep a recipe's
+/// [`METALS`], then [`FORGE_LATER`] and [`FORGE_LAST`] the same way. Saves keep a recipe's
 /// place in this list: a new forge recipe or metal goes after all that are
 /// here.
 const fn forge_recipes<const N: usize>() -> [Recipe; N] {
     let mut out = [FORGE_BASE[0]; N];
     let mut at = 0;
     let mut part = 0;
-    while part < 2 {
-        let list = [FORGE_BASE, FORGE_LATER][part];
+    while part < 3 {
+        let list = [FORGE_BASE, FORGE_LATER, FORGE_LAST][part];
         let mut i = 0;
         while i < list.len() {
             out[at] = list[i];
@@ -342,9 +344,13 @@ const fn forge_recipes<const N: usize>() -> [Recipe; N] {
     out
 }
 
-const FORGE: &[Recipe] = &forge_recipes::<{ with_metals(FORGE_BASE) + with_metals(FORGE_LATER) }>();
+const FORGE: &[Recipe] = &forge_recipes::<
+    { with_metals(FORGE_BASE) + with_metals(FORGE_LATER) + with_metals(FORGE_LAST) },
+>();
 
 const FORGE_LATER: &[Recipe] = &[Recipe::item(material::METAL, 2, 100, ItemKind::Hammer)];
+
+const FORGE_LAST: &[Recipe] = &[Recipe::item(material::METAL, 3, 120, ItemKind::Coffin)];
 
 const FORGE_BASE: &[Recipe] = &[
     Recipe::item(material::METAL, 1, 90, ItemKind::Pick),
