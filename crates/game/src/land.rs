@@ -20,6 +20,18 @@ pub enum Land {
 }
 
 impl Land {
+    #[cfg(test)]
+    pub const ALL: [Land; 8] = [
+        Land::Meadow,
+        Land::Forest,
+        Land::Wetland,
+        Land::Steppe,
+        Land::Desert,
+        Land::Tundra,
+        Land::Hills,
+        Land::Mountains,
+    ];
+
     /// `None` for water, which is no ground.
     pub fn of(biome: Biome) -> Option<Land> {
         Some(match biome {
@@ -225,9 +237,7 @@ mod tests {
     fn another_land_comes_in_over_its_side_with_a_ragged_edge() {
         let (here, there) = (Land::Forest, Land::Desert);
         let lands = Lands::lay(key(here, [here, there, here, here]));
-        let row = |y: i32| -> Vec<Land> {
-            (0..SIZE).map(|x| lands.at(x, y)[0].land).collect()
-        };
+        let row = |y: i32| -> Vec<Land> { (0..SIZE).map(|x| lands.at(x, y)[0].land).collect() };
         let mut depths = Vec::new();
         for y in 0..SIZE {
             let row = row(y);

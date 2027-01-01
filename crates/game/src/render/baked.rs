@@ -12,11 +12,13 @@ use super::pixel::{
     noise, plot_pixel, scale, shade_leaf, tree_pixel, tree_shadow, zone_color,
 };
 use super::shapes::{Dot, Part, from_above};
+use super::turf;
 use super::wood;
 use super::{
     Around, Art, CitizenLook, Decor, Ghost, Goods, ItemLook, Mark, MechLook, MonsterLook,
     PlantLook, PlotLook, Pose, Rgb, TreeLook, citizen_frames, shore_banks,
 };
+use crate::land::{Corners, Turf};
 use sim::{Map, MaterialId, Piece, Pos, Shape, Species, Tile, ZoneKind, material};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -30,13 +32,13 @@ const MARK_DOWN: Rgb = [120, 200, 255];
 
 const AREA: usize = (PX * PX) as usize;
 /// Ground sheets repeat every this many tiles.
-const SHEET_TILES: i32 = 16;
-const SHEET: i32 = SHEET_TILES * PX;
+pub(super) const SHEET_TILES: i32 = 16;
+pub(super) const SHEET: i32 = SHEET_TILES * PX;
 
 /// A seamless sheet of ground, `SHEET` pixels square.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Ground {
-    Grass,
+    Turf(Turf),
     Floor(MaterialId),
     Rock(MaterialId),
     Water,
@@ -92,12 +94,30 @@ pub struct Baked {
     lips: Vec<Shade>,
     stair: Overlay,
     ramp: Overlay,
+    /// See [`turf::strays`].
+    strays: Vec<f32>,
 }
 
 impl Default for Baked {
     fn default() -> Baked {
         Baked::new()
     }
+}
+
+/// What a tile itself is drawn with.
+#[derive(Clone, Copy, Default)]
+struct Under {
+    /// Stands in for open water, when given.
+    fill: Option<Rgb>,
+    turf: Corners,
+}
+
+/// Where each row of pixels of the tile at `p` starts in a ground sheet. Each
+/// level has its own place in the sheet so levels differ.
+fn square(p: Pos) -> impl Iterator<Item = usize> {
+    let sx = (p.x + 5 * p.z).rem_euclid(SHEET_TILES) * PX;
+    let sy = (p.y + 11 * p.z).rem_euclid(SHEET_TILES) * PX;
+    (0..PX).map(move |y| ((sy + y) * SHEET + sx) as usize)
 }
 
 /// Levels down that open air looks through before giving up.
@@ -114,6 +134,7 @@ impl Baked {
             lips: (0..16).map(|b| lip(walls(b))).collect(),
             stair: glyph(is_stair_glyph),
             ramp: glyph(is_ramp_glyph),
+            strays: turf::strays(),
         }
     }
 
@@ -133,22 +154,35 @@ impl Baked {
             .clone()
     }
 
-    /// Copies the tile at `p`'s square of a ground sheet into `out`. Each
-    /// level starts at its own place in the sheet so levels differ.
+    /// Copies the tile at `p`'s square of a ground sheet into `out`.
     fn copy_ground(&self, ground: Ground, p: Pos, out: &mut [Rgb]) {
         let sheet = self.sheet(ground);
-        let sx = (p.x + 5 * p.z).rem_euclid(SHEET_TILES) * PX;
-        let sy = (p.y + 11 * p.z).rem_euclid(SHEET_TILES) * PX;
-        for y in 0..PX {
-            let from = ((sy + y) * SHEET + sx) as usize;
-            out[(y * PX) as usize..((y + 1) * PX) as usize]
-                .copy_from_slice(&sheet[from..from + PX as usize]);
+        for (row, from) in out.chunks_exact_mut(PX as usize).zip(square(p)) {
+            row.copy_from_slice(&sheet[from..from + PX as usize]);
         }
     }
 
-    fn water(&self, map: &Map, p: Pos, fill: Option<Rgb>, out: &mut [Rgb]) {
+    /// Ground under the sky: where the corners of the tile differ, each has
+    /// the part of it nearest to it, with a ragged edge between.
+    fn turf(&self, corners: Corners, p: Pos, out: &mut [Rgb]) {
+        let (first, others) = turf::others(corners);
+        self.copy_ground(Ground::Turf(first), p, out);
+        for (kind, held) in others {
+            let sheet = self.sheet(Ground::Turf(kind));
+            for (y, from) in (0..PX).zip(square(p)) {
+                for x in 0..PX {
+                    let at = from + x as usize;
+                    if turf::share(held, x, y) > 0.5 + self.strays[at] {
+                        out[(y * PX + x) as usize] = sheet[at];
+                    }
+                }
+            }
+        }
+    }
+
+    fn water(&self, map: &Map, p: Pos, under: Under, out: &mut [Rgb]) {
         let banks = shore_banks(map, p);
-        if let Some(c) = fill {
+        if let Some(c) = under.fill {
             out.fill(c);
             if banks != 0 {
                 apply(out, &self.layer(Layer::Bank(banks)));
@@ -162,14 +196,13 @@ impl Baked {
     }
 
     /// A floor, stair or ramp of `tile` seen directly.
-    fn ground(&self, tile: Tile, p: Pos, around: Around, out: &mut [Rgb]) {
+    fn ground(&self, tile: Tile, p: Pos, around: Around, under: Under, out: &mut [Rgb]) {
         let m = tile.material();
-        let ground = if m == material::SOIL && around.sky {
-            Ground::Grass
+        if m == material::SOIL && around.sky {
+            self.turf(under.turf, p, out);
         } else {
-            Ground::Floor(m)
-        };
-        self.copy_ground(ground, p, out);
+            self.copy_ground(Ground::Floor(m), p, out);
+        }
         if around.walls.contains(&true) {
             apply_shade(out, &self.shadows[side_bits(around)]);
         }
@@ -187,7 +220,7 @@ impl Baked {
 
     /// What shows through open air from the open level `below`: unknown
     /// rock dimly, a wall's colour, water or the floor, dimmed.
-    fn seen_below(&self, map: &Map, below: Tile, p: Pos, fill: Option<Rgb>, out: &mut [Rgb]) {
+    fn seen_below(&self, map: &Map, below: Tile, p: Pos, under: Under, out: &mut [Rgb]) {
         if !below.revealed() {
             self.copy_ground(Ground::Unknown, p, out);
             blend_all(out, [0; 3], 102);
@@ -196,7 +229,7 @@ impl Baked {
         match below.shape() {
             Shape::Wall => out.fill(scale(material_color(below.material()), 0.42)),
             Shape::Liquid => {
-                self.water(map, p, fill, out);
+                self.water(map, p, under, out);
                 blend_all(out, OPEN_DARK, 115);
             }
             Shape::Open => out.fill(OPEN_DARK),
@@ -205,7 +238,7 @@ impl Baked {
                     sky: true,
                     walls: [false; 4],
                 };
-                self.ground(below, p, around, out);
+                self.ground(below, p, around, under, out);
                 blend_all(out, OPEN_DARK, 115);
             }
         }
@@ -214,14 +247,14 @@ impl Baked {
     /// Open air over more open air: the first thing seen within
     /// [`FAR_LEVELS`] levels down, darker the further it is, so a cliff or
     /// valley floor is not a black void.
-    fn far_floor(&self, map: &Map, p: Pos, fill: Option<Rgb>, out: &mut [Rgb]) {
+    fn far_floor(&self, map: &Map, p: Pos, under: Under, out: &mut [Rgb]) {
         let mut q = p.down();
         for depth in 2..=FAR_LEVELS {
             q = q.down();
             match map.get(q) {
                 Some(t) if t.revealed() && t.shape() == Shape::Open => {}
                 Some(t) => {
-                    self.seen_below(map, t, q, fill, out);
+                    self.seen_below(map, t, q, under, out);
                     blend_all(out, OPEN_DARK, (25 * depth).min(200) as u8);
                     return;
                 }
@@ -231,18 +264,17 @@ impl Baked {
         out.fill(OPEN_DARK);
     }
 
-    /// The tile itself, before anything over it. `fill` stands in for open
-    /// water, when given.
-    fn base(&self, map: &Map, tile: Tile, p: Pos, fill: Option<Rgb>, out: &mut [Rgb]) {
+    /// The tile itself, before anything over it.
+    fn base(&self, map: &Map, tile: Tile, p: Pos, under: Under, out: &mut [Rgb]) {
         if !tile.revealed() {
             return self.copy_ground(Ground::Unknown, p, out);
         }
         match tile.shape() {
             Shape::Open => match map.get(p.down()) {
                 Some(below) if below.revealed() && below.shape() == Shape::Open => {
-                    self.far_floor(map, p, fill, out)
+                    self.far_floor(map, p, under, out)
                 }
-                Some(below) => self.seen_below(map, below, p.down(), fill, out),
+                Some(below) => self.seen_below(map, below, p.down(), under, out),
                 None => out.fill(OPEN_DARK),
             },
             Shape::Wall => {
@@ -250,15 +282,19 @@ impl Baked {
                 self.copy_ground(Ground::Rock(m), p, out);
                 apply_shade(out, &self.lips[side_bits(Around::of(map, p))]);
             }
-            Shape::Liquid => self.water(map, p, fill, out),
-            _ => self.ground(tile, p, Around::of(map, p), out),
+            Shape::Liquid => self.water(map, p, under, out),
+            _ => self.ground(tile, p, Around::of(map, p), under, out),
         }
     }
 
     /// Paints the tile at `p`, over water all of the colour `fill` if given.
     fn paint_over(&self, map: &Map, decor: Decor, p: Pos, fill: Option<Rgb>, out: &mut [Rgb]) {
         let tile = map.get(p).expect("inside the map");
-        self.base(map, tile, p, fill, out);
+        let under = Under {
+            fill,
+            turf: decor.turf,
+        };
+        self.base(map, tile, p, under, out);
         if is_roof(map, tile, p) {
             apply(out, &self.layer(Layer::Roof));
         }
@@ -627,7 +663,7 @@ fn lip([north, east, south, west]: [bool; 4]) -> Shade {
 
 /// Noise that varies smoothly over `cell` pixels, in 0..1, wrapping at the
 /// sheet's edges so the sheet tiles without a seam. `cell` divides `SHEET`.
-fn patches(wx: i32, wy: i32, seed: i32, cell: i32) -> f32 {
+pub(super) fn patches(wx: i32, wy: i32, seed: i32, cell: i32) -> f32 {
     debug_assert_eq!(SHEET % cell, 0);
     let n = SHEET / cell;
     let (gx, gy) = (wx.div_euclid(cell), wy.div_euclid(cell));
@@ -643,26 +679,6 @@ fn patches(wx: i32, wy: i32, seed: i32, cell: i32) -> f32 {
     let top = corner(gx, gy) * (1.0 - sx) + corner(gx + 1, gy) * sx;
     let bottom = corner(gx, gy + 1) * (1.0 - sx) + corner(gx + 1, gy + 1) * sx;
     top * (1.0 - sy) + bottom * sy
-}
-
-const GRASS: [Rgb; 3] = [[58, 104, 46], [74, 124, 54], [92, 138, 62]];
-const GRASS_BLADE: Rgb = [128, 168, 80];
-const FLOWERS: [Rgb; 3] = [[232, 214, 110], [214, 128, 160], [236, 236, 228]];
-
-fn grass_pixel(wx: i32, wy: i32) -> Rgb {
-    let t = patches(wx, wy, 0, 64) * 0.7 + patches(wx, wy, 7, 16) * 0.3;
-    let base = if t < 0.5 {
-        mix(GRASS[0], GRASS[1], t * 2.0)
-    } else {
-        mix(GRASS[1], GRASS[2], (t - 0.5) * 2.0)
-    };
-    let n = noise(wx, wy, 0);
-    match n % 701 {
-        0..=2 => FLOWERS[(n as usize / 701) % FLOWERS.len()],
-        3..=36 => mix(base, GRASS_BLADE, 0.55),
-        37..=60 => scale(base, 0.82),
-        _ => scale(base, 0.95 + (n % 11) as f32 / 100.0),
-    }
 }
 
 /// Natural rock seen from above: mottled, with darker cracks that break
@@ -725,8 +741,11 @@ fn block_pixel(base: Rgb, wx: i32, wy: i32) -> Rgb {
 }
 
 fn bake_sheet(ground: Ground) -> Vec<Rgb> {
+    if let Ground::Turf(turf) = ground {
+        return turf::sheet(turf);
+    }
     let at = |wx: i32, wy: i32| match ground {
-        Ground::Grass => grass_pixel(wx, wy),
+        Ground::Turf(_) => unreachable!("drawn whole"),
         Ground::Floor(m) => floor_pixel(material_color(m), m, wx, wy),
         Ground::Rock(material::BLOCK) => block_pixel(material_color(material::BLOCK), wx, wy),
         // A wall of boards standing upright.
@@ -780,7 +799,7 @@ mod tests {
         let map = Map::new(1, 1, 1, water);
         let (art, p) = (Baked::new(), Pos::new(3, 3, 3));
         let mut out = vec![[0; 3]; AREA];
-        art.base(&map, water, p, None, &mut out);
+        art.base(&map, water, p, Under::default(), &mut out);
         let mut sheet = vec![[0; 3]; AREA];
         art.copy_ground(Ground::Water, p, &mut sheet);
         assert_eq!(out, sheet);
@@ -798,7 +817,7 @@ mod tests {
         map.set(p, water);
         let paint = |map: &Map, tile, at| {
             let mut out = vec![[0; 3]; AREA];
-            art.base(map, tile, at, None, &mut out);
+            art.base(map, tile, at, Under::default(), &mut out);
             out
         };
         let deep = paint(&map, water, p);
@@ -916,7 +935,7 @@ mod tests {
         let map = Map::new(1, 1, 1, floor);
         let p = Pos::new(3, 3, 3);
         let mut base = vec![[0; 3]; AREA];
-        art.base(&map, floor, p, None, &mut base);
+        art.base(&map, floor, p, Under::default(), &mut base);
         let shades: Vec<u32> = (1..=7)
             .map(|depth| {
                 let mut out = base.clone();
@@ -937,7 +956,7 @@ mod tests {
             let mut map = Map::new(1, 1, 1, open);
             map.set(top.offset(0, 0, -levels), floor);
             let mut out = vec![[0; 3]; AREA];
-            art.base(&map, open, top, None, &mut out);
+            art.base(&map, open, top, Under::default(), &mut out);
             out
         };
         let void = vec![OPEN_DARK; AREA];

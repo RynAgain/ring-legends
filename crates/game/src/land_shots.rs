@@ -35,11 +35,7 @@ fn atlas() -> sim::Atlas {
 fn place(atlas: &sim::Atlas, here: Biome, suits: impl Fn(&[Biome; 9]) -> i32) -> Sim {
     let last = atlas.size - 1;
     let round = |x: u32, y: u32| {
-        std::array::from_fn(|i| {
-            atlas
-                .get(x + i as u32 % 3 - 1, y + i as u32 / 3 - 1)
-                .biome
-        })
+        std::array::from_fn(|i| atlas.get(x + i as u32 % 3 - 1, y + i as u32 / 3 - 1).biome)
     };
     let (x, y) = (1..last)
         .flat_map(|y| (1..last).map(move |x| (x, y)))
@@ -88,7 +84,11 @@ fn views(walk: &mut Walk, at: Pos, name: &str) {
         for (how, zoom) in [("near", 1.0), ("far", 3.0)] {
             look(walk, at, iso, zoom);
             let target = walk.target.clone();
-            shoot(&mut walk.app, target, &file(&format!("{name}-{view}-{how}")));
+            shoot(
+                &mut walk.app,
+                target,
+                &file(&format!("{name}-{view}-{how}")),
+            );
         }
     }
 }
@@ -99,7 +99,12 @@ fn later(sim: &Sim, seasons: u64) -> Sim {
     let mut bytes = sim.world.save_bytes();
     // After four letters and the version.
     let from = 8;
-    let end = from + bytes[from..].iter().position(|b| b & 128 == 0).expect("a tick") + 1;
+    let end = from
+        + bytes[from..]
+            .iter()
+            .position(|b| b & 128 == 0)
+            .expect("a tick")
+        + 1;
     let mut tick = seasons * sim::SEASON_TICKS + sim::DAY_TICKS * 5 / 2;
     let mut new = Vec::new();
     while tick > 127 {

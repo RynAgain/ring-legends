@@ -1,6 +1,7 @@
 //! One picture holding every texture the fort needs, painted by the same
 //! art as the fort view.
 
+use crate::land::Corners;
 use crate::render::shapes::{Part, Stuff};
 use crate::render::{
     Art, Decor, Goods, ItemLook, Mark, MechLook, PlotLook, Rgb, TreeLook, noise, scale, trunk_side,
@@ -21,8 +22,9 @@ pub const SIDE: usize = PX * ACROSS;
 pub enum Tex {
     /// A floor under a roof.
     Floor(MaterialId),
-    /// A floor under the sky.
-    Ground(MaterialId),
+    /// Soil under the sky, as its corners have it, in one of [`GROUNDS`]
+    /// paintings.
+    Ground(Corners, u8),
     /// Rock or block, in one of a few paintings so no mark repeats tile
     /// after tile.
     Wall(MaterialId, u8),
@@ -53,6 +55,9 @@ pub enum Over {
     Gather,
     Zone(ZoneKind),
 }
+
+/// Paintings there are of ground with the same turf at every corner.
+pub const GROUNDS: u8 = 4;
 
 /// Which slot each texture has, given out as they are first asked for.
 #[derive(Default)]
@@ -225,7 +230,18 @@ fn paint(art: &dyn Art, tex: Tex) -> Vec<[u8; 4]> {
     let flat = |shape, m, sky, decor| opaque(painted(art, shape, m, sky, decor));
     match tex {
         Tex::Floor(m) => flat(Shape::Floor, m, false, none),
-        Tex::Ground(m) => flat(Shape::Floor, m, true, none),
+        Tex::Ground(turf, variant) => {
+            let p = Pos::new(8 + i32::from(variant % 2), 8 + i32::from(variant / 2), 8);
+            let decor = Decor { turf, ..none };
+            opaque(painted_at(
+                art,
+                p,
+                Shape::Floor,
+                material::SOIL,
+                true,
+                decor,
+            ))
+        }
         Tex::Wall(m, variant) => {
             let p = Pos::new(8 + i32::from(variant), 8, 8);
             opaque(painted_at(art, p, Shape::Wall, m, false, none))

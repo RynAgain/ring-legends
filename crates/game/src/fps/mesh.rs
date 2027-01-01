@@ -1,11 +1,11 @@
 //! The blocks of one chunk as triangles. Faces nothing can see are left
 //! out, and light is painted into the corners.
 
-use super::atlas::{Atlas, Over, Tex, uv};
+use super::atlas::{Atlas, GROUNDS, Over, Tex, uv};
 use super::plants::{self, Kit};
 use super::scene::{BRIM, Cell, Grid, Kind, LAKE, LEVEL, SLAB};
 use crate::render::shapes::{Cube, LEAF, Part, Stuff, UNIT};
-use crate::render::{Decor, PlotLook, PlotStage, TreeLook, trunk_half};
+use crate::render::{Decor, PlotLook, PlotStage, TreeLook, noise, trunk_half};
 use bevy::math::{FloatExt, Vec3};
 use sim::{CHUNK, MaterialId, MechKind, Pos, TreePart, material};
 
@@ -587,7 +587,12 @@ impl Builder<'_> {
         } else if let Some(plot) = cell.things.plot {
             Tex::Plot(plot)
         } else if m == material::SOIL && cell.sky {
-            Tex::Ground(m)
+            let turf = cell.things.turf;
+            // A painting beside itself shows, and more of them cost room.
+            let plain = turf.iter().all(|t| *t == turf[0]);
+            let roll = noise(p.x, p.y, p.z) >> 7;
+            let variant = (roll % u32::from(GROUNDS)) as u8;
+            Tex::Ground(turf, if plain { variant } else { 0 })
         } else {
             Tex::Floor(m)
         }

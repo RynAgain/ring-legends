@@ -18,6 +18,7 @@ mod preview;
 pub(crate) mod shapes;
 #[cfg(test)]
 mod showcase;
+mod turf;
 mod wood;
 #[cfg(test)]
 pub(crate) mod yard;
@@ -30,9 +31,9 @@ pub use frames::{Pose, citizen_frames, citizen_strip};
 pub(crate) use pixel::{trunk_half, trunk_side};
 /// Side of a great beast's drawing.
 pub const BEAST_SIDE: usize = pixel::BIG;
+use crate::land::{Corners, Lands};
 pub use pixel::{BED_GHOST, MonsterLook, dig_color, piece_color, zone_color};
 pub(crate) use pixel::{FELL_MARK, FURROW, SPROUT, crop_color, mix, noise, scale};
-use crate::land::{Corners, Lands};
 use shapes::{Part, Thing};
 use sim::{
     CHUNK, CropKind, DigKind, Furniture, ItemKind, LifeStage, Map, MaterialId, Piece, Pos,
