@@ -224,7 +224,7 @@ pub struct Decor {
     pub cart: bool,
     pub goods: Option<Goods>,
     pub piece: Option<Furniture>,
-    /// Which tile of a bench or an engine stands here, and of one planned.
+    /// Which tile of a piece of furniture stands here, and of one planned.
     pub part: Option<Part>,
     pub plan: Option<Part>,
     /// What the furniture or door here is made of.
@@ -577,13 +577,31 @@ pub fn lay_rooms(
             decor[(p.y * sx + p.x) as usize].zone = Some(kind);
         }
     }
+    let mut chairs = Vec::new();
     for (p, piece) in pieces.filter(|(p, _)| p.z == z) {
         decor[(p.y * sx + p.x) as usize].piece = Some(piece);
-        lay_parts(map, decor, Part::of(piece, p), false);
+        match piece {
+            Furniture::Annex => {}
+            Furniture::Chair => chairs.push(p),
+            _ => lay_parts(map, decor, Part::of(piece, p), false),
+        }
+    }
+    // A chair faces the table beside it.
+    for p in chairs {
+        let table = |&(dx, dy, _): &(i32, i32, u8)| {
+            let q = p.offset(dx, dy, 0);
+            map.get(q).is_some() && decor[(q.y * sx + q.x) as usize].piece == Some(Furniture::Table)
+        };
+        let sides = [(0, 1, 0), (0, -1, 1), (-1, 0, 2), (1, 0, 3)];
+        let facing = sides.iter().find(|s| table(s)).map_or(0, |s| s.2);
+        let parts = Part::of(Furniture::Chair, p).map(|(q, part)| (q, Part { facing, ..part }));
+        lay_parts(map, decor, parts, false);
     }
     for (p, piece) in sites.filter(|(p, _)| p.z == z) {
         decor[(p.y * sx + p.x) as usize].site = Some(piece);
-        if let Piece::Furniture(f) = piece {
+        if let Piece::Furniture(f) = piece
+            && f != Furniture::Annex
+        {
             lay_parts(map, decor, Part::of(f, p), true);
         }
     }
@@ -598,7 +616,7 @@ fn lay_parts(
     planned: bool,
 ) {
     let sx = map.size().0;
-    for (p, part) in parts.filter(|&(p, part)| part.drawn() && map.get(p).is_some()) {
+    for (p, part) in parts.filter(|&(p, _)| map.get(p).is_some()) {
         let d = &mut decor[(p.y * sx + p.x) as usize];
         *(if planned { &mut d.plan } else { &mut d.part }) = Some(part);
     }

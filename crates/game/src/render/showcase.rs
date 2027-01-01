@@ -306,9 +306,8 @@ fn tile_of(piece: sim::Furniture) -> Vec<u8> {
         for px in 0..32 {
             let part = Part::of(piece, Pos::new(8, 8, 0)).find(|(p, _)| *p == Pos::new(8, 8, 0));
             let dots = part.and_then(|(_, part)| from_above(part, sim::material::WOOD));
-            let flat = super::pixel::piece_pixel(piece, px, py);
             let dot = dots.and_then(|d| d[(py * 32 + px) as usize]);
-            if let Some(c) = dot.map(|d| d.c).or(flat) {
+            if let Some(c) = dot.map(|d| d.c) {
                 let i = (py as usize * 32 + px as usize) * 4;
                 f[i..i + 3].copy_from_slice(&c);
                 f[i + 3] = 255;

@@ -3,8 +3,8 @@
 //! first person.
 
 use super::pixel::{noise, scale};
-use super::{Rgb, wood};
-use sim::{Furniture, MaterialId, Pos, WorkshopKind};
+use super::{ItemLook, Rgb, wood};
+use sim::{Furniture, ItemKind, MaterialId, MechKind, Pos, WorkshopKind};
 
 /// Units along a tile's edge, one for each pixel of its art.
 pub const UNIT: f32 = 32.0;
@@ -12,10 +12,23 @@ pub const UNIT: f32 = 32.0;
 #[cfg(test)]
 const TALL: f32 = 30.0;
 
-/// One tile of a piece of furniture, which may stand on several.
+/// Across and up, what a door's leaf takes of its tile.
+pub const LEAF: (Span, Span) = ((3.5, 28.5), (0.5, 27.0));
+
+/// Something with a shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Thing {
+    Piece(Furniture),
+    /// A mechanism, and whether it is thrown, shut or locked.
+    Mech(MechKind, bool),
+    /// A barrel put down somewhere.
+    Barrel,
+}
+
+/// One tile of a thing, which may stand on several.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Part {
-    pub whole: Furniture,
+    pub whole: Thing,
     /// Tiles in from the west and north edge of the whole.
     pub x: u8,
     pub y: u8,
@@ -31,11 +44,14 @@ impl Part {
         let north = tiles.iter().map(|p| p.y).min().unwrap_or(at.y);
         tiles.into_iter().map(move |p| {
             let (x, y) = ((p.x - west) as u8, (p.y - north) as u8);
-            let facing = 0;
+            let facing = match whole {
+                Furniture::Belt(facing) => facing,
+                _ => 0,
+            };
             (
                 p,
                 Part {
-                    whole,
+                    whole: Thing::Piece(whole),
                     x,
                     y,
                     facing,
@@ -59,9 +75,37 @@ impl Part {
         Some(cubes)
     }
 
-    /// Whether it has a shape of its own.
-    pub fn drawn(self) -> bool {
-        matches!(self.whole, Furniture::Workshop(_) | Furniture::Ballista)
+    /// A mechanism that stands up from the floor, `along` the way walls
+    /// beside it run north to south. `None` for one that lies flat.
+    pub fn mech(kind: MechKind, on: bool, along: bool) -> Option<Part> {
+        let whole = Thing::Mech(kind, on);
+        cubes(whole)?;
+        let facing = if along { 2 } else { 0 };
+        let (x, y) = (0, 0);
+        Some(Part {
+            whole,
+            x,
+            y,
+            facing,
+        })
+    }
+
+    /// What an item put down looks like in the round; most are too small.
+    pub fn item(item: ItemLook) -> Option<Part> {
+        let alone = item.below == [None; 2];
+        (item.kind == ItemKind::Barrel && alone).then_some(Part {
+            whole: Thing::Barrel,
+            x: 0,
+            y: 0,
+            facing: 0,
+        })
+    }
+
+    /// A door's leaf without its frame.
+    pub fn leaf(self) -> Vec<Cube> {
+        let mut leaf = self.cubes().unwrap_or_default();
+        leaf.retain(|c| c.stuff != Stuff::DarkWood);
+        leaf
     }
 
     /// How high things put down on this tile lie.
@@ -88,8 +132,11 @@ impl Part {
     }
 }
 
-/// Units across and down the footprint of a piece.
-fn size(whole: Furniture) -> (f32, f32) {
+/// Units across and down the footprint of a thing.
+fn size(whole: Thing) -> (f32, f32) {
+    let Thing::Piece(whole) = whole else {
+        return (UNIT, UNIT);
+    };
     let tiles = whole.footprint(Pos::new(8, 8, 0));
     let span = |of: fn(&Pos) -> i32| {
         let low = tiles.iter().map(of).min().unwrap_or(0);
@@ -419,12 +466,19 @@ impl Kit {
     }
 
     /// Teeth round a wheel facing north and south.
-    fn teeth(&mut self, stuff: Stuff, (cx, up): (f32, f32), r: f32, y: Span) -> &mut Kit {
+    fn teeth(
+        &mut self,
+        stuff: Stuff,
+        (cx, up): (f32, f32),
+        r: f32,
+        half: f32,
+        y: Span,
+    ) -> &mut Kit {
         let n = 8;
         for i in 0..n {
             let a = i as f32 * std::f32::consts::TAU / n as f32;
             let (x, h) = (cx + a.cos() * r, up + a.sin() * r);
-            self.cube(stuff, (x - 1.6, x + 1.6), y, (h - 1.6, h + 1.6));
+            self.cube(stuff, (x - half, x + half), y, (h - half, h + half));
         }
         self
     }
@@ -457,14 +511,23 @@ impl Kit {
     }
 }
 
-/// The boxes of a piece as it stands facing east, `None` for one that is
-/// still drawn flat.
-fn cubes(piece: Furniture) -> Option<Vec<Cube>> {
+/// The boxes of a thing as it stands facing east, `None` for one that only
+/// lies flat.
+fn cubes(thing: Thing) -> Option<Vec<Cube>> {
     let mut kit = Kit::default();
-    match piece {
-        Furniture::Workshop(kind) => bench(&mut kit, kind),
-        Furniture::Ballista => ballista(&mut kit),
-        _ => return None,
+    match thing {
+        Thing::Piece(Furniture::Workshop(kind)) => bench(&mut kit, kind),
+        Thing::Piece(Furniture::Ballista) => ballista(&mut kit),
+        Thing::Piece(piece) => furnishing(&mut kit, piece)?,
+        Thing::Mech(kind, on) => mechanism(&mut kit, kind, on)?,
+        Thing::Barrel => {
+            kit.barrel((16.0, 16.0), 9.5, 19.0, Stuff::DarkWood).drum(
+                Stuff::Lumber,
+                (16.0, 20.0),
+                1.8,
+                (19.4, 20.4),
+            );
+        }
     }
     Some(kit.0)
 }
@@ -721,7 +784,7 @@ fn bench(k: &mut Kit, kind: WorkshopKind) {
             k.cube(Stone, (1.0, 95.0), row, (0.0, 1.0));
             // A great gear leaning at the back, small ones on the bench.
             k.wheel(Brass, (77.0, 15.3), 12.0, (4.0, 8.0))
-                .teeth(Brass, (77.0, 15.3), 13.0, (4.0, 8.0))
+                .teeth(Brass, (77.0, 15.3), 13.0, 1.6, (4.0, 8.0))
                 .wheel(DarkWood, (77.0, 15.3), 7.0, (8.0, 8.6))
                 .wheel(Brass, (77.0, 15.3), 3.5, (8.0, 11.0));
             k.table((3.0, 60.0), (5.0, 27.0), 12.0)
@@ -826,7 +889,7 @@ fn bench(k: &mut Kit, kind: WorkshopKind) {
             // A toothed round blade up through a table, a log half cut.
             k.table((1.0, 31.0), (6.0, 30.0), 10.0)
                 .wheel(Steel, (19.0, 14.0), 10.0, (16.5, 18.0))
-                .teeth(Steel, (19.0, 14.0), 10.5, (16.5, 18.0))
+                .teeth(Steel, (19.0, 14.0), 10.5, 1.6, (16.5, 18.0))
                 .wheel(Iron, (19.0, 14.0), 3.0, (15.5, 19.0));
             k.cube(Log, (1.0, 15.0), (19.5, 27.5), (10.0, 17.0)).cube(
                 Log,
@@ -910,6 +973,487 @@ fn ballista(k: &mut Kit) {
     k.cube(Wood, (4.0, 27.0), (72.0, 88.0), (0.0, 9.0))
         .cube(DarkWood, (3.0, 28.0), (71.0, 89.0), (9.0, 12.0))
         .cube(Iron, (13.0, 17.0), (70.5, 89.5), (2.0, 12.5));
+}
+
+/// The rest of the furniture, its front to the south; engines and belts
+/// face east.
+fn furnishing(k: &mut Kit, piece: Furniture) -> Option<()> {
+    use Stuff::*;
+    match piece {
+        Furniture::Bed => {
+            k.legs(Wood, (4.0, 28.0), (1.0, 31.0), 5.0, 3.0)
+                .cube(Wood, (4.0, 28.0), (2.0, 30.0), (4.0, 8.0))
+                .cube(Wood, (3.0, 29.0), (0.0, 3.0), (4.0, 18.0))
+                .cube(Wood, (3.0, 29.0), (28.5, 31.5), (4.0, 11.0))
+                .cube(Foam, (5.0, 27.0), (3.0, 28.5), (8.0, 10.0))
+                .cube(Foam, (7.0, 25.0), (4.0, 11.0), (10.0, 13.0))
+                .cube(Red, (4.5, 27.5), (13.0, 28.5), (7.0, 11.5))
+                .cube(Foam, (4.5, 27.5), (12.0, 15.0), (7.0, 12.0));
+        }
+        Furniture::Chair => {
+            k.legs(Wood, (8.0, 24.0), (9.0, 25.0), 9.0, 3.0)
+                .cube(Wood, (7.0, 25.0), (8.0, 26.0), (9.0, 11.5))
+                .cube(Wood, (7.0, 10.0), (7.0, 10.0), (11.5, 26.0))
+                .cube(Wood, (22.0, 25.0), (7.0, 10.0), (11.5, 26.0))
+                .cube(Wood, (10.0, 22.0), (7.5, 9.5), (14.0, 17.0))
+                .cube(Wood, (10.0, 22.0), (7.5, 9.5), (20.0, 25.0));
+        }
+        Furniture::Table => {
+            k.legs(Wood, (3.0, 29.0), (4.0, 28.0), 12.0, 3.5).cube(
+                Wood,
+                (1.0, 31.0),
+                (2.0, 30.0),
+                (12.0, 15.0),
+            );
+        }
+        Furniture::Well => {
+            k.drum(Stone, (16.0, 17.0), 13.0, (0.0, 10.0)).drum(
+                Water,
+                (16.0, 17.0),
+                9.5,
+                (10.0, 10.2),
+            );
+            for x in [3.0, 26.0] {
+                k.cube(DarkWood, (x, x + 3.0), (15.0, 18.0), (0.0, 26.0));
+            }
+            // A bucket on a rope under a little roof.
+            k.cube(Log, (6.0, 26.0), (15.5, 17.5), (20.0, 22.0))
+                .cube(Fat, (15.5, 16.5), (16.0, 17.0), (17.0, 20.0))
+                .drum(Lumber, (16.0, 16.5), 3.5, (11.0, 17.0))
+                .cube(Wood, (1.0, 31.0), (9.0, 24.0), (25.0, 27.5))
+                .cube(Wood, (1.0, 31.0), (13.0, 20.0), (27.5, 30.0));
+        }
+        Furniture::CompostBin => {
+            k.cube(Leather, (5.0, 27.0), (5.0, 27.0), (0.0, 9.0))
+                .drum(Green, (12.0, 12.0), 5.0, (9.0, 12.0))
+                .drum(Grain, (20.0, 19.0), 4.0, (9.0, 11.0))
+                .cube(Red, (19.0, 22.0), (10.0, 13.0), (9.0, 11.5));
+            for h in [0.0, 5.0, 10.0] {
+                let h = (h, h + 3.5);
+                k.cube(Wood, (3.0, 29.0), (3.0, 5.0), h)
+                    .cube(Wood, (3.0, 29.0), (27.0, 29.0), h)
+                    .cube(Wood, (3.0, 5.0), (5.0, 27.0), h)
+                    .cube(Wood, (27.0, 29.0), (5.0, 27.0), h);
+            }
+        }
+        Furniture::OfferingPlace => {
+            k.cube(PaleStone, (3.0, 29.0), (5.0, 28.0), (0.0, 3.0))
+                .cube(Wood, (8.0, 24.0), (9.0, 24.0), (3.0, 12.0))
+                .cube(PaleStone, (4.0, 28.0), (6.0, 27.0), (12.0, 15.0))
+                .drum(Brass, (16.0, 16.0), 6.0, (15.0, 18.5))
+                .drum(Ember, (16.0, 16.0), 4.0, (18.5, 21.0))
+                .cube(Ember, (14.5, 17.5), (14.5, 17.5), (21.0, 26.0));
+            for x in [5.5, 24.0] {
+                k.cube(Foam, (x, x + 2.5), (9.0, 11.5), (15.0, 22.0)).cube(
+                    Ember,
+                    (x + 0.5, x + 2.0),
+                    (9.5, 11.0),
+                    (22.0, 24.5),
+                );
+            }
+        }
+        Furniture::Depot => {
+            k.cube(Lumber, (2.0, 16.0), (3.0, 16.0), (0.0, 12.0))
+                .cube(DarkWood, (2.0, 16.0), (16.0, 16.6), (4.5, 7.5))
+                .cube(Lumber, (4.0, 13.0), (4.0, 13.0), (12.0, 20.0))
+                .barrel((23.0, 11.0), 7.0, 14.0, DarkWood)
+                .cube(Hide, (3.0, 15.0), (19.0, 30.0), (0.0, 9.0))
+                .cube(Hide, (17.0, 27.0), (20.0, 30.0), (0.0, 7.0))
+                .cube(Hide, (7.0, 11.0), (22.5, 26.5), (9.0, 11.5))
+                .cube(Hide, (20.0, 24.0), (23.0, 27.0), (7.0, 9.5))
+                .cube(Wood, (28.0, 30.5), (1.0, 3.5), (0.0, 30.0))
+                .cube(Red, (17.0, 28.0), (1.5, 3.0), (20.0, 29.0));
+        }
+        Furniture::Bookcase => {
+            k.cube(Wood, (1.0, 31.0), (2.0, 15.0), (0.0, 30.0)).cube(
+                Books,
+                (3.5, 28.5),
+                (15.0, 15.6),
+                (2.0, 28.5),
+            );
+        }
+        Furniture::WeaponRack => {
+            for x in [2.0, 27.0] {
+                k.cube(Wood, (x, x + 3.0), (8.0, 11.0), (0.0, 25.0)).cube(
+                    Wood,
+                    (x, x + 3.0),
+                    (4.0, 20.0),
+                    (0.0, 3.0),
+                );
+            }
+            k.cube(Wood, (2.0, 30.0), (8.0, 11.0), (7.0, 10.0)).cube(
+                Wood,
+                (2.0, 30.0),
+                (8.0, 11.0),
+                (19.0, 22.0),
+            );
+            // A spear, a sword and an axe.
+            let y = (11.0, 12.8);
+            k.cube(Lumber, (7.0, 9.0), y, (1.0, 24.0))
+                .cube(Steel, (6.0, 10.0), y, (24.0, 27.0))
+                .cube(Steel, (7.2, 8.8), y, (27.0, 30.0))
+                .cube(Steel, (13.0, 16.0), y, (3.0, 19.0))
+                .cube(Brass, (11.0, 18.0), (11.0, 13.4), (19.0, 21.0))
+                .cube(DarkWood, (13.5, 15.5), y, (21.0, 26.0))
+                .cube(Lumber, (21.0, 23.0), y, (2.0, 28.0))
+                .cube(Iron, (19.0, 21.0), y, (21.0, 25.0))
+                .cube(Steel, (23.0, 27.0), (10.9, 13.0), (19.0, 27.0));
+        }
+        Furniture::ArmorStand => {
+            k.cube(Wood, (7.0, 25.0), (14.0, 18.0), (0.0, 2.5))
+                .cube(Wood, (14.0, 18.0), (7.0, 25.0), (0.0, 2.5))
+                .cube(Wood, (14.5, 17.5), (14.5, 17.5), (2.5, 9.0))
+                .cube(Steel, (9.0, 23.0), (12.0, 20.0), (8.0, 20.0))
+                .cube(Iron, (5.5, 10.0), (11.5, 20.5), (15.0, 21.0))
+                .cube(Iron, (22.0, 26.5), (11.5, 20.5), (15.0, 21.0))
+                .cube(Red, (12.5, 19.5), (20.0, 20.7), (6.0, 18.0))
+                .cube(Steel, (12.0, 20.0), (12.0, 20.0), (21.5, 29.0))
+                .cube(Soot, (13.0, 19.0), (20.0, 20.6), (24.0, 26.0))
+                .cube(Red, (15.0, 17.0), (11.0, 19.0), (29.0, 30.0));
+        }
+        Furniture::ArcheryTarget => {
+            for x in [6.0, 23.0] {
+                k.cube(Wood, (x, x + 3.0), (6.0, 20.0), (0.0, 3.0)).cube(
+                    Wood,
+                    (x, x + 3.0),
+                    (9.0, 12.0),
+                    (3.0, 22.0),
+                );
+            }
+            k.wheel(Grain, (16.0, 16.0), 13.5, (12.0, 18.0))
+                .wheel(Blue, (16.0, 16.0), 10.0, (18.0, 18.6))
+                .wheel(Foam, (16.0, 16.0), 7.0, (18.6, 19.2))
+                .wheel(Red, (16.0, 16.0), 3.8, (19.2, 19.8))
+                .cube(Lumber, (17.5, 18.7), (19.0, 28.0), (17.0, 18.2))
+                .cube(Foam, (16.8, 19.4), (26.0, 29.0), (16.3, 18.9));
+        }
+        Furniture::Catapult => {
+            for y in [5.0, 24.0] {
+                k.cube(Wood, (2.0, 30.0), (y, y + 3.0), (5.0, 9.0)).cube(
+                    Wood,
+                    (18.0, 22.0),
+                    (y, y + 3.0),
+                    (9.0, 24.0),
+                );
+            }
+            for (x, y) in [(7.0, 2.0), (25.0, 2.0), (7.0, 27.0), (25.0, 27.0)] {
+                k.wheel(DarkWood, (x, 5.5), 5.5, (y, y + 3.0));
+            }
+            k.cube(Wood, (18.0, 22.0), (5.0, 27.0), (22.0, 25.5)).cube(
+                Log,
+                (22.0, 25.0),
+                (8.0, 24.0),
+                (6.0, 9.0),
+            );
+            // The arm wound back, a stone in its cup.
+            for i in 0..6 {
+                let (x, h) = (20.0 - 3.0 * i as f32, 9.0 + 2.5 * i as f32);
+                k.cube(Lumber, (x - 3.0, x), (14.5, 17.5), (h, h + 3.5));
+            }
+            k.cube(Iron, (1.0, 8.0), (12.0, 20.0), (22.0, 25.0)).cube(
+                PaleStone,
+                (2.0, 7.0),
+                (13.5, 18.5),
+                (25.0, 29.5),
+            );
+        }
+        Furniture::Axle => {
+            k.cube(Wood, (0.0, 32.0), (14.0, 18.0), (11.0, 15.0));
+            for x in [5.0, 24.0] {
+                k.cube(Iron, (x, x + 3.0), (11.0, 21.0), (0.0, 3.0))
+                    .cube(Iron, (x, x + 3.0), (13.0, 19.0), (3.0, 11.0))
+                    .cube(Brass, (x, x + 3.0), (12.5, 19.5), (11.0, 16.5));
+            }
+        }
+        Furniture::Gear => {
+            // A flat gear turning an upright one.
+            k.drum(Iron, (16.0, 18.0), 3.0, (0.0, 15.0)).drum(
+                Brass,
+                (16.0, 18.0),
+                10.0,
+                (8.0, 12.0),
+            );
+            for i in 0..10 {
+                let a = (i as f32 + 0.5) * std::f32::consts::TAU / 10.0;
+                let (x, y) = (16.0 + a.cos() * 11.0, 18.0 + a.sin() * 11.0);
+                k.cube(Brass, (x - 1.6, x + 1.6), (y - 1.6, y + 1.6), (8.0, 12.0));
+            }
+            k.wheel(Brass, (16.0, 19.0), 8.5, (3.0, 6.5))
+                .teeth(Brass, (16.0, 19.0), 9.4, 1.5, (3.0, 6.5))
+                .wheel(Iron, (16.0, 19.0), 2.5, (1.0, 9.0));
+        }
+        Furniture::WaterWheel => {
+            // A rim on spokes, a paddle at each.
+            for i in 0..24 {
+                let a = i as f32 * std::f32::consts::TAU / 24.0;
+                let (x, h) = (16.0 + a.cos() * 10.0, 15.0 + a.sin() * 10.0);
+                for y in [10.0, 20.0] {
+                    k.cube(
+                        DarkWood,
+                        (x - 1.6, x + 1.6),
+                        (y, y + 2.0),
+                        (h - 1.6, h + 1.6),
+                    );
+                }
+            }
+            for y in [10.3, 20.3] {
+                k.cube(Lumber, (6.0, 26.0), (y, y + 1.4), (14.0, 16.0))
+                    .cube(Lumber, (15.0, 17.0), (y, y + 1.4), (5.0, 25.0));
+            }
+            k.teeth(Wood, (16.0, 15.0), 12.3, 1.7, (8.0, 24.0)).wheel(
+                Iron,
+                (16.0, 15.0),
+                2.5,
+                (5.0, 27.0),
+            );
+            for y in [4.0, 25.0] {
+                k.cube(Wood, (13.5, 18.5), (y, y + 3.0), (0.0, 13.0)).cube(
+                    Wood,
+                    (8.0, 24.0),
+                    (y, y + 3.0),
+                    (0.0, 2.5),
+                );
+            }
+        }
+        Furniture::Windmill => {
+            k.cube(PaleStone, (8.0, 24.0), (3.0, 17.0), (0.0, 8.0))
+                .cube(PaleStone, (9.5, 22.5), (4.5, 15.5), (8.0, 19.0))
+                .cube(DarkWood, (8.0, 24.0), (3.0, 17.0), (19.0, 22.0))
+                .cube(DarkWood, (11.0, 21.0), (5.5, 14.5), (22.0, 25.0))
+                .cube(Soot, (13.5, 18.5), (17.0, 17.5), (0.0, 7.0));
+            // Four sails on their spars.
+            let (spar, sail) = ((21.0, 22.5), (20.6, 21.6));
+            k.cube(Iron, (14.0, 18.0), (15.5, 23.5), (13.0, 17.0))
+                .cube(Wood, (15.2, 16.8), spar, (0.5, 29.5))
+                .cube(Wood, (1.0, 31.0), spar, (14.2, 15.8))
+                .cube(Foam, (16.8, 23.0), sail, (18.5, 29.5))
+                .cube(Foam, (19.5, 31.0), sail, (8.0, 14.2))
+                .cube(Foam, (9.0, 15.2), sail, (0.5, 11.5))
+                .cube(Foam, (1.0, 12.5), sail, (15.8, 22.0));
+        }
+        Furniture::Treadmill => {
+            k.cube(Wood, (1.0, 31.0), (5.0, 27.0), (0.0, 4.0)).cube(
+                Leather,
+                (2.0, 30.0),
+                (8.0, 24.0),
+                (4.0, 6.0),
+            );
+            for i in 0..7 {
+                let x = 2.5 + 4.0 * i as f32;
+                k.cube(Lumber, (x, x + 1.8), (8.0, 24.0), (6.0, 7.0));
+            }
+            for y in [5.0, 24.5] {
+                for x in [2.0, 27.5] {
+                    k.cube(Wood, (x, x + 2.5), (y, y + 2.5), (4.0, 20.0));
+                }
+                k.cube(Wood, (1.0, 31.0), (y, y + 2.5), (18.0, 21.0));
+            }
+        }
+        Furniture::Motor => {
+            k.cube(DarkWood, (2.0, 30.0), (6.5, 25.5), (0.0, 2.5))
+                .cube(Iron, (5.0, 23.0), (7.0, 25.0), (2.5, 15.0))
+                .cube(Brass, (8.0, 20.0), (10.0, 22.0), (15.0, 17.0))
+                .wheel_x(Brass, (16.0, 9.5), 6.5, (23.0, 26.0))
+                .cube(Steel, (26.0, 31.0), (14.5, 17.5), (8.0, 11.0));
+            for x in [8.0, 12.5, 17.0] {
+                k.cube(Brass, (x, x + 2.0), (25.0, 26.0), (4.0, 13.0));
+            }
+        }
+        Furniture::Pump => {
+            // A hand pump over a full basin.
+            k.cube(Stone, (5.0, 27.0), (4.0, 30.0), (0.0, 2.0))
+                .drum(Iron, (16.0, 10.0), 4.5, (2.0, 21.0))
+                .drum(Brass, (16.0, 10.0), 5.5, (19.0, 22.5))
+                .cube(Steel, (15.2, 16.8), (9.2, 10.8), (22.5, 28.0))
+                .cube(Wood, (3.0, 17.5), (9.0, 11.0), (26.5, 29.0))
+                .cube(Iron, (14.0, 18.0), (14.0, 24.0), (14.0, 17.5))
+                .cube(Water, (14.8, 17.2), (22.0, 24.0), (6.0, 14.0))
+                .drum(Staves, (16.0, 23.0), 6.5, (2.0, 7.0))
+                .drum(Water, (16.0, 23.0), 4.8, (7.0, 7.3));
+        }
+        Furniture::ScrewPump => {
+            // A screw climbing in its trough, turned from the top.
+            for i in 0..8 {
+                let (y, h) = (30.0 - 3.2 * i as f32, 1.0 + 2.6 * i as f32);
+                let (stuff, x) = if i % 2 == 0 {
+                    (Brass, (9.5, 22.5))
+                } else {
+                    (Iron, (12.0, 20.0))
+                };
+                k.cube(stuff, x, (y - 3.2, y), (h, h + 7.0))
+                    .cube(
+                        Wood,
+                        (6.0, 9.0),
+                        (y - 3.2, y),
+                        ((h - 2.0).max(0.0), h + 3.5),
+                    )
+                    .cube(
+                        Wood,
+                        (23.0, 26.0),
+                        (y - 3.2, y),
+                        ((h - 2.0).max(0.0), h + 3.5),
+                    );
+            }
+            k.cube(Wood, (6.0, 9.0), (2.0, 5.0), (0.0, 20.0))
+                .cube(Wood, (23.0, 26.0), (2.0, 5.0), (0.0, 20.0))
+                .cube(Steel, (15.0, 17.0), (1.0, 5.0), (22.0, 24.0))
+                .cube(Steel, (15.0, 17.0), (1.0, 3.0), (24.0, 29.0))
+                .cube(Water, (11.0, 21.0), (28.0, 32.0), (0.0, 1.0));
+        }
+        Furniture::Cistern => {
+            k.cube(Stone, (2.0, 30.0), (2.0, 30.0), (0.0, 3.0))
+                .cube(Wood, (3.0, 29.0), (3.0, 29.0), (3.0, 18.0))
+                .cube(Iron, (2.5, 29.5), (2.5, 29.5), (5.0, 7.0))
+                .cube(Iron, (2.5, 29.5), (2.5, 29.5), (14.0, 16.0))
+                .cube(Water, (6.0, 26.0), (6.0, 26.0), (18.0, 18.3))
+                .cube(Brass, (14.5, 17.5), (29.0, 32.0), (8.0, 11.0));
+        }
+        Furniture::Bellows => {
+            k.cube(Wood, (3.0, 25.0), (6.0, 26.0), (0.0, 3.0))
+                .cube(Leather, (5.0, 23.0), (8.0, 24.0), (3.0, 7.0))
+                .cube(DarkWood, (4.0, 24.0), (7.0, 25.0), (7.0, 8.5))
+                .cube(Leather, (5.0, 23.0), (8.0, 24.0), (8.5, 12.5))
+                .cube(Wood, (3.0, 25.0), (6.0, 26.0), (12.5, 15.5))
+                .cube(Brass, (25.0, 32.0), (14.0, 18.0), (3.0, 7.0))
+                .cube(Lumber, (0.0, 12.0), (14.5, 17.5), (15.5, 18.0))
+                .drum(PaleStone, (17.0, 16.0), 4.0, (15.5, 20.0));
+        }
+        Furniture::Belt(_) => {
+            k.cube(Leather, (0.0, 32.0), (8.0, 24.0), (3.0, 5.0));
+            for y in [5.0, 24.0] {
+                k.cube(Wood, (0.0, 32.0), (y, y + 3.0), (0.0, 7.0));
+            }
+            for x in [2.0, 10.0, 18.0, 26.0] {
+                k.cube(Iron, (x, x + 2.0), (8.0, 24.0), (5.0, 5.6));
+            }
+            // An arrow the way it runs.
+            k.cube(Brass, (5.0, 17.0), (13.5, 18.5), (5.0, 6.2));
+            for i in 0..5 {
+                let (x, half) = (17.0 + 2.2 * i as f32, 7.5 - 1.6 * i as f32);
+                let y = (16.0 - half, 16.0 + half);
+                k.cube(Brass, (x, x + 2.2), y, (5.0, 6.2));
+            }
+        }
+        Furniture::Chute => {
+            k.cube(Soot, (8.0, 24.0), (8.0, 24.0), (0.0, 1.0));
+            for (a, b, h) in [(3.0, 5.5, 10.0), (5.5, 8.0, 7.0)] {
+                let (c, d) = (32.0 - b, 32.0 - a);
+                k.cube(Iron, (a, d), (a, b), (0.0, h))
+                    .cube(Iron, (a, d), (c, d), (0.0, h))
+                    .cube(Iron, (a, b), (b, c), (0.0, h))
+                    .cube(Iron, (c, d), (b, c), (0.0, h));
+            }
+        }
+        Furniture::Lift => {
+            k.cube(Wood, (3.0, 29.0), (3.0, 29.0), (1.0, 4.0));
+            for (x, y) in [(1.0, 1.0), (28.0, 1.0), (1.0, 28.0), (28.0, 28.0)] {
+                k.cube(Iron, (x, x + 3.0), (y, y + 3.0), (0.0, 30.0));
+            }
+            k.cube(Iron, (4.0, 28.0), (1.0, 4.0), (26.0, 30.0))
+                .cube(Iron, (4.0, 28.0), (1.0, 2.5), (4.0, 7.0))
+                .cube(Brass, (14.5, 17.5), (2.0, 4.0), (8.0, 17.0))
+                .cube(Brass, (10.0, 22.0), (2.0, 4.0), (15.0, 17.5))
+                .cube(Brass, (12.5, 19.5), (2.0, 4.0), (17.5, 20.0))
+                .cube(Brass, (14.5, 17.5), (2.0, 4.0), (20.0, 22.5));
+        }
+        Furniture::Track | Furniture::MotorTrack | Furniture::TrackStop => {
+            for y in [2.5, 10.5, 18.5, 26.5] {
+                k.cube(Wood, (5.0, 27.0), (y, y + 3.0), (0.0, 1.5));
+            }
+            for x in [8.0, 21.5] {
+                k.cube(Steel, (x, x + 2.5), (0.0, 32.0), (1.5, 4.0));
+            }
+            if piece == Furniture::MotorTrack {
+                k.cube(Brass, (14.0, 18.0), (0.0, 32.0), (1.5, 3.0));
+            }
+            if piece == Furniture::TrackStop {
+                for x in [4.0, 25.0] {
+                    k.cube(Wood, (x, x + 3.0), (13.0, 18.0), (0.0, 12.0));
+                }
+                k.cube(Red, (4.0, 28.0), (12.0, 15.0), (8.0, 12.0));
+            }
+        }
+        Furniture::Workshop(_) | Furniture::Ballista | Furniture::Annex => return None,
+    }
+    Some(())
+}
+
+/// A mechanism between walls to its east and west.
+fn mechanism(k: &mut Kit, kind: MechKind, on: bool) -> Option<()> {
+    use Stuff::*;
+    match kind {
+        MechKind::Door => {
+            for x in [0.0, 28.5] {
+                k.cube(DarkWood, (x, x + 3.5), (11.0, 21.0), (0.0, 30.0));
+            }
+            k.cube(DarkWood, (3.5, 28.5), (11.0, 21.0), (27.0, 30.0))
+                .cube(Wood, (3.5, 28.5), (14.5, 17.5), (0.5, 27.0));
+            for h in [5.0, 19.5] {
+                k.cube(Iron, (3.5, 21.0), (13.9, 18.1), (h, h + 2.0));
+            }
+            if on {
+                k.cube(Iron, (3.5, 28.5), (12.7, 19.3), (11.5, 14.5)).cube(
+                    Red,
+                    (13.0, 19.0),
+                    (12.2, 19.8),
+                    (10.0, 16.0),
+                );
+            } else {
+                k.cube(Brass, (23.5, 26.0), (13.0, 19.0), (12.0, 14.5));
+            }
+        }
+        MechKind::Floodgate => {
+            for x in [0.0, 27.0] {
+                k.cube(Iron, (x, x + 5.0), (8.0, 24.0), (0.0, 22.0));
+            }
+            k.cube(Iron, (0.0, 32.0), (10.0, 22.0), (22.0, 25.0));
+            // Boards across, hung from two screws and raised by the wheel.
+            let foot = if on { 0.0 } else { 14.0 };
+            let boards = if on { 3 } else { 1 };
+            for i in 0..boards {
+                let h = foot + 7.3 * i as f32;
+                k.cube(Wood, (5.0, 27.0), (13.0, 19.0), (h, h + 6.6));
+            }
+            for x in [9.0, 21.0] {
+                let top = if on { 26.0 } else { 30.0 };
+                k.cube(Steel, (x, x + 2.0), (12.5, 19.5), (foot, 22.0))
+                    .cube(Steel, (x, x + 2.0), (15.0, 17.0), (25.0, top));
+            }
+            k.cube(Iron, (15.0, 17.0), (15.0, 17.0), (25.0, 27.0)).drum(
+                Brass,
+                (16.0, 16.0),
+                4.5,
+                (27.0, 28.5),
+            );
+        }
+        MechKind::Grate => {
+            for h in [0.0, 27.0] {
+                k.cube(Iron, (0.0, 32.0), (14.0, 18.0), (h, h + 3.0));
+            }
+            let foot = if on { 3.0 } else { 21.0 };
+            for i in 0..6 {
+                let x = 1.5 + 5.4 * i as f32;
+                k.cube(Steel, (x, x + 2.0), (15.0, 17.0), (foot, 27.0));
+            }
+        }
+        MechKind::Lever => {
+            k.cube(Iron, (8.0, 24.0), (11.0, 21.0), (0.0, 3.0)).cube(
+                Soot,
+                (10.0, 22.0),
+                (14.5, 17.5),
+                (3.0, 3.4),
+            );
+            for i in 0..6 {
+                let (x, h) = (15.0 + 1.3 * i as f32, 3.0 + 2.8 * i as f32);
+                let x = if on { 30.0 - x } else { x };
+                k.cube(Steel, (x, x + 2.0), (15.0, 17.0), (h, h + 2.8));
+            }
+            let x = if on { 5.0 } else { 21.5 };
+            k.cube(Red, (x, x + 5.0), (13.5, 18.5), (19.0, 24.0));
+        }
+        _ => return None,
+    }
+    Some(())
 }
 
 /// What a line of sight meets.
@@ -1157,16 +1701,49 @@ mod tests {
     use sim::material;
     use std::collections::BTreeSet;
 
-    fn shaped() -> Vec<Furniture> {
-        WorkshopKind::ALL
+    const MECHS: [MechKind; 4] = [
+        MechKind::Door,
+        MechKind::Floodgate,
+        MechKind::Grate,
+        MechKind::Lever,
+    ];
+
+    fn barrel() -> ItemLook {
+        ItemLook {
+            kind: ItemKind::Barrel,
+            material: material::WOOD,
+            quality: sim::Quality::Plain,
+            below: [None; 2],
+            more: false,
+        }
+    }
+
+    fn shaped() -> Vec<Thing> {
+        let pieces = WorkshopKind::ALL
             .into_iter()
             .map(Furniture::Workshop)
             .chain([Furniture::Ballista])
+            .chain(super::super::yard::MACHINES)
+            .chain(super::super::yard::HALL)
+            .collect::<BTreeSet<_>>();
+        let mechs = MECHS.into_iter().map(|kind| Thing::Mech(kind, true));
+        pieces
+            .into_iter()
+            .map(Thing::Piece)
+            .chain(mechs)
+            .chain([Thing::Barrel])
             .collect()
     }
 
-    fn parts(whole: Furniture) -> Vec<Part> {
-        Part::of(whole, Pos::new(8, 8, 0)).map(|(_, p)| p).collect()
+    fn parts(whole: Thing) -> Vec<Part> {
+        match whole {
+            Thing::Piece(piece) => {
+                let tiles = Part::of(piece, Pos::new(8, 8, 0));
+                tiles.map(|(_, p)| p).collect()
+            }
+            Thing::Mech(kind, on) => vec![Part::mech(kind, on, false).unwrap()],
+            Thing::Barrel => Part::item(barrel()).into_iter().collect(),
+        }
     }
 
     fn corner(part: Part, rot: u8) -> Vec<Option<Dot>> {
@@ -1174,10 +1751,7 @@ mod tests {
     }
 
     /// The lines of a whole piece and where it stands clear, by pixel.
-    fn outline(
-        piece: Furniture,
-        look: impl Fn(Part) -> Vec<Option<Dot>>,
-    ) -> BTreeSet<(u8, u8, usize)> {
+    fn outline(piece: Thing, look: impl Fn(Part) -> Vec<Option<Dot>>) -> BTreeSet<(u8, u8, usize)> {
         let lines = |part: Part| {
             let dots = look(part).into_iter().enumerate();
             dots.filter(|(_, dot)| dot.is_some_and(|d| d.edge))
@@ -1187,13 +1761,33 @@ mod tests {
         parts(piece).into_iter().flat_map(lines).collect()
     }
 
+    /// Tracks are all two rails, and told apart by what lies between.
+    fn track(thing: Thing) -> bool {
+        use Furniture::*;
+        matches!(thing, Thing::Piece(Track | MotorTrack | TrackStop))
+    }
+
+    /// Looks the same from the far side.
+    fn even(thing: Thing) -> bool {
+        use Furniture::*;
+        track(thing)
+            || matches!(
+                thing,
+                Thing::Piece(Table | Axle | Chute | Treadmill | WaterWheel)
+                    | Thing::Mech(MechKind::Grate | MechKind::Floodgate, _)
+            )
+    }
+
     #[test]
-    fn no_two_benches_share_an_outline_from_above_or_from_a_corner() {
+    fn no_two_pieces_share_an_outline_from_above_or_from_a_corner() {
         let top = |f| outline(f, |p| from_above(p, material::WOOD).unwrap());
         let iso = |f| outline(f, |p| corner(p, 0));
         let seen: Vec<_> = shaped().into_iter().map(|f| (f, top(f), iso(f))).collect();
         for (i, a) in seen.iter().enumerate() {
             for b in &seen[i + 1..] {
+                if track(a.0) && track(b.0) {
+                    continue;
+                }
                 for (x, y) in [(&a.1, &b.1), (&a.2, &b.2)] {
                     let same = x.intersection(y).count();
                     let all = x.len().max(y.len());
@@ -1250,7 +1844,7 @@ mod tests {
 
     #[test]
     fn each_quarter_turn_shows_another_side() {
-        for whole in shaped() {
+        for whole in shaped().into_iter().filter(|&t| !even(t)) {
             let looks = [0, 1, 2, 3].map(|rot| {
                 let n = size(whole).0 as i32 / 32;
                 let at = |x: i32, y: i32| {
@@ -1275,7 +1869,7 @@ mod tests {
 
     #[test]
     fn wood_takes_the_colour_of_what_it_was_built_from() {
-        let wooden = |&f: &Furniture| cubes(f).unwrap().iter().any(|c| c.stuff.dyed());
+        let wooden = |&f: &Thing| cubes(f).unwrap().iter().any(|c| c.stuff.dyed());
         let pieces: Vec<_> = shaped().into_iter().filter(wooden).collect();
         assert!(pieces.len() > 12, "{pieces:?}");
         for whole in pieces {
@@ -1286,5 +1880,15 @@ mod tests {
             };
             assert!(look(material::OAK) != look(material::BIRCH), "{whole:?}");
         }
+    }
+
+    #[test]
+    fn a_door_turns_with_its_walls_and_shows_whether_it_is_locked() {
+        for kind in MECHS {
+            let look = |on, along| corner(Part::mech(kind, on, along).unwrap(), 0);
+            assert!(look(true, false) != look(false, false), "{kind:?}");
+            assert!(look(true, false) != look(true, true), "{kind:?}");
+        }
+        assert_eq!(Part::mech(MechKind::Trap, true, false), None);
     }
 }

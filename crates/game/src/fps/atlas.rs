@@ -8,7 +8,7 @@ use crate::render::{
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{Image, ImageSampler};
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use sim::{Furniture, Map, MaterialId, Piece, Pos, Shape, Tile, ZoneKind, material};
+use sim::{Map, MaterialId, Piece, Pos, Shape, Tile, ZoneKind, material};
 use std::collections::HashMap;
 
 /// Pixels per texture edge.
@@ -29,8 +29,6 @@ pub enum Tex {
     Unknown,
     Water(u8, u8),
     Magma,
-    /// The shape of a thing alone, clear around it.
-    Piece(Furniture),
     /// A part of a piece with a shape of its own.
     Stuff(Stuff, MaterialId),
     /// Laid thinly over what is there.
@@ -256,10 +254,6 @@ fn paint(art: &dyn Art, tex: Tex) -> Vec<[u8; 4]> {
             art.paint(&map, none, Pos::new(8, 8, 8), &mut out);
             opaque(out)
         }
-        Tex::Piece(piece) => with(Decor {
-            piece: Some(piece),
-            ..none
-        }),
         Tex::Stuff(stuff, made) => opaque(
             (0..PX * PX)
                 .map(|i| stuff.pixel(made, (i % PX) as i32, (i / PX) as i32))

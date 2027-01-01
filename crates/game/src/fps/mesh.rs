@@ -3,10 +3,10 @@
 
 use super::atlas::{Atlas, Over, Tex, uv};
 use super::scene::{BRIM, Cell, Grid, Kind, LAKE, LEVEL};
-use crate::render::shapes::{Cube, Part, Stuff, UNIT};
+use crate::render::shapes::{Cube, LEAF, Part, Stuff, UNIT};
 use crate::render::{Decor, TreeLook, trunk_half};
 use bevy::math::Vec3;
-use sim::{CHUNK, Furniture, MaterialId, MechKind, Pos, TreePart, material};
+use sim::{CHUNK, MaterialId, MechKind, Pos, TreePart, material};
 
 /// Which material a face is drawn with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -514,11 +514,7 @@ impl Builder<'_> {
     fn plans(&mut self, p: Pos, things: Decor) {
         let floor = p.z as f32 * LEVEL + LIFT;
         let mark = things.mark.map(Over::Mark);
-        let top = match (things.part, things.piece) {
-            (Some(part), _) => part.height() / UNIT * LEVEL,
-            (None, Some(piece)) => measure(piece).1,
-            _ => 0.0,
-        };
+        let top = things.part.map_or(0.0, |part| part.height() / UNIT * LEVEL);
         let site = things.plan.map(Over::Plan);
         let site = site.or(things.site.map(Over::Site));
         let plans = [
@@ -545,19 +541,18 @@ impl Builder<'_> {
         let things = cell.things;
         if let Some(part) = things.part {
             self.shape(p, part, things.made);
-        } else if let Some(piece) = things.piece {
-            let (inset, height) = measure(piece);
-            let wood = Tex::Wall(material::WOOD, 0);
-            self.boxed(p, inset, height, Tex::Floor(material::WOOD), wood);
-            let y = p.z as f32 * LEVEL + height + 0.005;
-            let (layer, tint) = self.light(p, 1.0);
-            self.flat(layer, Tex::Piece(piece), p, y, true, tint);
         }
         if let Some(mech) = things.mech {
             match mech.kind {
                 MechKind::Door => self.out.doors.push(p),
                 MechKind::Grate | MechKind::Floodgate if cell.blocked => {
-                    self.crossed(p, 1.0, 0.0, LEVEL, Tex::Mech(mech));
+                    let along = jamb(self.grid, p).x == 0.0;
+                    let part = Part::mech(mech.kind, true, along);
+                    self.shape(p, part.expect("a gate stands"), things.made);
+                }
+                MechKind::Lever => {
+                    let part = Part::mech(mech.kind, mech.on, false);
+                    self.shape(p, part.expect("a lever stands"), things.made);
                 }
                 _ => {
                     let y = p.z as f32 * LEVEL + 0.01;
@@ -577,7 +572,10 @@ impl Builder<'_> {
             self.card(p, up, 0.7, Tex::Goods(goods));
         }
         if let Some(item) = things.item {
-            self.card(p, up, 0.6, Tex::Item(item));
+            match Part::item(item).filter(|_| things.part.is_none()) {
+                Some(part) => self.shape(p, part, item.material),
+                None => self.card(p, up, 0.6, Tex::Item(item)),
+            }
         }
     }
 }
@@ -602,18 +600,6 @@ fn trunk_of(n: u8) -> (f32, [f32; 2]) {
     )
 }
 
-/// How far in from the tile's edge and how high a piece of furniture is.
-fn measure(piece: Furniture) -> (f32, f32) {
-    match piece {
-        Furniture::Bed => (0.08, 0.32),
-        Furniture::Chair => (0.3, 0.4),
-        Furniture::Table => (0.1, 0.5),
-        Furniture::Bookcase => (0.06, 1.05),
-        Furniture::Axle | Furniture::Gear | Furniture::Belt(_) | Furniture::Track => (0.05, 0.08),
-        _ => (0.15, 0.6),
-    }
-}
-
 /// Toward the side a door draws back to: a solid one, where there is one.
 pub fn jamb(grid: &Grid, p: Pos) -> Vec3 {
     let solid = |dx, dy| grid.cell(p.offset(dx, dy, 0)).solid();
@@ -634,25 +620,28 @@ fn water(p: Pos) -> Tex {
 /// spanning east to west or north to south.
 pub fn door(atlas: &mut Atlas, grid: &Grid, p: Pos) -> Quads {
     let east_west = jamb(grid, p).x != 0.0;
-    let (hx, hz) = if east_west { (0.5, 0.08) } else { (0.08, 0.5) };
     let mut b = Builder {
         grid,
         atlas,
         out: ChunkMesh::default(),
     };
-    let (_, tint) = b.light(p, 1.0);
-    let wood = Tex::Wall(material::WOOD, 0);
-    let top = [hx, LEVEL, hz];
-    b.sides(
-        Layer::Indoor,
-        wood,
-        [-hx, 0.0, -hz],
-        top,
-        tint,
-        0.8,
-        [true; 4],
-    );
-    std::mem::take(&mut b.out.layers[Layer::Indoor as usize])
+    let things = grid.cell(p).things;
+    let shut = things.mech.is_some_and(|m| m.on);
+    let part = Part::mech(MechKind::Door, shut, !east_west).expect("a door stands");
+    for cube in part.leaf() {
+        b.cube(p, part, cube, things.made);
+    }
+    // The leaf fills the whole doorway: there is no frame to walk through.
+    let mut slab = std::mem::take(&mut b.out.layers[b.light(p, 1.0).0 as usize]);
+    let fit = |v: f32, (from, to): (f32, f32)| (v * UNIT - from) / (to - from);
+    for [x, y, z] in &mut slab.positions {
+        (*x, *z) = (*x - p.x as f32, *z - p.y as f32);
+        let across = if east_west { &mut *x } else { &mut *z };
+        *across = fit(*across, LEAF.0);
+        *y = fit(*y / LEVEL - p.z as f32, LEAF.1) * LEVEL;
+        (*x, *z) = (*x - 0.5, *z - 0.5);
+    }
+    slab
 }
 
 pub fn build(grid: &Grid, atlas: &mut Atlas, (cx, cy, cz): (i32, i32, i32)) -> ChunkMesh {
@@ -758,7 +747,7 @@ mod tests {
     fn each_tile_of_a_bench_stands_on_it_and_reaches_no_further() {
         let grid = Grid::new(&sim::Map::new(1, 1, 1, Default::default()));
         let mut atlas = Atlas::default();
-        let whole = |kind| Part::of(Furniture::Workshop(kind), Pos::new(8, 8, 2));
+        let whole = |kind| Part::of(sim::Furniture::Workshop(kind), Pos::new(8, 8, 2));
         for (p, part) in sim::WorkshopKind::ALL.into_iter().flat_map(whole) {
             let mut b = Builder {
                 grid: &grid,
@@ -777,6 +766,30 @@ mod tests {
                 top = top.max(h);
             }
             assert!(top > 0.0, "{part:?} is not there");
+        }
+    }
+
+    #[test]
+    fn a_shut_gate_fills_the_gap_between_its_walls() {
+        use crate::render::yard::{Yard, Z};
+        let yard = Yard::new();
+        let mut grid = Grid::new(&yard.map);
+        grid.set_level(&yard.map, Z, &yard.decor(Z));
+        let mut atlas = Atlas::default();
+        for (p, east_west) in [(Pos::new(25, 12, Z), true), (Pos::new(33, 5, Z), false)] {
+            let chunk = (p.x / CHUNK, p.y / CHUNK, p.z / CHUNK);
+            let built = build(&grid, &mut atlas, chunk);
+            let (mut across, mut deep) = (0.0f32, 0.0f32);
+            for &[x, h, y] in built.layers.iter().flat_map(|q| &q.positions) {
+                let (x, y) = (x - p.x as f32 - 0.5, y - p.y as f32 - 0.5);
+                let h = h - p.z as f32 * LEVEL;
+                if x.abs() < 0.49 && y.abs() < 0.49 && (0.1..LEVEL).contains(&h) {
+                    let (a, d) = if east_west { (x, y) } else { (y, x) };
+                    (across, deep) = (across.max(a.abs()), deep.max(d.abs()));
+                }
+            }
+            assert!(across > 0.3, "{p:?} spans {across}");
+            assert!(deep < 0.3, "{p:?} is {deep} deep");
         }
     }
 }

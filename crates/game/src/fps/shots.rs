@@ -839,7 +839,17 @@ fn pictures_of_the_yard() {
     let mut quads = Vec::new();
     for cz in 0..sz / 16 {
         for (cx, cy) in (0..sx / 16).flat_map(|x| (0..sy / 16).map(move |y| (x, y))) {
-            quads.extend(mesh::build(&grid, &mut atlas, (cx, cy, cz)).layers);
+            let built = mesh::build(&grid, &mut atlas, (cx, cy, cz));
+            quads.extend(built.layers);
+            for p in built.doors {
+                let mut slab = mesh::door(&mut atlas, &grid, p);
+                let middle = middle(p);
+                for [x, y, z] in &mut slab.positions {
+                    (*x, *y, *z) = (*x + middle.x, *y + p.z as f32 * LEVEL, *z + middle.y);
+                }
+                let none = mesh::Quads::default;
+                quads.extend([slab, none(), none(), none()]);
+            }
         }
     }
     println!("{} atlas slots", atlas.len());
@@ -954,6 +964,10 @@ fn pictures_of_the_yard() {
             ((28.5, 14.8), (28.5, 11.0), 0.6),
             ((27.5, 26.5), (25.5, 23.5), 0.3),
             ((38.5, 6.0), (38.5, 3.0), 0.1),
+            ((24.5, 9.3), (24.2, 11.5), 0.2),
+            ((31.0, 7.6), (33.5, 8.5), 0.5),
+            ((25.9, 9.6), (25.5, 12.5), 0.3),
+            ((31.0, 4.9), (33.5, 5.5), 0.4),
         ]
         .map(|(a, b, h)| (Vec2::from(a), Vec2::from(b), h))
         .to_vec(),

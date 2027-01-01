@@ -2,6 +2,7 @@
 //! `$YARD_OUT` for looking at by hand.
 
 use super::iso::dump::{Image, Unit, render};
+use super::shapes::Thing;
 use super::{Art, Baked, CitizenLook, Decor, MechLook, draw_chunk, lay_made, lay_mechs, lay_rooms};
 use sim::{
     Folk, Furniture, ItemKind, LifeStage, Map, MaterialId, MechKind, Piece, Pos, Sex, Shape, Tile,
@@ -58,6 +59,15 @@ pub const MACHINES: [Furniture; 24] = [
     Furniture::ArcheryTarget,
     Furniture::Well,
     Furniture::ArmorStand,
+];
+
+/// What furnishes the hall.
+pub const HALL: [Furniture; 5] = [
+    Furniture::Bed,
+    Furniture::Chair,
+    Furniture::Table,
+    Furniture::Bookcase,
+    Furniture::WeaponRack,
 ];
 
 impl Yard {
@@ -142,11 +152,15 @@ impl Yard {
         for (p, kind, on) in [
             (at(28, 12), MechKind::Door, true),
             (at(33, 8), MechKind::Door, false),
+            (at(25, 12), MechKind::Floodgate, true),
+            (at(33, 5), MechKind::Grate, true),
             (at(25, 9), MechKind::Lever, false),
         ] {
             yard.map.set(
                 p,
-                Tile::new(material::BLOCK, Shape::Floor).with_revealed(true),
+                Tile::new(material::BLOCK, Shape::Floor)
+                    .with_revealed(true)
+                    .with_blocked(on),
             );
             let look = MechLook {
                 kind,
@@ -376,7 +390,7 @@ fn a_tile_beside_a_workshop_holds_its_part_of_it() {
                     (d.plan, d.part)
                 };
                 let stands = (4..=6).contains(&x) && (4..=6).contains(&y);
-                let want = stands.then(|| (FORGE, x as u8 - 4, y as u8 - 4));
+                let want = stands.then(|| (Thing::Piece(FORGE), x as u8 - 4, y as u8 - 4));
                 assert_eq!(part.map(|p| (p.whole, p.x, p.y)), want, "({x}, {y})");
                 assert_eq!(other, None);
             }

@@ -23,12 +23,11 @@ pub(super) const STOCKPILE_HATCH: Rgb = [70, 120, 190];
 const FURROW: Rgb = [70, 50, 34];
 const SPROUT: Rgb = [150, 214, 96];
 const GOODS_EDGE: Rgb = [20, 18, 16];
-const BED_FRAME: Rgb = [92, 60, 38];
-const BED_PILLOW: Rgb = [232, 226, 210];
 const BED_BLANKET: Rgb = [170, 52, 58];
 /// Stamp preview colour of a cell with a bed.
 pub const BED_GHOST: Rgb = BED_BLANKET;
-const BENCH_FRAME: Rgb = [70, 50, 34];
+/// The broken lines of furniture still to be built.
+pub(super) const PLAN: Rgb = [70, 50, 34];
 const BENCH_TOP: Rgb = [140, 104, 66];
 const LEAVES: Rgb = [52, 118, 58];
 const LEAVES_DARK: Rgb = [34, 84, 40];
@@ -198,205 +197,6 @@ pub fn goods_color(m: MaterialId) -> Rgb {
         material::DIAMOND => [232, 246, 255],
         material::OBSIDIAN => [88, 70, 112],
         m => scale(material_color(m), 1.3),
-    }
-}
-
-/// A bed seen from above: a wooden frame and headboard, a pillow, the
-/// sheet turned down and a striped blanket.
-fn bed_pixel(px: i32, py: i32) -> Option<Rgb> {
-    if !(5..=26).contains(&px) || !(2..=29).contains(&py) {
-        return None;
-    }
-    Some(if px <= 6 || px >= 25 || py <= 3 || py >= 28 {
-        BED_FRAME
-    } else if py <= 5 {
-        scale(BED_FRAME, 1.3)
-    } else if py <= 11 {
-        let pillow = (9..=22).contains(&px) && (6..=10).contains(&py);
-        match pillow {
-            true if px == 22 || py == 10 => scale(BED_PILLOW, 0.84),
-            true => BED_PILLOW,
-            false => scale(BED_PILLOW, 0.76),
-        }
-    } else if py <= 13 {
-        scale(BED_PILLOW, 0.94)
-    } else if py == 14 || px == 24 || py == 27 {
-        scale(BED_BLANKET, 0.72)
-    } else if py % 6 == 2 {
-        scale(BED_BLANKET, 1.22)
-    } else {
-        BED_BLANKET
-    })
-}
-
-/// A chair at three quarters: a slatted back, the seat, and legs below.
-fn chair_pixel(px: i32, py: i32) -> Option<Rgb> {
-    if !(9..=22).contains(&px) || !(5..=27).contains(&py) {
-        return None;
-    }
-    let post = px <= 10 || px >= 21;
-    Some(match py {
-        // the back: two posts, a rail on top and slats between
-        5..=14 if post => BENCH_FRAME,
-        5 | 6 => BENCH_FRAME,
-        7..=14 if px % 3 == 0 => scale(BENCH_TOP, 0.78),
-        7..=14 => BENCH_TOP,
-        // the seat: a cushion with a lit front edge
-        15 => BENCH_FRAME,
-        16..=19 if post => scale(BENCH_TOP, 0.86),
-        16..=19 => scale(BENCH_TOP, 1.12),
-        20 => scale(BENCH_TOP, 0.72),
-        21 => BENCH_FRAME,
-        // the legs, with shade between
-        22..=26 if px <= 11 || px >= 20 => BENCH_FRAME,
-        27 if px <= 11 || px >= 20 => scale(BENCH_FRAME, 0.7),
-        _ => return None,
-    })
-}
-
-/// A table at three quarters: a planked top, its apron and four legs.
-fn table_pixel(px: i32, py: i32) -> Option<Rgb> {
-    if !(2..=29).contains(&px) || !(6..=28).contains(&py) {
-        return None;
-    }
-    let leg = px <= 4 || px >= 27;
-    Some(match py {
-        6 | 18 => BENCH_FRAME,
-        _ if px == 2 || px == 29 => BENCH_FRAME,
-        7..=17 if py == 12 => scale(BENCH_TOP, 0.84),
-        7..=17 if px == 15 || px == 16 => scale(BENCH_TOP, 0.9),
-        7..=17 => BENCH_TOP,
-        19..=20 => scale(BENCH_TOP, 0.7),
-        21..=27 if leg => BENCH_FRAME,
-        28 if leg => scale(BENCH_FRAME, 0.7),
-        _ => return None,
-    })
-}
-
-pub(super) fn piece_pixel(piece: Furniture, px: i32, py: i32) -> Option<Rgb> {
-    match piece {
-        Furniture::Bed => bed_pixel(px, py),
-        Furniture::Workshop(_) | Furniture::Ballista => None,
-        Furniture::Chair => chair_pixel(px, py),
-        Furniture::Table => table_pixel(px, py),
-        Furniture::Well => well_pixel(px, py),
-        Furniture::CompostBin | Furniture::OfferingPlace => bin_pixel(px, py),
-        Furniture::Annex
-        | Furniture::Depot
-        | Furniture::Bookcase
-        | Furniture::WeaponRack
-        | Furniture::ArmorStand
-        | Furniture::ArcheryTarget
-        | Furniture::Catapult => table_pixel(px, py),
-        Furniture::Axle
-        | Furniture::Gear
-        | Furniture::WaterWheel
-        | Furniture::Windmill
-        | Furniture::Treadmill
-        | Furniture::Motor
-        | Furniture::Pump
-        | Furniture::ScrewPump
-        | Furniture::Bellows => power_pixel(piece, px, py),
-        Furniture::Belt(facing) => belt_pixel(facing, px, py),
-        Furniture::Chute => chute_pixel(px, py),
-        Furniture::Lift => lift_pixel(px, py),
-        Furniture::Track | Furniture::MotorTrack | Furniture::TrackStop => {
-            track_pixel(piece, px, py)
-        }
-        Furniture::Cistern => cistern_pixel(px, py),
-    }
-}
-
-/// A belt: a dark band along its way with a lighter arrow head, drawn for
-/// the way it faces (0 east, 1 west, 2 south, 3 north).
-fn belt_pixel(facing: u8, px: i32, py: i32) -> Option<Rgb> {
-    let (along, across) = match facing % 4 {
-        0 => (px, py),
-        1 => (31 - px, py),
-        2 => (py, px),
-        _ => (31 - py, px),
-    };
-    let band = (8..24).contains(&across);
-    let arrow = along >= 20 && (across - 16).abs() <= (30 - along).clamp(0, 7);
-    if arrow && (7..25).contains(&across) {
-        return Some(POWER_BRASS);
-    }
-    band.then_some(if along % 8 < 2 { MECH_IRON } else { MECH_WOOD })
-}
-
-/// A lift: an iron frame round a brass arrow pointing up.
-fn lift_pixel(px: i32, py: i32) -> Option<Rgb> {
-    let (dx, dy) = ((px - 16).abs(), (py - 16).abs());
-    let arrow = dy < 8 && dx <= (py - 8).clamp(0, 6) && dx < 7 || dx < 2 && dy < 8;
-    if arrow && dx < 7 {
-        return Some(POWER_BRASS);
-    }
-    (dx < 13 && dy < 13 && (dx >= 11 || dy >= 11)).then_some(MECH_IRON)
-}
-
-/// Track: two rails over wooden sleepers. A motor track has a brass
-/// strip between the rails and a stop a bar across them.
-fn track_pixel(piece: Furniture, px: i32, py: i32) -> Option<Rgb> {
-    if piece == Furniture::TrackStop && (13..19).contains(&py) && (5..27).contains(&px) {
-        return Some(POWER_BRASS);
-    }
-    if piece == Furniture::MotorTrack && (15..17).contains(&px) && (2..30).contains(&py) {
-        return Some(POWER_BRASS);
-    }
-    if (px == 9 || px == 10 || px == 21 || px == 22) && (1..31).contains(&py) {
-        return Some(MECH_IRON);
-    }
-    (py % 6 < 2 && (7..25).contains(&px)).then_some(MECH_WOOD)
-}
-
-/// A chute: a square mouth with a dark hole.
-fn chute_pixel(px: i32, py: i32) -> Option<Rgb> {
-    let (dx, dy) = ((px - 16).abs(), (py - 16).abs());
-    if dx < 5 && dy < 5 {
-        return Some([20, 20, 24]);
-    }
-    (dx < 9 && dy < 9).then_some(MECH_IRON)
-}
-
-const POWER_BRASS: Rgb = [176, 148, 70];
-
-/// An axle bar, a toothed gear, a wheel, sails, slats or a plain motor box.
-fn power_pixel(piece: Furniture, px: i32, py: i32) -> Option<Rgb> {
-    let (dx, dy) = (px - 16, py - 16);
-    let d2 = dx * dx + dy * dy;
-    match piece {
-        Furniture::Axle => ((14..=17).contains(&py) && (1..=30).contains(&px))
-            .then_some(if px % 8 < 2 { POWER_BRASS } else { MECH_WOOD }),
-        Furniture::Gear => {
-            let tooth = dx.abs() < 3 || dy.abs() < 3 || (dx.abs() - dy.abs()).abs() < 3;
-            (d2 < 12 || (49..100).contains(&d2) || (100..169).contains(&d2) && tooth)
-                .then_some(POWER_BRASS)
-        }
-        Furniture::WaterWheel => {
-            (d2 < 12 || (121..169).contains(&d2) || (dx.abs() < 2 || dy.abs() < 2) && d2 < 169)
-                .then_some(MECH_WOOD)
-        }
-        Furniture::Windmill => (d2 < 12
-            || ((dx - dy).abs() < 3 || (dx + dy).abs() < 3) && d2 < 196)
-            .then_some(if d2 < 12 { MECH_IRON } else { BENCH_TOP }),
-        Furniture::Treadmill => ((3..=28).contains(&px) && (6..=25).contains(&py))
-            .then_some(if py % 4 == 0 { MECH_IRON } else { MECH_WOOD }),
-        Furniture::Pump => (d2 < 100 || ((14..=17).contains(&px) && py <= 6))
-            .then_some(if d2 < 36 { PIPE_WATER } else { MECH_IRON }),
-        Furniture::ScrewPump => {
-            ((12..=19).contains(&px) && (3..=28).contains(&py)).then_some(if (px + py) % 6 < 3 {
-                MECH_IRON
-            } else {
-                POWER_BRASS
-            })
-        }
-        _ => ((6..=25).contains(&px) && (8..=23).contains(&py)).then_some(
-            if (11..=20).contains(&px) && (11..=20).contains(&py) {
-                POWER_BRASS
-            } else {
-                MECH_IRON
-            },
-        ),
     }
 }
 
@@ -624,72 +424,6 @@ pub(super) fn gore_pixel(px: i32, py: i32) -> Option<Rgb> {
         .iter()
         .any(|&(x, y, r)| (px - x).pow(2) + (py - y).pow(2) <= r * r)
         .then_some([120, 18, 18])
-}
-
-/// A stone ring round dark water.
-fn well_pixel(px: i32, py: i32) -> Option<Rgb> {
-    let (dx, dy) = (px - 16, py - 16);
-    let d = dx * dx + dy * dy;
-    match d {
-        0..=90 => Some([40, 80, 140]),
-        91..=170 => Some([120, 118, 112]),
-        _ => None,
-    }
-}
-
-/// A square stone tank of water.
-fn cistern_pixel(px: i32, py: i32) -> Option<Rgb> {
-    match px.min(31 - px).min(py).min(31 - py) {
-        ..=2 => None,
-        3..=5 => Some([120, 118, 112]),
-        _ => Some([40, 80, 140]),
-    }
-}
-
-/// A square box of dark rotting mulch.
-fn bin_pixel(px: i32, py: i32) -> Option<Rgb> {
-    match (px.min(31 - px).min(py).min(31 - py), (px + py) % 5) {
-        (..=3, _) => None,
-        (4..=6, _) => Some([112, 80, 48]),
-        (_, 0) => Some([84, 70, 40]),
-        _ => Some([58, 46, 30]),
-    }
-}
-
-pub(super) fn piece_frame(piece: Furniture) -> Rgb {
-    match piece {
-        Furniture::Bed => BED_FRAME,
-        Furniture::Workshop(_)
-        | Furniture::Chair
-        | Furniture::Table
-        | Furniture::Well
-        | Furniture::CompostBin
-        | Furniture::Annex
-        | Furniture::Depot
-        | Furniture::Bookcase
-        | Furniture::WeaponRack
-        | Furniture::ArmorStand
-        | Furniture::ArcheryTarget
-        | Furniture::Ballista
-        | Furniture::Catapult
-        | Furniture::Axle
-        | Furniture::Gear
-        | Furniture::WaterWheel
-        | Furniture::Windmill
-        | Furniture::Treadmill
-        | Furniture::Motor
-        | Furniture::Pump
-        | Furniture::ScrewPump
-        | Furniture::Cistern
-        | Furniture::Bellows
-        | Furniture::Belt(_)
-        | Furniture::Chute
-        | Furniture::Lift
-        | Furniture::Track
-        | Furniture::MotorTrack
-        | Furniture::TrackStop
-        | Furniture::OfferingPlace => BENCH_FRAME,
-    }
 }
 
 /// Colour of a piece's plan: its blanket, bench or block.
@@ -3357,14 +3091,15 @@ mod tests {
             pixel(&map, &plain, 5, 5, 1, 1),
             pixel(&map, &zoned, 5, 5, 1, 1)
         );
-        assert_eq!(pixel(&map, &zoned, 2, 1, 12, 8), BED_PILLOW);
-        assert_eq!(pixel(&map, &zoned, 2, 1, 12, 21), BED_BLANKET);
-        assert_eq!(pixel(&map, &zoned, 2, 1, 6, 20), BED_FRAME);
-        assert_ne!(
-            pixel(&map, &zoned, 4, 4, 6, 12),
-            pixel(&map, &plain, 4, 4, 6, 12)
-        );
-        assert_ne!(pixel(&map, &zoned, 4, 4, 12, 8), BED_PILLOW);
+        let drawn = |x, y| {
+            let at = (0..PX).flat_map(|px| (0..PX).map(move |py| (px, py)));
+            at.filter(|&(px, py)| {
+                pixel(&map, &zoned, x, y, px, py) != pixel(&map, &plain, x, y, px, py)
+            })
+            .count()
+        };
+        assert!(drawn(2, 1) > 400, "a bed");
+        assert!((20..250).contains(&drawn(4, 4)), "only the lines of one");
         for (x, y) in [(5, 0), (6, 1), (7, 2)] {
             assert_ne!(
                 pixel(&map, &zoned, x, y, 15, 24),

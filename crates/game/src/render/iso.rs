@@ -521,6 +521,16 @@ type Cell = (
     Option<Vec<u8>>,
 );
 
+/// Whether what stands at `p` goes from north to south, as a door does
+/// between walls there.
+fn along(map: &Map, p: Pos) -> bool {
+    let wall = |dx, dy| {
+        let q = map.get(p.offset(dx, dy, 0));
+        q.is_some_and(|t| t.shape() == Shape::Wall)
+    };
+    !wall(-1, 0) && !wall(1, 0) && (wall(0, -1) || wall(0, 1))
+}
+
 /// Bakes level `z` of chunk `chunk` for a view cut at `view`. `decor` is
 /// that level's, as the top-down view draws it.
 pub fn bake_layer(
@@ -543,9 +553,18 @@ pub fn bake_layer(
             let p = Pos::new(x, y, z);
             let shape = map.get(p).map_or(Shape::Open, |t| t.shape());
             let all = decor[(y * sx + x) as usize];
+            let risen = all
+                .mech
+                .and_then(|m| Part::mech(m.kind, m.on, along(map, p)));
+            let form = all.part.or(risen);
+            // A barrel on top of a bench or beside a lever stays a picture.
+            let item = all.item.filter(|_| form.is_none());
+            let barrel = item.and_then(|i| Some((Part::item(i)?, i.material)));
+            let form = form.map(|part| (part, all.made)).or(barrel);
             let d = Decor {
                 part: None,
-                piece: all.piece.filter(|_| all.part.is_none()),
+                item: all.item.filter(|_| barrel.is_none()),
+                mech: all.mech.filter(|_| risen.is_none()),
                 ..all
             };
             let stands =
@@ -593,8 +612,8 @@ pub fn bake_layer(
                 slot: 0,
                 feet: feet(shape, z),
             };
-            let form = all.part.map(|part| {
-                let mut rgba = stamps.shape(part, d.made).to_vec();
+            let form = form.map(|(part, made)| {
+                let mut rgba = stamps.shape(part, made).to_vec();
                 if let Some(mark) = d.mark {
                     let [r, g, b] = dig_color(mark.kind);
                     for c in rgba.as_chunks_mut::<4>().0 {
@@ -1900,7 +1919,11 @@ pub mod dump {
                 (13, Furniture::Table),
                 (14, Furniture::Workshop(sim::WorkshopKind::Carpenter)),
             ] {
-                level[at(y)].piece = Some(piece);
+                let p = Pos::new(x, y, 5);
+                level[at(y)].part =
+                    Part::of(piece, p)
+                        .map(|(_, part)| part)
+                        .nth(if y == 14 { 4 } else { 0 });
                 level[at(y)].made = m;
             }
             level[at(15)].mech = Some(MechLook {

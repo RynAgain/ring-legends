@@ -6,11 +6,10 @@
 use super::body::citizen_sprite;
 use super::flora::plant_pixel;
 use super::pixel::{
-    DIGIT_BACK, GLYPH, OPEN_DARK, PX, SPRITE, STOCKPILE_HATCH, UNKNOWN, UNREACHABLE_BACK,
+    DIGIT_BACK, GLYPH, OPEN_DARK, PLAN, PX, SPRITE, STOCKPILE_HATCH, UNKNOWN, UNREACHABLE_BACK,
     animal_sprite, dig_color, digit_pixel, fleck, goods_color, goods_pixel, gore_pixel,
     is_ramp_glyph, is_stair_glyph, item_pixel, material_color, mech_pixel, mix, monster_sprite,
-    noise, piece_frame, piece_pixel, plot_pixel, scale, shade_leaf, tree_pixel, tree_shadow,
-    zone_color,
+    noise, plot_pixel, scale, shade_leaf, tree_pixel, tree_shadow, zone_color,
 };
 use super::shapes::{Dot, Part, from_above};
 use super::wood;
@@ -18,7 +17,7 @@ use super::{
     Around, Art, CitizenLook, Decor, Ghost, Goods, ItemLook, Mark, MechLook, MonsterLook,
     PlantLook, PlotLook, Pose, Rgb, TreeLook, citizen_frames, shore_banks,
 };
-use sim::{Furniture, Map, MaterialId, Piece, Pos, Shape, Species, Tile, ZoneKind, material};
+use sim::{Map, MaterialId, Piece, Pos, Shape, Species, Tile, ZoneKind, material};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -58,7 +57,6 @@ enum Layer {
     Plot(PlotLook),
     Plant(PlantLook),
     Tree(TreeLook),
-    Piece(Furniture, MaterialId),
     Part(Part, MaterialId),
     Plan(Part),
     Cart,
@@ -271,10 +269,7 @@ impl Art for Baked {
             decor.plot.map(Layer::Plot),
             decor.plant.map(Layer::Plant),
             decor.tree.map(Layer::Tree),
-            match (decor.part, decor.piece) {
-                (Some(part), _) => Some(Layer::Part(part, decor.made)),
-                (None, piece) => piece.map(|f| Layer::Piece(f, decor.made)),
-            },
+            decor.part.map(|part| Layer::Part(part, decor.made)),
             decor.cart.then_some(Layer::Cart),
             decor.plan.map(Layer::Plan).or(decor.site.map(Layer::Site)),
             decor.goods.map(Layer::Goods),
@@ -413,18 +408,12 @@ fn bake_layer(layer: Layer) -> Overlay {
                 .map(|c| (shade_leaf(c, look.wood, look.form, dx, dy), 255))
                 .or((look.shades() && tree_shadow(look.form, dx, dy)).then_some(([0; 3], 82)))
         }),
-        Layer::Piece(piece, made) => overlay(|dx, dy| {
-            piece_pixel(piece, dx, dy).map(|c| (wood::furnish(c, made, dx, dy), 255))
-        }),
         Layer::Part(part, made) => shape(part, made, |_, _, dot| Some((dot.c, 255))),
         Layer::Plan(part) => shape(part, material::WOOD, |dx, dy, dot| {
-            let frame = piece_frame(part.whole);
-            (dot.edge && (dx + dy) % 6 < 3).then_some((frame, 179))
+            (dot.edge && (dx + dy) % 6 < 3).then_some((PLAN, 179))
         }),
-        Layer::Site(Piece::Furniture(f)) => overlay(|dx, dy| {
-            let frame = piece_frame(f);
-            (piece_pixel(f, dx, dy) == Some(frame) && (dx + dy) % 6 < 3).then_some((frame, 179))
-        }),
+        // Drawn as a plan, on every tile it takes.
+        Layer::Site(Piece::Furniture(_)) => Overlay::default(),
         Layer::Site(Piece::Wall) => overlay(|dx, dy| {
             let inside = (2..PX - 2).contains(&dx) && (2..PX - 2).contains(&dy);
             let ring = dx <= 3 || dy <= 3 || dx >= PX - 4 || dy >= PX - 4;
