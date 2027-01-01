@@ -435,7 +435,8 @@ fn plan_stock(
 pub(super) fn plan_inputs(world: &World, out: &mut Vec<Proposal>) {
     let mut advised = 0;
     let mut asked: BTreeSet<Pos> = BTreeSet::new();
-    for shop in world.workshops.values().filter(|w| w.orders > 0) {
+    let working = |&(&at, w): &(&Pos, &Workshop)| w.orders > 0 && !world.magma_out(at);
+    for (_, shop) in world.workshops.iter().filter(working) {
         let recipe = shop.recipe();
         if world.stock(recipe.input) >= u32::from(recipe.cost) {
             continue;
@@ -449,7 +450,7 @@ pub(super) fn plan_inputs(world: &World, out: &mut Vec<Proposal>) {
         let maker = world
             .workshops
             .iter()
-            .filter(|(at, w)| w.is_idle() && !asked.contains(*at))
+            .filter(|(at, w)| w.is_idle() && !asked.contains(*at) && !world.magma_out(**at))
             .find_map(|(at, w)| Some((at, w.recipe_for(makes_input)?)));
         match maker {
             Some((&at, mk_recipe)) => {
@@ -552,10 +553,11 @@ impl Short {
 
 /// Metal spears once a forge and metal are at hand, wooden ones before.
 fn spear_input(world: &World) -> MaterialId {
-    let forge = world
-        .workshops
-        .values()
-        .any(|w| w.kind == WorkshopKind::Forge);
+    let forge = world.workshops.iter().any(|(&at, w)| match w.kind {
+        WorkshopKind::Forge => true,
+        WorkshopKind::MagmaForge => !world.magma_out(at),
+        _ => false,
+    });
     if forge && world.stock(material::METAL) > 0 {
         material::METAL
     } else {
@@ -617,7 +619,7 @@ fn plan_tools(world: &World, out: &mut Vec<Proposal>) {
         let label = format!("{n} {} short: keep {keep}", s.name);
         let making = world.workshops.iter().find_map(|(&at, w)| {
             let r = w.recipe_for(|r| s.makes(r))?;
-            (usize::from(w.keep_of(r)) < keep).then_some((at, r))
+            (usize::from(w.keep_of(r)) < keep && !world.magma_out(at)).then_some((at, r))
         });
         if let Some((at, r)) = making {
             busy.insert(at);
@@ -630,6 +632,7 @@ fn plan_tools(world: &World, out: &mut Vec<Proposal>) {
             w.is_idle()
                 && !busy.contains(*at)
                 && !world.is_manual(**at)
+                && !world.magma_out(**at)
                 && !other_short(w)
                 && w.kind.recipes().iter().any(|r| s.makes(r))
         });
@@ -827,7 +830,7 @@ pub(super) fn site_item_orders(
     let mut busy: BTreeSet<Pos> = BTreeSet::new();
     for (kind, n) in site_wants(world, area) {
         let bench = world.workshops.iter().find_map(|(&at, w)| {
-            let idle = w.is_idle() && !busy.contains(&at);
+            let idle = w.is_idle() && !busy.contains(&at) && !world.magma_out(at);
             if !idle || (world.is_manual(at) && !ignore_manual) {
                 return None;
             }

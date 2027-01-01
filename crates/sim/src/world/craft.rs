@@ -1224,6 +1224,8 @@ pub enum Wait {
     NoItem(ItemKind),
     /// Everything is ready; a crafter has yet to come.
     Crafter,
+    /// It works by magma, and none is in reach.
+    NoMagma,
 }
 
 /// What a bench could take now: the goods nobody has claimed that it can
@@ -1408,6 +1410,9 @@ impl World {
         let shop = self.workshops.get(&at)?;
         if shop.worker.is_some() {
             return Some(Wait::Working);
+        }
+        if self.magma_out(at) {
+            return Some(Wait::NoMagma);
         }
         let stock = self.stock_by_kind();
         let recipes = shop.kind.recipes();
@@ -2147,6 +2152,10 @@ impl World {
                 }
                 continue;
             }
+            // What lies on it half done stays until the magma is back.
+            if self.magma_out(at) {
+                continue;
+            }
             let region = self.reach.region(&self.map, at);
             let limit = self.input_limit(at);
             let item_free = |kind| region.is_some_and(|r| free.contains_key(&(r, kind)));
@@ -2275,8 +2284,11 @@ impl World {
         let open: Vec<Pos> = self
             .workshops
             .iter()
-            .filter(|(_, w)| {
-                w.orders > 0 && w.worker.is_none() && !(w.kind.powered() && w.supplied())
+            .filter(|&(&p, w)| {
+                w.orders > 0
+                    && w.worker.is_none()
+                    && !(w.kind.powered() && w.supplied())
+                    && !self.magma_out(p)
             })
             .map(|(&p, _)| p)
             .collect();
@@ -2726,6 +2738,7 @@ impl World {
                     ..craft
                 });
             }
+            None if self.magma_out(craft.shop) => self.drop_craft(cid),
             None => {
                 let shop = &self.workshops[&craft.shop];
                 let (recipe, held) = (shop.recipe(), shop.held);
@@ -2885,7 +2898,7 @@ impl World {
         let shop = &self.workshops[&at];
         let ticks = self.work_ticks(cid, shop.kind.labor(), shop.recipe().ticks);
         let ticks = self.blown_ticks(at, ticks);
-        if self.magma_forge(at) {
+        if shop.kind.needs_magma() || self.magma_forge(at) {
             ticks.div_ceil(2)
         } else {
             ticks

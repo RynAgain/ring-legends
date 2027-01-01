@@ -23,6 +23,8 @@ pub enum Lack {
     Arcane,
     /// A machine makes it, not a hand.
     Power,
+    /// Magma in reach of a bench that works by it.
+    Magma,
 }
 
 /// What goes onto the bench for one order.
@@ -79,6 +81,9 @@ impl World {
         let arcane = self.citizens.get(cid).expect("live").skills.arcane();
         if matches!(made.product, Product::Item(k) if k.is_magic()) && arcane == 0 {
             return Err(Lack::Arcane);
+        }
+        if self.magma_out(bench) {
+            return Err(Lack::Magma);
         }
         let same = shop.recipe == recipe;
         if made.input == material::WATER {

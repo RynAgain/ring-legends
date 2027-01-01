@@ -126,8 +126,10 @@ impl World {
                     | WorkshopKind::Smelter
                     | WorkshopKind::Kitchen
                     | WorkshopKind::Smokehouse
+                    | WorkshopKind::MagmaForge
+                    | WorkshopKind::MagmaSmelter
             );
-            if fired && shop.orders > 0 {
+            if fired && shop.orders > 0 && !self.magma_out(p) {
                 self.warm(&mut heat.warming, p, FORGE_WARMTH);
             }
         }
@@ -208,6 +210,14 @@ impl World {
     /// Whether the bench at `at` is a forge or smelter fired by magma.
     pub fn magma_forge(&self, at: Pos) -> bool {
         self.workshops.get(&at).is_some_and(|w| w.kind.blown()) && self.magma_near(at)
+    }
+
+    /// Whether the bench at `at` works by magma and has none in reach.
+    pub fn magma_out(&self, at: Pos) -> bool {
+        self.workshops
+            .get(&at)
+            .is_some_and(|w| w.kind.needs_magma())
+            && !self.magma_near(at)
     }
 
     /// Whether `piece` has the magma it needs to be put at `at`.

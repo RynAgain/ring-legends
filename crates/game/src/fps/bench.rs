@@ -23,6 +23,7 @@ fn lack_text(lack: Lack) -> String {
         Lack::Cast => "Needs magma and water".into(),
         Lack::Arcane => "Needs arcane skill".into(),
         Lack::Power => "Runs on power".into(),
+        Lack::Magma => "Needs magma in reach".into(),
     }
 }
 

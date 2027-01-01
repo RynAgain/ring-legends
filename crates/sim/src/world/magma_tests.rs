@@ -238,3 +238,135 @@ fn the_same_roll_comes_out_better_at_a_magma_forge() {
         assert!((10..90).contains(&better), "{better} of 400");
     }
 }
+
+fn progress(w: &World) -> (u32, u16) {
+    let shop = &w.workshops[&SHOP];
+    (shop.progress, shop.held)
+}
+
+/// Runs until somebody has worked at the shop for a while.
+fn half_done(w: &mut World) {
+    for _ in 0..2000 {
+        w.step();
+        if progress(w).0 >= 10 {
+            return;
+        }
+    }
+    panic!("nobody set to work");
+}
+
+#[test]
+fn a_magma_shop_stops_without_magma_and_goes_on_where_it_was() {
+    for [kind, _] in PAIRS {
+        let mut w = lit(kind);
+        w.queue_add(SHOP, 0, 1);
+        half_done(&mut w);
+        assert_eq!(w.workshop_wait(SHOP), Some(crate::Wait::Working));
+        let was = progress(&w);
+        pour(&mut w, PIT, false);
+        assert!(w.magma_out(SHOP));
+        assert_eq!(done_in(&mut w, 600), None, "{kind:?} works cold");
+        assert_eq!(w.workshop_wait(SHOP), Some(crate::Wait::NoMagma));
+        assert_eq!(progress(&w), was, "the work stays on it");
+        assert_eq!(w.workshops[&SHOP].queue[0].left(), 1, "and the order");
+        assert!(w.citizens.iter().all(|(_, c)| c.craft.is_none()));
+        assert_eq!(w.check_invariants(), Ok(()));
+
+        pour(&mut w, PIT, true);
+        assert!(!w.magma_out(SHOP));
+        let goods: u32 = w.piles.values().map(|p| u32::from(p.amount)).sum();
+        w.step();
+        assert!(progress(&w).0 >= was.0);
+        assert!(done_in(&mut w, 600).is_some(), "{kind:?} starts again");
+        if kind == WorkshopKind::MagmaForge {
+            let after: u32 = w.piles.values().map(|p| u32::from(p.amount)).sum();
+            assert!(after <= goods, "nothing more was brought than eaten");
+        }
+    }
+}
+
+#[test]
+fn magma_turned_to_obsidian_stops_it_and_magma_elsewhere_in_reach_starts_it() {
+    let other = Pos::new(8, 10, Z - 1);
+    let mut w = floor(&[PIT, other]);
+    pour(&mut w, PIT, true);
+    assert!(place(&mut w, SHOP, WorkshopKind::MagmaForge));
+    w.submit(Command::PourWater {
+        area: Area::single(PIT.up()),
+        on: true,
+    });
+    for _ in 0..50 {
+        w.step();
+    }
+    assert_eq!(w.magma_depth(PIT), 0);
+    let froze = w.map().get(PIT).expect("inside").material();
+    assert_eq!(froze, material::OBSIDIAN);
+    assert_eq!(w.workshop_wait(SHOP), Some(crate::Wait::NoMagma));
+    pour(&mut w, other, true);
+    assert_eq!(w.workshop_wait(SHOP), Some(crate::Wait::NoOrders));
+}
+
+#[test]
+fn an_ordinary_shop_goes_on_without_magma_at_its_own_speed() {
+    for [_, plain] in PAIRS {
+        let mut w = lit(plain);
+        w.queue_add(SHOP, 0, 1);
+        half_done(&mut w);
+        pour(&mut w, PIT, false);
+        assert!(!w.magma_out(SHOP));
+        assert!(done_in(&mut w, 600).is_some(), "{plain:?}");
+    }
+}
+
+#[test]
+fn only_a_lit_magma_shop_warms_what_is_round_it() {
+    let degrees = |on: bool| {
+        let mut w = lit(WorkshopKind::MagmaForge);
+        w.queue_add(SHOP, 0, 1);
+        pour(&mut w, PIT, false);
+        w.run_heat();
+        let cold = w.temperature_at(SHOP);
+        if on {
+            pour(&mut w, PIT, true);
+            w.run_heat();
+        }
+        (w.temperature_at(SHOP), cold)
+    };
+    let (still, cold) = degrees(false);
+    assert_eq!(still, cold);
+    let (lit, cold) = degrees(true);
+    assert_eq!(lit, cold + FORGE_WARMTH as i32);
+}
+
+#[test]
+fn a_citizen_played_cannot_make_anything_at_a_cold_magma_forge() {
+    let mut w = lit(WorkshopKind::MagmaForge);
+    let cid = citizen(&mut w, 8, 8);
+    w.submit(Command::Play { citizen: Some(cid) });
+    w.apply_pending();
+    let bag = w.bag.as_mut().expect("played");
+    bag.slots[0] = Some(super::super::Load::Goods {
+        material: material::IRON_BAR,
+        amount: 4,
+    });
+    assert_eq!(w.can_make(SHOP, 0), Ok(()));
+    let deed = crate::Deed::Make {
+        recipe: 0,
+        on: false,
+    };
+    w.submit(Command::Do { at: SHOP, deed });
+    w.apply_pending();
+    for _ in 0..10 {
+        w.step();
+    }
+    let was = progress(&w).0;
+    assert!(was > 0);
+    pour(&mut w, PIT, false);
+    assert_eq!(w.can_make(SHOP, 0), Err(crate::Lack::Magma));
+    for _ in 0..50 {
+        w.step();
+    }
+    assert!(w.at_work().is_none());
+    assert_eq!(progress(&w).0, was);
+    assert_eq!(w.check_invariants(), Ok(()));
+}

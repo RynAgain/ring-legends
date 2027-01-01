@@ -1153,6 +1153,7 @@ fn wait_text(wait: Wait) -> String {
         Wait::Enough => "stock is enough".to_string(),
         Wait::Working => "being worked".to_string(),
         Wait::Crafter => "waiting for a crafter".to_string(),
+        Wait::NoMagma => "no magma in reach".to_string(),
     }
 }
 
@@ -1690,6 +1691,7 @@ mod wait_tests {
             (Wait::Enough, "stock is enough"),
             (Wait::Working, "being worked"),
             (Wait::Crafter, "waiting for a crafter"),
+            (Wait::NoMagma, "no magma in reach"),
         ];
         for (wait, start) in said {
             let text = wait_text(wait);
