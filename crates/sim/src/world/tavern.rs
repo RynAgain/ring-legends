@@ -262,6 +262,9 @@ impl World {
             audience,
             score,
         });
+        if let Some(person) = self.citizens.get(cid).and_then(|c| c.person) {
+            self.saw_show(person, form as u16, audience, score);
+        }
         self.events.push(Event::Performed {
             citizen: cid,
             form: form as u16,

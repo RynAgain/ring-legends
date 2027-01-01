@@ -263,6 +263,7 @@ impl World {
             self.mourned.push((cid, person));
             let seeker = self.person_seeks(person);
             // Before the register parts them from their partner.
+            self.saw_death(person, cause == Death::Slain);
             self.pass_things_on(person, citizen.pos);
             self.people.die(person, DeathCause::Colony(cause));
             match cause {

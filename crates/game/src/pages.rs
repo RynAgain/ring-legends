@@ -1356,6 +1356,7 @@ fn write_label(world: &World, kind: WriteKind) -> String {
         WriteKind::Spells => "spells".to_string(),
         WriteKind::Copy(id) => format!("copy of {}", title(id)),
         WriteKind::Translate(id, to) => format!("{} in {}", title(id), to.name()),
+        WriteKind::Own(_) => world.open_wish().map_or_else(String::new, |w| short(w.1)),
     }
 }
 

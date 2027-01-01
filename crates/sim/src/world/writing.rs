@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use super::craft::Craft;
 use super::{CitizenId, World};
 use crate::book::{BookId, Knowledge, Medium};
-use crate::{Folk, Known, Labors, MaterialId, Names, Pos, Rng, Subject, material};
+use crate::{Folk, Known, Labors, MaterialId, Names, PersonId, Pos, Rng, Subject, material};
 
 /// Ticks a book takes a scribe with no skill.
 pub const WRITE_TICKS: u32 = 1200;
@@ -33,6 +33,8 @@ pub enum WriteKind {
     Copy(BookId),
     /// A copy of the book with this place, written in this folk's tongue.
     Translate(BookId, Folk),
+    /// What this person wishes to tell.
+    Own(PersonId),
 }
 
 /// One book to write.
@@ -104,10 +106,15 @@ impl World {
                     _ => return,
                 }
             }
+            // Nobody can order what a person wishes to tell.
+            WriteKind::Own(_) => return,
             _ => medium,
         };
         if self.librarian.order.is_some_and(|(p, _)| p == at) {
             self.withdraw_library_order();
+        }
+        if self.is_wish_bench(at) {
+            self.withdraw_wish();
         }
         let Some(shop) = self.workshops.get_mut(&at) else {
             return;
@@ -122,6 +129,7 @@ impl World {
     /// Ends every write order of the scriptorium at `at`, and its scribe.
     pub(super) fn clear_writes(&mut self, at: Pos) {
         self.library_order_done(at);
+        self.wish_cleared(at);
         let Some(shop) = self.workshops.get_mut(&at) else {
             return;
         };
@@ -299,6 +307,7 @@ impl World {
                 }
                 Some((translated_title(&from.title, to), from.contents.clone()))
             }
+            WriteKind::Own(_) => self.wish_of(cid),
         }
     }
 
@@ -354,6 +363,9 @@ impl World {
     pub fn write_blocker(&self, at: Pos) -> Option<&'static str> {
         let shop = self.workshops.get(&at)?;
         let order = shop.writes.first()?;
+        if matches!(order.kind, WriteKind::Own(_)) {
+            return None;
+        }
         let scribes: Vec<CitizenId> = self
             .citizens
             .iter()
@@ -385,6 +397,7 @@ impl World {
             .workshops
             .iter()
             .filter(|(_, w)| !w.writes.is_empty() && w.worker.is_none())
+            .filter(|(_, w)| !matches!(w.writes[0].kind, WriteKind::Own(_)))
             .map(|(&p, _)| p)
             .collect();
         if open.is_empty() {
@@ -450,6 +463,9 @@ impl World {
         let shop = self.workshops.get_mut(&craft.shop).expect("live");
         shop.write_progress += 1;
         if shop.write_progress < needed {
+            if self.sitting_over(craft.shop) {
+                self.drop_craft(cid);
+            }
             return;
         }
         let known = self.colony_known();
@@ -487,6 +503,9 @@ impl World {
         if let Some(item) = made {
             self.grade_book(item, skill, person);
         }
+        if let WriteKind::Own(_) = order.kind {
+            self.wish_written(cid, made, craft.shop);
+        }
     }
 
     /// Where a new book is laid: a dry bookcase with room in reach of the
@@ -523,6 +542,7 @@ impl World {
                     WriteKind::Spells => (6, 0),
                     WriteKind::Copy(b) => (4, u64::from(b)),
                     WriteKind::Translate(b, to) => (5, u64::from(b) << 4 | to as u64),
+                    WriteKind::Own(person) => (7, u64::from(person)),
                 };
                 h.write(tag << 40 | id << 8 | o.medium as u64);
             }

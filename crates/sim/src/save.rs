@@ -25,7 +25,9 @@ pub(crate) const MAGIC: &[u8; 4] = b"RLSV";
 /// 99: wet books and whether the world's own books are graded, last in the
 /// world.
 /// 100: the librarian and the copies they ask for, last in the world.
-pub const SAVE_VERSION: u32 = 100;
+/// 101: the books people wish to write and what they saw, last in the
+/// world.
+pub const SAVE_VERSION: u32 = 101;
 /// The oldest save still read; its labor experience counts on the old
 /// curve.
 pub(crate) const OLD_CURVE_VERSION: u32 = 74;
@@ -71,6 +73,8 @@ const BELONGINGS_VERSION: u32 = 97;
 const BOOKS_VERSION: u32 = 99;
 /// The first version that saves the librarian.
 const LIBRARIAN_VERSION: u32 = 100;
+/// The first version that saves the books people wish to write.
+const OWN_BOOKS_VERSION: u32 = 101;
 pub(crate) const HEADER: usize = MAGIC.len() + 4;
 const ATLAS_MAGIC: &[u8; 4] = b"RLWD";
 pub const ATLAS_VERSION: u32 = 25;
@@ -124,6 +128,12 @@ impl World {
     pub(crate) fn save_bytes_as(&self, version: u32) -> Vec<u8> {
         let mut bytes = self.save_bytes();
         bytes[MAGIC.len()..HEADER].copy_from_slice(&version.to_le_bytes());
+        if version < OWN_BOOKS_VERSION {
+            let mark = bytes.pop().expect("the debug mark");
+            let wishes = bytes.split_off(bytes.len() - 6);
+            assert_eq!(wishes, [1, 0, 0, 0, 0, 0], "nobody has a thing to tell");
+            bytes.push(mark);
+        }
         if version < LIBRARIAN_VERSION {
             let mark = bytes.pop().expect("the debug mark");
             let post = bytes.split_off(bytes.len() - 3);
@@ -310,6 +320,10 @@ impl World {
             // No librarian; their copies are on, and none is in work.
             body.to_mut().extend_from_slice(&[0, 1, 0]);
         }
+        if version < OWN_BOOKS_VERSION {
+            // People may write; nobody wishes to, and nothing is noted.
+            body.to_mut().extend_from_slice(&[1, 0, 0, 0, 0, 0]);
+        }
         let (mut world, rest): (World, _) =
             postcard::take_from_bytes(&body).map_err(|e| LoadError::Corrupt(e.to_string()))?;
         if !rest.is_empty() {
@@ -371,6 +385,7 @@ mod tests {
             BELONGINGS_VERSION - 1,
             BOOKS_VERSION - 1,
             LIBRARIAN_VERSION - 1,
+            OWN_BOOKS_VERSION - 1,
         ] {
             let old = World::load_bytes(&w.save_bytes_as(version)).expect("an old save loads");
             assert_eq!(old.state_hash(), w.state_hash(), "version {version}");

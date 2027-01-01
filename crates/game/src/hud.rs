@@ -1341,6 +1341,7 @@ fn write_words(world: &World, shop: &sim::Workshop) -> String {
         WriteKind::Belief => "hymns",
         WriteKind::Map => "a map",
         WriteKind::Spells => "a book of spells",
+        WriteKind::Own(_) => world.open_wish().map_or("a book", |w| w.1),
     };
     format!("Writing {what}")
 }

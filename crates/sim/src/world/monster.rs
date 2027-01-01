@@ -376,6 +376,7 @@ impl World {
     fn add_monster(&mut self, mut m: Monster) {
         m.id = self.monsters.next_id;
         self.monsters.next_id += 1;
+        self.saw_monster(&m);
         self.monsters.list.push(m);
     }
 
@@ -1167,6 +1168,7 @@ impl World {
             if let Some(c) = self.citizens.get_mut(cid) {
                 c.skills.practice_fighting();
             }
+            self.saw_strike(cid, self.monsters.list[i].id);
             if let Outcome::Hurt(part, wound, points) = result {
                 self.monsters.list[i].body.hurt_beast(part, wound, points);
             }
@@ -1211,6 +1213,7 @@ impl World {
             self.log_combat(format!("{} is slain", m.name));
             self.events.push(Event::MonsterSlain { at: m.pos });
             self.leave_beast_bones(&m);
+            self.saw_monster_fall(&m);
             if let MonsterBreed::Megabeast(b) = m.breed {
                 self.people.lore.beasts[usize::from(b)].slain = Some(self.people.year);
                 self.chronicle(Happened::BeastSlain { beast: b });

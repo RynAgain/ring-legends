@@ -43,6 +43,16 @@ impl LibraryPost {
     }
 }
 
+/// Benches with room and stock for one more book of each medium.
+pub(super) struct SpareBenches([(Medium, Option<Pos>); 3]);
+
+impl SpareBenches {
+    pub(super) fn for_medium(&self, medium: Medium) -> Option<Pos> {
+        let found = self.0.iter().find(|(m, _)| *m == medium);
+        found.and_then(|&(_, bench)| bench)
+    }
+}
+
 /// What the library waits for.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct LibraryWaits {
@@ -76,15 +86,23 @@ impl World {
     /// The librarian, when nothing keeps them from a round of the books: no
     /// work or need of their own, no alert, no raider near.
     pub(super) fn free_librarian(&self) -> Option<CitizenId> {
-        let cid = self.librarian.holder?;
-        let c = self.citizens.get(cid)?;
-        let free = c.idle()
-            && c.body.hands_free()
-            && c.needs.pressing().next().is_none()
-            && !self.sheltered(cid)
-            && !self.due_on_post(cid)
-            && !self.raider_near(c.pos);
-        free.then_some(cid)
+        self.librarian.holder.filter(|&cid| self.free_hand(cid))
+    }
+
+    /// Whether `cid` has no work and nothing that comes before books.
+    pub(super) fn free_hand(&self, cid: CitizenId) -> bool {
+        self.citizens.get(cid).is_some_and(|c| c.idle()) && self.undisturbed(cid)
+    }
+
+    /// Whether no need, alert, post or raider calls `cid` from their books.
+    pub(super) fn undisturbed(&self, cid: CitizenId) -> bool {
+        self.citizens.get(cid).is_some_and(|c| {
+            c.body.hands_free()
+                && c.needs.pressing().next().is_none()
+                && !self.sheltered(cid)
+                && !self.due_on_post(cid)
+                && !self.raider_near(c.pos)
+        })
     }
 
     /// What a reader learns from a book new to them by the librarian's
@@ -144,7 +162,7 @@ impl World {
                 let shop = self.workshops.get(&at);
                 shop.is_none_or(|w| w.worker.is_none() && self.write_blocker(at).is_some())
             };
-            if !wanted || self.player_waits(Some(at)) || look && stuck() {
+            if !wanted || self.player_waits() || look && stuck() {
                 self.withdraw_library_order();
             }
         } else if wanted
@@ -156,11 +174,12 @@ impl World {
         }
     }
 
-    /// Whether an order of the player's waits at the librarian's bench
-    /// `ours`, or for a scribe at another.
-    fn player_waits(&self, ours: Option<Pos>) -> bool {
+    /// Whether an order of the player's waits at a bench with one of the
+    /// librarian's or a wish, or for a scribe at another.
+    pub(super) fn player_waits(&self) -> bool {
+        let ours = self.librarian.order.map(|o| o.0);
         self.workshops.iter().any(|(&p, w)| {
-            if Some(p) == ours {
+            if Some(p) == ours || self.is_wish_bench(p) {
                 w.writes.len() > 1 || w.orders > 0 || !w.queue.is_empty()
             } else {
                 !w.writes.is_empty() && w.worker.is_none()
@@ -176,9 +195,12 @@ impl World {
     /// Takes the librarian's order, always the first at its bench, off it.
     /// What was written of it is lost; no paper was spent yet.
     pub(super) fn withdraw_library_order(&mut self) {
-        let Some((at, _)) = self.librarian.order.take() else {
-            return;
-        };
+        if let Some((at, _)) = self.librarian.order.take() {
+            self.take_first_order(at);
+        }
+    }
+
+    pub(super) fn take_first_order(&mut self, at: Pos) {
         let Some(shop) = self.workshops.get_mut(&at).filter(|w| !w.writes.is_empty()) else {
             return;
         };
@@ -191,11 +213,10 @@ impl World {
         }
     }
 
-    /// The worthiest book with no other of its kind to copy, else the
-    /// worthiest to translate, at a free scriptorium where somebody can
-    /// write it and where what it is made of is there twice over, and once
-    /// more for each other bench with a book in work.
-    fn find_library_order(&self) -> Option<(Pos, WriteOrder)> {
+    /// For each medium a scriptorium with no order where what a book is
+    /// made of is there twice over, and once more for each other bench with
+    /// a book in work.
+    pub(super) fn spare_benches(&self) -> Option<SpareBenches> {
         let mut benches = Vec::new();
         let mut spare = 2;
         for (&p, w) in &self.workshops {
@@ -208,20 +229,25 @@ impl World {
                 benches.push(p);
             }
         }
-        if benches.is_empty() || self.player_waits(None) {
+        if benches.is_empty() {
             return None;
         }
         let ready = [Medium::Scroll, Medium::Codex, Medium::Slab].map(|medium| {
             let stocked = |p: &Pos| self.plan_inputs(*p, medium, spare).is_some();
             (medium, benches.iter().copied().find(stocked))
         });
-        if ready.iter().all(|(_, bench)| bench.is_none()) {
+        let any = ready.iter().any(|(_, bench)| bench.is_some());
+        any.then_some(SpareBenches(ready))
+    }
+
+    /// The worthiest book with no other of its kind to copy, else the
+    /// worthiest to translate, at a spare bench where somebody can write
+    /// it.
+    fn find_library_order(&self) -> Option<(Pos, WriteOrder)> {
+        if self.player_waits() {
             return None;
         }
-        let bench_for = |medium| {
-            let found = ready.iter().find(|(m, _)| *m == medium);
-            found.and_then(|&(_, bench)| bench)
-        };
+        let benches = self.spare_benches()?;
         // The tongues each text is here in, by the first book of it.
         let mut texts: BTreeMap<BookId, Vec<Folk>> = BTreeMap::new();
         let mut books: Vec<(Reverse<u32>, BookId)> = Vec::new();
@@ -255,7 +281,7 @@ impl World {
             .chain(foreign)
             .find_map(|(id, kind)| {
                 let medium = self.people.lore.books[id as usize].medium;
-                let at = bench_for(medium)?;
+                let at = benches.for_medium(medium)?;
                 let scribe = self.citizens.iter().any(|(cid, _)| {
                     self.can_write(cid, at)
                         && self.can_write_arcane(cid, kind)

@@ -1096,6 +1096,10 @@ pub enum Command {
     SetLibraryOrders {
         on: bool,
     },
+    /// Whether people write books of their own wish.
+    SetOwnBooks {
+        on: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -1681,6 +1685,12 @@ pub enum Event {
     },
     /// A monster was killed on the map.
     MonsterSlain {
+        at: Pos,
+    },
+    /// Somebody finished a book of their own wish.
+    OwnBookWritten {
+        citizen: CitizenId,
+        book: crate::BookId,
         at: Pos,
     },
 }

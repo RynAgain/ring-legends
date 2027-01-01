@@ -430,8 +430,8 @@ impl World {
     }
 
     fn begin_raid(&mut self, party: Party, at: Pos) {
-        let siege = is_siege_size(party.members.len());
-        let on_map = if siege {
+        let besieges = is_siege_size(party.members.len());
+        let on_map = if besieges {
             party.members.len().min(usize::from(ARMY_MAX))
         } else {
             party.members.len()
@@ -442,12 +442,12 @@ impl World {
         let size = on_map as u16;
         let reserve = party.members[on_map..].to_vec();
         let mut army = Army::new(ArmyGoal::Loot, usize::from(size));
-        army.set_plan(if siege {
+        army.set_plan(if besieges {
             ArmyPlan::Siege
         } else {
             ArmyPlan::Assault
         });
-        let siege = siege.then(|| self.begin_siege(at));
+        let siege = besieges.then(|| self.begin_siege(at));
         self.bands.push(Band {
             party: party.id,
             from: party.from,
@@ -463,6 +463,7 @@ impl World {
             sneak: None,
         });
         self.anger_faction(party.from);
+        self.saw_raid(party.from, size, besieges);
         self.chronicle(Happened::RaidArrived {
             from: party.from,
             count: size,
@@ -499,6 +500,7 @@ impl World {
             self.add_to_legend(crate::Feat::Raid);
         }
         if band.sneak.is_none() {
+            self.saw_raid_end(band.from, survivors, band.loot > 0);
             self.chronicle(Happened::RaidLeft {
                 from: band.from,
                 survivors,

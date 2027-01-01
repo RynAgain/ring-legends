@@ -130,6 +130,7 @@ mod water;
 mod wealth;
 mod weather;
 mod wells;
+mod wishes;
 #[cfg(test)]
 mod woods;
 mod word;
@@ -983,6 +984,8 @@ pub struct World {
     belongings: BTreeMap<PersonId, Vec<crate::MaterialId>>,
     book_state: books::BookState,
     librarian: librarian::LibraryPost,
+    /// What people want to write of their own.
+    wishes: wishes::Wishes,
 }
 
 impl World {
@@ -1056,6 +1059,7 @@ impl World {
             belongings: BTreeMap::new(),
             book_state: books::BookState::new(),
             librarian: Default::default(),
+            wishes: Default::default(),
             housing: Housing::default(),
             roles: roles::starter_roles(),
             next_role: roles::starter_roles().len() as RoleId,
@@ -1300,6 +1304,7 @@ impl World {
             self.assign_care();
             self.assign_prayers();
             self.assign_revels();
+            self.run_wishes();
             self.assign_readings();
             self.assign_strolls();
             self.learn_tongues();
@@ -1394,6 +1399,7 @@ impl World {
             self.pass_day();
             self.monsters_day();
             self.director_day();
+            self.wishes_day();
         }
         if self.tick % travel::ROUTE_WARM_PERIOD == 5 {
             self.warm_routes();
@@ -1464,6 +1470,7 @@ impl World {
             Command::SetStoreBins { at, bin, count } => self.set_store_bins(at, bin, count),
             Command::AllowBans { on } => self.set_allow_bans(on),
             Command::SetLibraryOrders { on } => self.librarian.orders = on,
+            Command::SetOwnBooks { on } => self.set_own_books(on),
             Command::SetDifficulty { difficulty } => self.set_difficulty(difficulty),
             Command::SetSiegeDig { mode } => self.set_siege_dig(mode),
             Command::PauseThreats { on } => self.set_threats_paused(on),
@@ -3137,6 +3144,7 @@ impl World {
         self.hash_belongings(&mut h);
         self.book_state.hash_into(&mut h);
         self.librarian.hash_into(&mut h);
+        self.wishes.hash_into(&mut h);
         h.write(self.rank as u64);
         if let Some(realm) = self.capital_of {
             h.write(u64::from(realm));
