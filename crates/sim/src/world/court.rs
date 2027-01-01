@@ -353,6 +353,9 @@ mod tests {
         assert_eq!(came, 2);
         let loaded = World::load_bytes(&w.save_bytes()).expect("loads");
         assert_eq!(loaded.capital_of(), Some(realm));
+        let hash = w.state_hash();
+        w.capital_of = None;
+        assert_ne!(w.state_hash(), hash);
     }
 
     #[test]

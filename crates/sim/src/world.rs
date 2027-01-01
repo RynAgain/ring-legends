@@ -3070,6 +3070,9 @@ impl World {
             h.write(fingerprint(r));
         }
         h.write(self.rank as u64);
+        if let Some(realm) = self.capital_of {
+            h.write(u64::from(realm));
+        }
         h.write(u64::from(self.allow_bans));
         if let Some(d) = &self.demand {
             h.write(fingerprint(d));
