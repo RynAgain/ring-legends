@@ -1253,6 +1253,8 @@ mod tests {
         let (mut old, _) = fort(1, Furniture::Ballista);
         old.set_auto_judge(false);
         old.belongings.clear();
+        // Older saves have no list of rings.
+        old.people.rings.clear();
         for version in [77, 78] {
             let back = World::load_bytes(&old.save_bytes_as(version)).expect("an old save loads");
             assert!(back.posting(engine()).is_none());

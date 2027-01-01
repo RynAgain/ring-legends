@@ -10,8 +10,8 @@ use super::raid::{Loot, RAID_STANDING};
 use super::threats::beside;
 use super::{Item, ItemKind, Quality, RaiderId, World};
 use crate::{
-    DAY_TICKS, Element, Event, FactionId, Happened, Home, Knowledge, PersonId, Pos, Rng,
-    SettlementId, YEAR_TICKS, material,
+    DAY_TICKS, Event, FactionId, Happened, Home, Knowledge, LifeStage, PersonId, Pos, RingHands,
+    Rng, SettlementId, YEAR_TICKS, material,
 };
 
 pub(super) const WORLD_PERIOD: u64 = DAY_TICKS;
@@ -83,21 +83,23 @@ impl World {
         }
     }
 
-    /// A founder or newcomer who holds a lesser ring carries it in as a
-    /// magic ring with the traits the register rolled for it.
+    /// A grown founder, newcomer or colony child come of age who holds
+    /// lesser rings has them at hand as magic rings, each with the traits
+    /// rolled when it was made.
     pub(super) fn holder_brings_lesser_rings(&mut self, person: Option<PersonId>, at: Pos) {
         let Some(person) = person else {
             return;
         };
-        for (i, element) in Element::ALL.into_iter().enumerate() {
-            if self.people.lesser_rings[i] != Some(person)
-                || self.people.lesser_colony[i]
-                || !self.map.walkable(at)
-            {
+        let year = self.people.year;
+        let grown = self.people.get(person).stage(year) >= LifeStage::Adult;
+        if !grown || !self.map.walkable(at) {
+            return;
+        }
+        for i in 0..self.people.rings.len() {
+            let was = self.people.rings[i];
+            if was.holder() != Some(person) {
                 continue;
             }
-            let magic = *self.people.lesser_magic[i]
-                .get_or_insert_with(|| crate::lesser::forge(self.people.seed, element));
             let item = self.items.insert(Item {
                 kind: ItemKind::MagicRing,
                 material: material::GOLD,
@@ -105,14 +107,19 @@ impl World {
                 brew: 0,
                 maker: None,
                 book: None,
-                magic: Some(magic),
+                magic: Some(was.magic),
                 artifact: None,
                 at,
                 carrier: None,
             });
             self.place_item(item, at);
-            self.people.lesser_colony[i] = true;
-            self.chronicle(Happened::LesserRingArrived { element, person });
+            self.people.rings[i].hands = RingHands::Colony(person);
+            self.chronicle(Happened::RingCameHome {
+                ring: i as u32,
+                element: was.element,
+                made_for: was.made_for,
+                person,
+            });
         }
     }
 

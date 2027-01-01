@@ -29,7 +29,7 @@ pub(crate) const MAGIC: &[u8; 4] = b"RLSV";
 /// world.
 /// 102: two new history records, of the First Star's blessing; no change of
 /// shape, but an older game has no name for them.
-pub const SAVE_VERSION: u32 = 102;
+pub const SAVE_VERSION: u32 = 103;
 /// The oldest save still read; its labor experience counts on the old
 /// curve.
 pub(crate) const OLD_CURVE_VERSION: u32 = 74;
@@ -77,9 +77,13 @@ const BOOKS_VERSION: u32 = 99;
 const LIBRARIAN_VERSION: u32 = 100;
 /// The first version that saves the books people wish to write.
 const OWN_BOOKS_VERSION: u32 = 101;
+/// The first version that saves the list of lesser rings behind the world.
+const RINGS_VERSION: u32 = 103;
 pub(crate) const HEADER: usize = MAGIC.len() + 4;
 const ATLAS_MAGIC: &[u8; 4] = b"RLWD";
-pub const ATLAS_VERSION: u32 = 25;
+pub const ATLAS_VERSION: u32 = 26;
+/// The last world file without the list of rings behind it.
+const ATLAS_BEFORE_RINGS: u32 = 25;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum LoadError {
@@ -119,7 +123,9 @@ impl World {
         let mut out = Vec::with_capacity(HEADER);
         out.extend_from_slice(MAGIC);
         out.extend_from_slice(&SAVE_VERSION.to_le_bytes());
-        let mut out = postcard::to_extend(self, out).expect("a world always serializes");
+        let out = postcard::to_extend(self, out).expect("a world always serializes");
+        let mut out =
+            postcard::to_extend(&self.people().rings, out).expect("rings always serialize");
         out.push(u8::from(self.debug_used()));
         out
     }
@@ -130,6 +136,13 @@ impl World {
     pub(crate) fn save_bytes_as(&self, version: u32) -> Vec<u8> {
         let mut bytes = self.save_bytes();
         bytes[MAGIC.len()..HEADER].copy_from_slice(&version.to_le_bytes());
+        // The list of rings is not in older saves.
+        if version < RINGS_VERSION {
+            let mark = bytes.pop().expect("the debug mark");
+            let list = postcard::to_allocvec(&self.people().rings).expect("rings");
+            bytes.truncate(bytes.len() - list.len());
+            bytes.push(mark);
+        }
         if version < OWN_BOOKS_VERSION {
             let mark = bytes.pop().expect("the debug mark");
             let wishes = bytes.split_off(bytes.len() - 6);
@@ -328,6 +341,15 @@ impl World {
         }
         let (mut world, rest): (World, _) =
             postcard::take_from_bytes(&body).map_err(|e| LoadError::Corrupt(e.to_string()))?;
+        let rest = if version < RINGS_VERSION {
+            world.people_mut().adopt_old_rings();
+            rest
+        } else {
+            let (rings, rest) =
+                postcard::take_from_bytes(rest).map_err(|e| LoadError::Corrupt(e.to_string()))?;
+            world.people_mut().rings = rings;
+            rest
+        };
         if !rest.is_empty() {
             return Err(LoadError::Corrupt(format!("{} trailing bytes", rest.len())));
         }
@@ -350,7 +372,8 @@ impl Atlas {
         let mut out = Vec::with_capacity(HEADER);
         out.extend_from_slice(ATLAS_MAGIC);
         out.extend_from_slice(&ATLAS_VERSION.to_le_bytes());
-        postcard::to_extend(self, out).expect("an atlas always serializes")
+        let out = postcard::to_extend(self, out).expect("an atlas always serializes");
+        postcard::to_extend(&self.people.rings, out).expect("rings always serialize")
     }
 
     pub fn load_bytes(bytes: &[u8]) -> Result<Atlas, LoadError> {
@@ -358,15 +381,24 @@ impl Atlas {
             return Err(LoadError::NotASave);
         }
         let version = u32::from_le_bytes(bytes[ATLAS_MAGIC.len()..HEADER].try_into().unwrap());
-        if version != ATLAS_VERSION {
+        if !(ATLAS_BEFORE_RINGS..=ATLAS_VERSION).contains(&version) {
             return Err(LoadError::Version(version));
         }
         let (atlas, rest): (Atlas, _) = postcard::take_from_bytes(&bytes[HEADER..])
             .map_err(|e| LoadError::Corrupt(e.to_string()))?;
+        let mut atlas = atlas;
+        let rest = if version == ATLAS_BEFORE_RINGS {
+            atlas.people.adopt_old_rings();
+            rest
+        } else {
+            let (rings, rest) =
+                postcard::take_from_bytes(rest).map_err(|e| LoadError::Corrupt(e.to_string()))?;
+            atlas.people.rings = rings;
+            rest
+        };
         if !rest.is_empty() || atlas.regions().len() != (atlas.size * atlas.size) as usize {
             return Err(LoadError::Corrupt("world map has the wrong size".into()));
         }
-        let mut atlas = atlas;
         atlas.people.weigh_star(&atlas.factions);
         Ok(atlas)
     }

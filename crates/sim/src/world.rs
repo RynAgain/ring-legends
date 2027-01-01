@@ -1214,6 +1214,11 @@ impl World {
         &self.people
     }
 
+    /// For the loader, which reads the rings from behind the world.
+    pub(crate) fn people_mut(&mut self) -> &mut Register {
+        &mut self.people
+    }
+
     pub fn year(&self) -> i32 {
         self.people.year
     }
@@ -2880,14 +2885,19 @@ impl World {
         h.write(u64::from(self.people.ring_lost));
         h.write(self.people.ring_at.map_or(u64::MAX, u64::from));
         h.write(u64::from(self.people.ring_colony));
-        for r in self.people.lesser_rings {
-            h.write(r.map_or(u64::MAX, u64::from));
-        }
-        for c in self.people.lesser_colony {
-            h.write(u64::from(c));
-        }
-        for m in self.people.lesser_magic {
-            h.write(m.map_or(u64::MAX, |m| m.hash_word()));
+        for r in &self.people.rings {
+            h.write(r.element as u64);
+            h.write(r.magic.hash_word());
+            h.write(u64::from(r.made_for));
+            h.write(r.made as u64);
+            let (kind, who) = match r.hands {
+                crate::RingHands::Held(p) => (0, p),
+                crate::RingHands::Waiting { last, .. } => (1, last),
+                crate::RingHands::Colony(p) => (2, p),
+            };
+            h.write(kind);
+            h.write(u64::from(who));
+            h.write(r.taken_from.map_or(u64::MAX, u64::from));
         }
         for faction in &self.world_map.factions {
             h.write(faction.ruler.map_or(u64::MAX, u64::from));

@@ -946,6 +946,8 @@ mod tests {
         let mut w = folk(3);
         w.set_auto_judge(false);
         w.belongings.clear();
+        // Older saves have no list of rings.
+        w.people.rings.clear();
         let old = World::load_bytes(&w.save_bytes_as(79)).unwrap();
         assert!(old.strolls.is_empty());
         assert_eq!(old.state_hash(), w.state_hash());

@@ -708,6 +708,8 @@ mod tests {
         let mut w = world();
         waiting(&mut w, Purpose::Migrants);
         defectors(&mut w);
+        // Older saves have no list of rings.
+        w.people.rings.clear();
         // Older saves load with the automatic judge off.
         w.set_auto_judge(false);
         for version in [SAVE_VERSION - 1, SAVE_VERSION] {

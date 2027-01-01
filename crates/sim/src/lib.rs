@@ -80,7 +80,7 @@ pub use history::{
     Subject, Trace, life_of, plain,
 };
 pub use known::Known;
-pub use lesser::Element;
+pub use lesser::{Element, LesserRing, RingHands};
 pub use ley::{Alignment, LeyNode, alignment, corruption_word, ley_word};
 pub use looks::{Beard, Dress, Dye, Eyes, Face, FaceMark, Hair, HairStyle, Looks, Nose};
 pub use lore::{

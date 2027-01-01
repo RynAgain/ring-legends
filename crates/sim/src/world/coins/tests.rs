@@ -340,6 +340,8 @@ fn worlds_from_before_coins_load_unchanged() {
     let mut w = testkit::hostile_colony(0, 3);
     steps(&mut w, 20);
     w.belongings.clear();
+    // Older saves have no list of rings.
+    w.people.rings.clear();
     // Books in older worlds stay plain.
     w.book_state.graded = false;
     for version in [89, 90, 91] {

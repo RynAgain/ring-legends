@@ -590,18 +590,18 @@ pub struct Register {
     /// Not saved: a load weighs it again, writing nothing.
     #[serde(skip)]
     star: Option<StarState>,
-    /// Who holds each lesser ring of the elements, in [`Element::ALL`]
-    /// order (see 05).
+    /// The four single rings of saves before [`Self::rings`], read only to
+    /// move them there; see [`Self::adopt_old_rings`].
     #[serde(default)]
-    pub lesser_rings: [Option<PersonId>; 4],
-    /// What each lesser ring does when worn, rolled once when the ring is
-    /// first given and fixed for life, so it goes unchanged to heirs.
+    pub(crate) old_rings: [Option<PersonId>; 4],
     #[serde(default)]
-    pub lesser_magic: [Option<crate::Magic>; 4],
-    /// The colony has this lesser ring as an item; its holder is then the
-    /// one who brought it, and it is neither passed on nor given again.
+    pub(crate) old_magic: [Option<crate::Magic>; 4],
     #[serde(default)]
-    pub lesser_colony: [bool; 4],
+    pub(crate) old_colony: [bool; 4],
+    /// Every lesser ring of the elements, oldest first (see 05). Saved
+    /// behind the world, not here, so old saves still read.
+    #[serde(skip)]
+    pub rings: Vec<crate::LesserRing>,
     /// The order of master wizards (see 05).
     #[serde(default)]
     pub order: crate::WizardOrder,

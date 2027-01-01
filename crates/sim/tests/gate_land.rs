@@ -370,12 +370,19 @@ fn an_atlas_keeps_its_ley_through_a_save_and_an_old_one_is_refused() {
     let mut old = bytes.clone();
     // The version follows the four-byte magic as a little-endian word.
     let version = u32::from_le_bytes(old[4..8].try_into().unwrap());
-    assert_eq!(version, 25, "the atlas version this gate shipped");
-    old[4..8].copy_from_slice(&(version - 1).to_le_bytes());
-    assert_eq!(
-        Atlas::load_bytes(&old),
-        Err(sim::LoadError::Version(version - 1))
-    );
+    assert_eq!(version, 26, "the atlas version this gate shipped");
+    old[4..8].copy_from_slice(&24u32.to_le_bytes());
+    assert_eq!(Atlas::load_bytes(&old), Err(sim::LoadError::Version(24)));
+}
+
+#[test]
+fn a_world_file_from_before_the_list_of_rings_still_loads() {
+    // A bare land has no rings, so its list is one zero byte at the end.
+    let atlas = land(4);
+    let mut old = atlas.save_bytes();
+    assert_eq!(old.pop(), Some(0), "no ring on a bare land");
+    old[4..8].copy_from_slice(&25u32.to_le_bytes());
+    assert_eq!(Atlas::load_bytes(&old), Ok(atlas));
 }
 
 // ---- history2 ----
@@ -441,6 +448,7 @@ fn every_new_kind_of_record_reads_as_ascii_with_valid_links() {
                     }
                     Subject::Beast(b) => assert!(usize::from(b) < atlas.people.lore.beasts.len()),
                     Subject::Colony | Subject::Book(_) | Subject::Ring => {}
+                    Subject::LesserRing(r) => assert!((r as usize) < atlas.people.rings.len()),
                 }
                 assert!(
                     atlas

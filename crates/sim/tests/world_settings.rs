@@ -25,7 +25,7 @@ const SEEDS: [u64; 3] = [1, 2, 3];
 const BASELINE: [u64; 3] = [
     17783753226544386362,
     1503277164814615718,
-    16763582805941796827,
+    14502129029618651846,
 ];
 
 fn made(seed: u64, settings: WorldSettings) -> Atlas {

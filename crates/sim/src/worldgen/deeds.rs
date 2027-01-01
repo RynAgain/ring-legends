@@ -666,6 +666,9 @@ fn battle(atlas: &mut Realms, rng: &mut Rng, war: War, seated: &mut Vec<Succeede
         let what = Happened::HeroSlewDemon { hero, demon };
         atlas.people.history.push(year, what);
     }
+    // The slain ruler fell on the losing side; `hero` slew a demon.
+    let fallen: Vec<PersonId> = dead[..lost_count].iter().copied().chain(slain).collect();
+    crate::lesser::loot(atlas.people, atlas.factions, &fallen, won_realm, lost_realm);
     if slain.is_some() {
         seated.extend(crate::rule::succeed(atlas.people, atlas.factions));
     }

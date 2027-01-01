@@ -35,6 +35,8 @@ pub enum Subject {
     Book(u32),
     /// The player's colony.
     Colony,
+    /// A lesser ring, by its index in the register's rings.
+    LesserRing(u32),
 }
 
 /// Why a figure turned on their ruler, drawn from what was true of the
@@ -506,6 +508,63 @@ pub enum Happened {
         now: PersonId,
         realm: FactionId,
     },
+    /// A ring of the elements is made for a child of an elven ruler.
+    RingForged {
+        ring: u32,
+        element: crate::Element,
+        realm: FactionId,
+        child: PersonId,
+        traits: [Option<u8>; 2],
+    },
+    /// A ring goes to its dead holder's next of kin.
+    RingHandedDown {
+        ring: u32,
+        element: crate::Element,
+        made_for: PersonId,
+        old: PersonId,
+        new: PersonId,
+    },
+    /// A ring's holder leaves no kin to take it.
+    RingWithoutHeir {
+        ring: u32,
+        element: crate::Element,
+        made_for: PersonId,
+        old: PersonId,
+    },
+    /// Years later an orphan is adopted, or a house raised, to take it.
+    RingTakenUp {
+        ring: u32,
+        element: crate::Element,
+        made_for: PersonId,
+        old: PersonId,
+        new: PersonId,
+        adopted: bool,
+    },
+    /// A ring's holder falls in battle and the winners take it.
+    RingLooted {
+        ring: u32,
+        element: crate::Element,
+        made_for: PersonId,
+        old: PersonId,
+        new: PersonId,
+        realm: FactionId,
+        won_back: bool,
+    },
+    /// A ring's holder brings it to the colony.
+    RingCameHome {
+        ring: u32,
+        element: crate::Element,
+        made_for: PersonId,
+        person: PersonId,
+    },
+    /// The First Star's holder falls in battle and the winners take it.
+    StarTaken {
+        old: PersonId,
+        new: PersonId,
+        realm: FactionId,
+        from: FactionId,
+        won_back: bool,
+    },
 }
 
 /// Who has the First Star: its holder, nobody since they died, or the colony.
@@ -739,10 +798,79 @@ impl Happened {
             Happened::RingRumour { realm: f } | Happened::RingAnswered { realm: f, .. } => {
                 who == Subject::Ring || who == Subject::Colony || realm(f)
             }
-            Happened::LesserRingGiven { realm: f, to, .. } => realm(f) || person(to),
-            Happened::LesserRingPassed { old, new, .. } => person(old) || person(new),
-            Happened::LesserRingLost { old, .. } => person(old),
-            Happened::LesserRingArrived { person: p, .. } => who == Subject::Colony || person(p),
+            Happened::LesserRingGiven {
+                element,
+                realm: f,
+                to,
+                ..
+            } => who == Subject::LesserRing(element as u32) || realm(f) || person(to),
+            Happened::LesserRingPassed { element, old, new } => {
+                who == Subject::LesserRing(element as u32) || person(old) || person(new)
+            }
+            Happened::LesserRingLost { element, old } => {
+                who == Subject::LesserRing(element as u32) || person(old)
+            }
+            Happened::LesserRingArrived { element, person: p } => {
+                who == Subject::LesserRing(element as u32) || who == Subject::Colony || person(p)
+            }
+            Happened::RingForged {
+                ring,
+                realm: f,
+                child,
+                ..
+            } => who == Subject::LesserRing(ring) || realm(f) || person(child),
+            Happened::RingHandedDown {
+                ring,
+                made_for,
+                old,
+                new,
+                ..
+            }
+            | Happened::RingTakenUp {
+                ring,
+                made_for,
+                old,
+                new,
+                ..
+            } => who == Subject::LesserRing(ring) || person(made_for) || person(old) || person(new),
+            Happened::RingWithoutHeir {
+                ring,
+                made_for,
+                old,
+                ..
+            } => who == Subject::LesserRing(ring) || person(made_for) || person(old),
+            Happened::RingLooted {
+                ring,
+                made_for,
+                old,
+                new,
+                realm: f,
+                ..
+            } => {
+                who == Subject::LesserRing(ring)
+                    || realm(f)
+                    || person(made_for)
+                    || person(old)
+                    || person(new)
+            }
+            Happened::RingCameHome {
+                ring,
+                made_for,
+                person: p,
+                ..
+            } => {
+                who == Subject::LesserRing(ring)
+                    || who == Subject::Colony
+                    || person(made_for)
+                    || person(p)
+            }
+            Happened::StarTaken {
+                old,
+                new,
+                realm: f,
+                from,
+                ..
+            } => who == Subject::Ring || realm(f) || realm(from) || person(old) || person(new),
             Happened::RingWorn { person: p }
             | Happened::RingRemoved { person: p }
             | Happened::RingTaken { person: p } => who == Subject::Ring || person(p),
@@ -978,6 +1106,72 @@ impl Happened {
             Happened::LesserRingPassed { old, new, .. } => vec![Person(old), Person(new)],
             Happened::LesserRingLost { old, .. } => vec![Person(old)],
             Happened::LesserRingArrived { person, .. } => vec![Subject::Colony, Person(person)],
+            Happened::RingForged {
+                ring, realm, child, ..
+            } => vec![Subject::LesserRing(ring), Realm(realm), Person(child)],
+            Happened::RingHandedDown {
+                ring,
+                made_for,
+                old,
+                new,
+                ..
+            }
+            | Happened::RingTakenUp {
+                ring,
+                made_for,
+                old,
+                new,
+                ..
+            } => vec![
+                Subject::LesserRing(ring),
+                Person(made_for),
+                Person(old),
+                Person(new),
+            ],
+            Happened::RingWithoutHeir {
+                ring,
+                made_for,
+                old,
+                ..
+            } => vec![Subject::LesserRing(ring), Person(made_for), Person(old)],
+            Happened::RingLooted {
+                ring,
+                made_for,
+                old,
+                new,
+                realm,
+                ..
+            } => vec![
+                Subject::LesserRing(ring),
+                Realm(realm),
+                Person(made_for),
+                Person(old),
+                Person(new),
+            ],
+            Happened::RingCameHome {
+                ring,
+                made_for,
+                person,
+                ..
+            } => vec![
+                Subject::LesserRing(ring),
+                Subject::Colony,
+                Person(made_for),
+                Person(person),
+            ],
+            Happened::StarTaken {
+                old,
+                new,
+                realm,
+                from,
+                ..
+            } => vec![
+                Subject::Ring,
+                Realm(realm),
+                Realm(from),
+                Person(old),
+                Person(new),
+            ],
             Happened::MasterNamed { by, person } => vec![Person(by), Person(person)],
             Happened::OrderFounded { first } => vec![Person(first)],
             Happened::KeeperNamed { person } => vec![Subject::Ring, Person(person)],
@@ -1214,6 +1408,24 @@ impl Line {
         )
     }
 
+    /// "The ring of fire made for X", linked to the ring's page; rings have
+    /// no names of their own yet.
+    fn ring(
+        self,
+        names: &Names,
+        the: &str,
+        ring: u32,
+        element: crate::Element,
+        made_for: PersonId,
+    ) -> Line {
+        self.link(
+            format!("{the} ring of {}", element.name()),
+            Subject::LesserRing(ring),
+        )
+        .text("made for")
+        .person(names, made_for, None)
+    }
+
     fn realm(self, names: &Names, id: FactionId) -> Line {
         self.link(
             names.factions[usize::from(id)].name.clone(),
@@ -1406,6 +1618,122 @@ impl Entry {
                 };
                 line.text("Elves sicken and grow old again.")
             }
+            Happened::RingForged {
+                ring,
+                element,
+                realm,
+                child,
+                traits,
+            } => {
+                let named: Vec<&str> = traits
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|t| crate::TRAITS.get(usize::from(t)))
+                    .map(|t| t.name)
+                    .collect();
+                let gift = if named.is_empty() {
+                    ".".to_string()
+                } else {
+                    format!(", a ring of {}.", named.join(" and "))
+                };
+                line.link(
+                    format!("A ring of {}", element.name()),
+                    Subject::LesserRing(ring),
+                )
+                .text("was made for")
+                .person(names, child, None)
+                .text("of the")
+                .realm(names, realm)
+                .text(gift)
+            }
+            Happened::RingHandedDown {
+                ring,
+                element,
+                made_for,
+                old,
+                new,
+            } => line
+                .ring(names, "The", ring, element, made_for)
+                .text("passed from")
+                .person(names, old, None)
+                .text("to")
+                .person(names, new, None)
+                .text("."),
+            Happened::RingWithoutHeir {
+                ring,
+                element,
+                made_for,
+                old,
+            } => line
+                .ring(names, "The", ring, element, made_for)
+                .text("was left with no kin to take it when")
+                .person(names, old, None)
+                .text("was gone."),
+            Happened::RingTakenUp {
+                ring,
+                element,
+                made_for,
+                old,
+                new,
+                adopted,
+            } => {
+                let line = if adopted {
+                    line.person(names, new, None)
+                        .text(", an orphan, was adopted and took")
+                } else {
+                    line.text("The house of")
+                        .person(names, new, None)
+                        .text("was raised to nobility and took")
+                };
+                line.ring(names, "the", ring, element, made_for)
+                    .text("that")
+                    .person(names, old, None)
+                    .text("left.")
+            }
+            Happened::RingLooted {
+                ring,
+                element,
+                made_for,
+                old,
+                new,
+                realm,
+                won_back,
+            } => line
+                .person(names, new, None)
+                .text("of the")
+                .realm(names, realm)
+                .text(if won_back { "won back" } else { "took" })
+                .ring(names, "the", ring, element, made_for)
+                .text("when")
+                .person(names, old, None)
+                .text("fell in battle."),
+            Happened::RingCameHome {
+                ring,
+                element,
+                made_for,
+                person,
+            } => line
+                .person(names, person, None)
+                .text("brought")
+                .ring(names, "the", ring, element, made_for)
+                .text("to the")
+                .link("colony", Subject::Colony)
+                .text("."),
+            Happened::StarTaken {
+                old,
+                new,
+                realm,
+                won_back,
+                ..
+            } => line
+                .person(names, new, None)
+                .text("of the")
+                .realm(names, realm)
+                .text(if won_back { "won back" } else { "took" })
+                .link("the First Star", Subject::Ring)
+                .text("when")
+                .person(names, old, None)
+                .text("fell in battle."),
             Happened::BlessingBack {
                 old,
                 hands,

@@ -1228,6 +1228,7 @@ mod ring_in_the_world {
         w.people.ring_at = None;
         w.people.ring = None;
         w.ring_word = Default::default();
+        w.people.rings.clear();
         w
     }
 
@@ -1415,31 +1416,54 @@ mod ring_in_the_world {
             .collect()
     }
 
+    /// A ring of `element` made for and held by a grown `person`.
+    fn ring_for(w: &mut World, person: u32, element: crate::Element) -> crate::Magic {
+        let magic = crate::Magic::from_tiers([3; 3], element as u64);
+        w.people.rings.push(crate::LesserRing {
+            element,
+            magic,
+            made_for: person,
+            made: w.people.year,
+            hands: crate::RingHands::Held(person),
+            taken_from: None,
+        });
+        magic
+    }
+
     #[test]
     fn a_lesser_ring_comes_in_with_its_holder_and_keeps_its_traits() {
         let mut w = bare();
         let at = w.citizens.iter().next().map(|(_, c)| c.pos).unwrap();
-        let magic = crate::lesser::forge(w.people.seed, crate::Element::Water);
-        w.people.lesser_rings[1] = Some(5);
-        w.people.lesser_magic[1] = Some(magic);
+        let magic = ring_for(&mut w, 5, crate::Element::Water);
         w.holder_brings_lesser_rings(Some(6), at);
         w.holder_brings_lesser_rings(None, at);
         assert!(lesser_rings_in_the_colony(&w).is_empty(), "not the holder");
         w.holder_brings_lesser_rings(Some(5), at);
         assert_eq!(lesser_rings_in_the_colony(&w), vec![magic]);
-        assert!(w.people.lesser_colony[1]);
-        assert_eq!(
-            w.people.lesser_magic[1],
-            Some(magic),
-            "the roll is not redone"
-        );
+        assert_eq!(w.people.rings[0].hands, crate::RingHands::Colony(5));
         assert!(w.people.history.entries().iter().any(|e| matches!(
             e.what,
-            Happened::LesserRingArrived {
+            Happened::RingCameHome {
+                ring: 0,
                 element: crate::Element::Water,
-                person: 5
+                person: 5,
+                ..
             }
         )));
+    }
+
+    #[test]
+    fn a_ring_kept_for_a_child_wakes_when_they_are_grown() {
+        let mut w = bare();
+        let at = w.citizens.iter().next().map(|(_, c)| c.pos).unwrap();
+        let mother = 5;
+        let child = w.people.birth(mother, None, &mut crate::Rng::new(1));
+        ring_for(&mut w, child, crate::Element::Air);
+        w.holder_brings_lesser_rings(Some(child), at);
+        assert!(lesser_rings_in_the_colony(&w).is_empty(), "still a child");
+        w.people.year += w.people.get(child).folk.adult_age();
+        w.holder_brings_lesser_rings(Some(child), at);
+        assert_eq!(lesser_rings_in_the_colony(&w).len(), 1);
     }
 
     #[test]
@@ -1447,8 +1471,7 @@ mod ring_in_the_world {
         let mut w = bare();
         let (cid, at) = w.citizens.iter().next().map(|(id, c)| (id, c.pos)).unwrap();
         for (i, element) in crate::Element::ALL.into_iter().enumerate() {
-            w.people.lesser_rings[i] = Some(5 + i as u32);
-            let magic = crate::lesser::forge(w.people.seed, element);
+            let magic = ring_for(&mut w, 5 + i as u32, element);
             w.holder_brings_lesser_rings(Some(5 + i as u32), at);
             let item = w
                 .items
@@ -1476,45 +1499,69 @@ mod ring_in_the_world {
     }
 
     #[test]
-    fn a_lesser_ring_in_the_colony_is_not_brought_or_given_again() {
+    fn a_lesser_ring_in_the_colony_is_not_brought_or_passed_again() {
         let mut w = bare();
         let at = w.citizens.iter().next().map(|(_, c)| c.pos).unwrap();
-        w.people.lesser_rings[0] = Some(5);
+        ring_for(&mut w, 5, crate::Element::Fire);
         w.holder_brings_lesser_rings(Some(5), at);
         w.holder_brings_lesser_rings(Some(5), at);
         assert_eq!(lesser_rings_in_the_colony(&w).len(), 1);
-        let held = w.people.lesser_rings;
         w.people.end(5, crate::Gone::Died);
         crate::lesser::keep_lesser_rings(&mut w.people, &w.world_map.factions);
-        assert_eq!(w.people.lesser_rings[0], held[0], "it does not pass on");
-        assert!(w.people.lesser_colony[0]);
-        let given = w
-            .people
-            .history
-            .entries()
-            .iter()
-            .filter(|e| {
-                matches!(
-                    e.what,
-                    Happened::LesserRingGiven {
-                        element: crate::Element::Fire,
-                        ..
-                    }
-                )
-            })
-            .count();
-        assert!(given <= 1, "never given a second time");
+        assert_eq!(w.people.rings[0].hands, crate::RingHands::Colony(5));
     }
 
     #[test]
-    fn lesser_ring_colony_state_is_in_the_hash_and_the_save() {
+    fn the_rings_are_in_the_hash_and_the_save() {
         let mut w = bare();
         let base = w.state_hash();
-        w.people.lesser_colony[2] = true;
+        ring_for(&mut w, 5, crate::Element::Earth);
         assert_ne!(w.state_hash(), base);
+        w.people.rings[0].hands = crate::RingHands::Colony(5);
         let loaded = World::load_bytes(&w.save_bytes()).unwrap();
-        assert_eq!(loaded.people.lesser_colony, w.people.lesser_colony);
+        assert_eq!(loaded.people.rings, w.people.rings);
         assert_eq!(loaded.state_hash(), w.state_hash());
+    }
+
+    #[test]
+    fn a_save_with_the_four_old_slots_loads_them_as_the_first_rings() {
+        let mut w = bare();
+        for (i, element) in crate::Element::ALL.into_iter().enumerate().take(3) {
+            w.people.old_magic[i] = Some(crate::Magic::from_tiers([3; 3], element as u64));
+        }
+        w.people.old_rings = [Some(5), None, Some(7), None];
+        w.people.old_colony = [false, false, true, false];
+        w.people.history.push(
+            w.people.year,
+            Happened::LesserRingGiven {
+                element: crate::Element::Water,
+                realm: 0,
+                to: 6,
+                traits: [None; 2],
+            },
+        );
+        w.people.history.push(
+            w.people.year,
+            Happened::LesserRingLost {
+                element: crate::Element::Water,
+                old: 6,
+            },
+        );
+        let loaded = World::load_bytes(&w.save_bytes_as(102)).unwrap();
+        let rings = &loaded.people.rings;
+        assert_eq!(rings.len(), 3);
+        assert_eq!(rings[0].hands, crate::RingHands::Held(5));
+        assert_eq!(
+            rings[1].hands,
+            crate::RingHands::Waiting {
+                last: 6,
+                since: w.people.year
+            }
+        );
+        assert_eq!(rings[1].made_for, 6);
+        assert_eq!(rings[2].hands, crate::RingHands::Colony(7));
+        assert_eq!(Some(rings[0].magic), w.people.old_magic[0]);
+        assert_eq!(loaded.people.old_magic, [None; 4], "moved, not copied");
     }
 
     #[test]

@@ -122,6 +122,13 @@ pub fn group_of(what: &Happened) -> Group {
         | Happened::LesserRingPassed { .. }
         | Happened::LesserRingLost { .. }
         | Happened::LesserRingArrived { .. }
+        | Happened::RingForged { .. }
+        | Happened::RingHandedDown { .. }
+        | Happened::RingWithoutHeir { .. }
+        | Happened::RingTakenUp { .. }
+        | Happened::RingLooted { .. }
+        | Happened::RingCameHome { .. }
+        | Happened::StarTaken { .. }
         | Happened::MasterNamed { .. }
         | Happened::OrderFounded { .. }
         | Happened::KeeperNamed { .. }
@@ -733,6 +740,10 @@ fn head(page: Page, names: &Names, known: &Known) -> Vec<Row> {
         }
         Page::Of(Subject::Ring) if known.ring() => ring_head(names),
         Page::Of(Subject::Ring) => unknown("The First Star".to_string()),
+        Page::Of(Subject::LesserRing(r)) if lesser_ring_known(names, known, r) => {
+            lesser_ring_head(names, r)
+        }
+        Page::Of(Subject::LesserRing(_)) => unknown("A ring".to_string()),
         Page::Of(Subject::Book(b)) => book_head(names, known, b),
         Page::Of(Subject::Colony) => vec![heading("The colony")],
     }
@@ -869,6 +880,94 @@ pub(crate) fn ring_head(names: &Names) -> Vec<Row> {
         None => vec![plain("Held by no one.")],
     });
     rows
+}
+
+fn lesser_ring_known(names: &Names, known: &Known, id: u32) -> bool {
+    names
+        .people
+        .rings
+        .get(id as usize)
+        .is_some_and(|r| known.person(r.made_for) || r.holder().is_some_and(|h| known.person(h)))
+}
+
+/// Rings have no names of their own: "the ring of fire made for X".
+fn lesser_ring_name(names: &Names, ring: &sim::LesserRing) -> String {
+    format!(
+        "the ring of {} made for {}",
+        ring.element.name(),
+        names.people.get(ring.made_for).name()
+    )
+}
+
+fn lesser_ring_head(names: &Names, id: u32) -> Vec<Row> {
+    let ring = &names.people.rings[id as usize];
+    let mut title = lesser_ring_name(names, ring);
+    title.replace_range(..1, "T");
+    let mut rows = vec![heading(title)];
+    rows.push(vec![
+        plain(format!("Made in year {} for", ring.made)),
+        person_link(names, ring.made_for),
+        plain("."),
+    ]);
+    let named: Vec<&str> = ring
+        .magic
+        .traits
+        .into_iter()
+        .flatten()
+        .filter_map(|t| sim::TRAITS.get(usize::from(t.0)))
+        .map(|t| t.name)
+        .collect();
+    if !named.is_empty() {
+        rows.push(vec![plain(format!("A ring of {}.", named.join(" and ")))]);
+    }
+    rows.push(match ring.hands {
+        sim::RingHands::Held(p) if !grown(names, p) => vec![
+            plain("Kept for"),
+            person_link(names, p),
+            plain("until they are grown."),
+        ],
+        sim::RingHands::Held(p) => vec![plain("Held by"), person_link(names, p), plain(".")],
+        sim::RingHands::Waiting { last, .. } => vec![
+            plain("Held by no one since"),
+            person_link(names, last),
+            plain("was gone."),
+        ],
+        sim::RingHands::Colony(p) => vec![
+            person_link(names, p),
+            plain("brought it to the"),
+            link("colony", Subject::Colony),
+            plain("."),
+        ],
+    });
+    if let Some(from) = ring.taken_from {
+        rows.push(vec![
+            plain("Taken in battle from the"),
+            realm_link(names, from),
+            plain("."),
+        ]);
+    }
+    rows
+}
+
+fn grown(names: &Names, id: sim::PersonId) -> bool {
+    names.people.get(id).stage(names.people.year) >= sim::LifeStage::Adult
+}
+
+/// The rings a person holds, and the one made for them if it has gone.
+fn lesser_ring_rows(names: &Names, id: sim::PersonId) -> Vec<Row> {
+    (0..)
+        .zip(&names.people.rings)
+        .filter_map(|(i, ring)| {
+            let name = link(lesser_ring_name(names, ring), Subject::LesserRing(i));
+            if ring.holder() == Some(id) && !grown(names, id) {
+                Some(vec![plain("Kept for them:"), name])
+            } else if ring.holder() == Some(id) {
+                Some(vec![plain("Holds"), name])
+            } else {
+                (ring.made_for == id).then(|| vec![plain("Once had"), name])
+            }
+        })
+        .collect()
 }
 
 fn artifact_head(names: &Names, known: &Known, id: u16) -> Vec<Row> {
@@ -1110,6 +1209,7 @@ fn person_head(names: &Names, known: &Known, id: sim::PersonId) -> Vec<Row> {
         }
         rows.push(row);
     }
+    rows.extend(lesser_ring_rows(names, id));
     if names.people.is_master_wizard(id) {
         rows.push(vec![plain("A master wizard.")]);
     }
@@ -2414,5 +2514,34 @@ mod tests {
             "{nums:?} {}",
             p.name()
         );
+    }
+
+    #[test]
+    fn each_ring_has_a_page_linked_from_its_holder() {
+        // The first small world with an elven ruler's child to have a ring.
+        let atlas = (1..40)
+            .map(|seed| Atlas::generate(seed, 65))
+            .find(|a| a.people.rings.iter().any(|r| r.holder().is_some()))
+            .expect("some world with a held ring");
+        let names = names_of_atlas(&atlas);
+        let (id, holder) = (0..)
+            .zip(&names.people.rings)
+            .find_map(|(i, r)| Some((i, r.holder()?)))
+            .unwrap();
+        let person = page_text(&names, Subject::Person(holder));
+        let name = lesser_ring_name(&names, &names.people.rings[id as usize]);
+        assert!(person.iter().any(|r| r.ends_with(&name)), "{person:?}");
+        let page = page_text(&names, Subject::LesserRing(id));
+        assert!(
+            page.iter().any(|r| r.starts_with("Made in year ")),
+            "{page:?}"
+        );
+        assert!(
+            page.iter()
+                .any(|r| r.starts_with("Year ")
+                    && r.contains(names.people.get(holder).given.as_str())),
+            "{page:?}"
+        );
+        assert!(page.iter().all(|r| r.is_ascii()), "{page:?}");
     }
 }

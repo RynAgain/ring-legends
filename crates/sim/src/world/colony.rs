@@ -317,6 +317,7 @@ impl World {
     /// Children who turned adult this year take up the usual labors.
     fn come_of_age(&mut self) {
         let year = self.people.year;
+        let mut woken = Vec::new();
         for index in 0..self.citizens.slot_count() {
             let Some(cid) = self.citizens.id_at(index) else {
                 continue;
@@ -326,7 +327,12 @@ impl World {
                 && self.people.get(p).age(year) == self.people.get(p).folk.adult_age()
             {
                 c.labors = Labors::default();
+                woken.push((p, c.pos));
             }
+        }
+        // A ring kept for a child wakes when they are grown.
+        for (person, at) in woken {
+            self.holder_brings_lesser_rings(Some(person), at);
         }
     }
 

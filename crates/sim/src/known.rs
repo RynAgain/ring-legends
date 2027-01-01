@@ -142,7 +142,8 @@ impl Known {
                 Subject::Artifact(a) => self.learn_artifact(a),
                 Subject::Ring => self.ring = true,
                 Subject::Beast(b) => self.beasts[usize::from(b)] = true,
-                Subject::Book(_) | Subject::Colony => {}
+                // A ring's page is known by who it was made for or who has it.
+                Subject::Book(_) | Subject::Colony | Subject::LesserRing(_) => {}
             }
         }
     }

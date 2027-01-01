@@ -166,6 +166,11 @@ impl World {
             | H::LesserRingGiven { to: p, .. }
             | H::LesserRingPassed { new: p, .. }
             | H::LesserRingArrived { person: p, .. }
+            | H::RingHandedDown { new: p, .. }
+            | H::RingTakenUp { new: p, .. }
+            | H::RingCameHome { person: p, .. }
+            | H::RingLooted { new: p, .. }
+            | H::StarTaken { new: p, .. }
             | H::Crowned { person: p, .. }
             | H::Succeeded { new: p, .. } => person(p, Pose::Ruling),
             H::MasterNamed { person: p, .. }

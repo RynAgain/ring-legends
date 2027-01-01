@@ -273,6 +273,8 @@ fn worlds_from_before_jewellery_load_unchanged() {
         w.step();
     }
     w.belongings.clear();
+    // Older saves have no list of rings.
+    w.people.rings.clear();
     for version in 89..=94 {
         let old = World::load_bytes(&w.save_bytes_as(version)).expect("loads");
         assert_eq!(old.state_hash(), w.state_hash(), "version {version}");

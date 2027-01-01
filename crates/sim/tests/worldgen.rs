@@ -166,7 +166,7 @@ fn the_ring_goes_to_the_next_ruler_of_the_kings_realm() {
                 .iter()
                 .any(|e| { matches!(e.what, Happened::Crowned { person, .. } if person == king) })
         );
-        let realm = a
+        let mut realm = a
             .factions
             .iter()
             .position(|f| f.ruler.is_some() && a.people.history.entries().iter().any(|e| {
@@ -176,6 +176,15 @@ fn the_ring_goes_to_the_next_ruler_of_the_kings_realm() {
         let mut holder = king;
         let mut owed = None;
         for e in a.people.history.entries() {
+            // A holder who falls in battle may be looted by the winner.
+            if let Happened::StarTaken {
+                old, new, realm: r, ..
+            } = e.what
+            {
+                assert_eq!(old, holder, "only the holder is looted");
+                holder = new;
+                realm = usize::from(r);
+            }
             if !matches!(e.what, Happened::RingPassed { .. }) && owed.is_some() {
                 panic!("a ruler held the ring and it was not passed on");
             }
