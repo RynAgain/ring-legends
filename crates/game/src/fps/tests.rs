@@ -887,7 +887,7 @@ fn choices(app: &mut App) -> Vec<(Entity, sim::Deed)> {
     all.iter(app.world())
         .filter_map(|(e, c)| match c.1 {
             What::Do(deed) => Some((e, deed)),
-            What::Order(_) => None,
+            What::Order(_) | What::Queue(_) => None,
         })
         .collect()
 }
@@ -1341,7 +1341,7 @@ fn the_list_on_a_floor_gives_orders_for_it() {
         all.iter(app.world())
             .filter_map(|(e, c)| match c.1 {
                 What::Order(tool) => Some((e, c.0, tool)),
-                What::Do(_) => None,
+                What::Do(_) | What::Queue(_) => None,
             })
             .collect()
     };
@@ -1366,4 +1366,78 @@ fn the_list_on_a_floor_gives_orders_for_it() {
         found.iter().map(|o| o.2).collect::<Vec<_>>(),
         [Tool::Cancel]
     );
+}
+
+/// A bench beside `at`, clear of trees, and the quarter turns to face it.
+fn put_bench(app: &mut App, at: Pos, kind: sim::WorkshopKind) -> (Pos, usize) {
+    let world = &mut app.world_mut().resource_mut::<Sim>().world;
+    for (turns, (x, y)) in [(0, -1), (-1, 0), (0, 1), (1, 0)].into_iter().enumerate() {
+        for (far, side) in (1..=3).flat_map(|far| [0, -1, 1].map(|side| (far, side))) {
+            let bench = at.offset(x * far + y * side, y * far + x * side, 0);
+            let tiles = kind.footprint(bench);
+            if !tiles.contains(&at.offset(x, y, 0)) || tiles.contains(&at) {
+                continue;
+            }
+            world.submit(sim::Command::PlaceFurniture {
+                area: sim::Area::single(bench),
+                furniture: sim::Furniture::Workshop(kind),
+            });
+            world.apply_pending();
+            if world.workshops().contains_key(&bench) {
+                return (bench, turns);
+            }
+        }
+    }
+    panic!("room for a bench");
+}
+
+#[test]
+fn a_click_on_a_bench_lists_what_it_makes_and_makes_it() {
+    use sim::{Command, Deed, WorkshopKind};
+    let (mut app, _) = with_a_pick();
+    let under = body(&app);
+    let (bench, turns) = put_bench(&mut app, under, WorkshopKind::Carpenter);
+    let mut session = app.world_mut().resource_mut::<Session>();
+    session.yaw = turns as f32 * std::f32::consts::FRAC_PI_2;
+    session.pitch = -0.75;
+    let world = &mut app.world_mut().resource_mut::<Sim>().world;
+    world.submit(Command::AddGoods {
+        at: under,
+        material: material::WOOD,
+        amount: 3,
+    });
+    let deed = Deed::TakeLoad;
+    world.submit(Command::Do { at: under, deed });
+    world.apply_pending();
+    app.world_mut().resource_mut::<Session>().held = None;
+    frame(&mut app);
+    assert_eq!(offer(&mut app).as_deref(), Some("Carpenter"));
+    click(&mut app, MouseButton::Left);
+    app.update();
+    let listed = |app: &mut App| -> Vec<(Entity, What)> {
+        let mut all = app.world_mut().query::<(Entity, &Choice)>();
+        all.iter(app.world()).map(|(e, c)| (e, c.1)).collect()
+    };
+    let all = listed(&mut app);
+    let count = WorkshopKind::Carpenter.base_recipes();
+    let orders = all.iter().filter(|c| matches!(c.1, What::Queue(_)));
+    assert_eq!(orders.count(), count, "all can be ordered");
+    let make = What::Do(Deed::Make {
+        recipe: 0,
+        on: false,
+    });
+    let press = |app: &mut App, what| {
+        let all = listed(app);
+        let button = all.iter().find(|c| c.1 == what).expect("listed").0;
+        app.world_mut().entity_mut(button).insert(Hovered(true));
+        click(app, MouseButton::Left);
+        frame(app);
+    };
+    press(&mut app, make);
+    assert_eq!(at_work(&app).map(|w| w.0), Some(bench));
+    assert!(listed(&mut app).is_empty(), "the list is put away");
+    click(&mut app, MouseButton::Right);
+    press(&mut app, What::Queue(1));
+    let queue = &app.world().resource::<Sim>().world.workshops()[&bench].queue;
+    assert_eq!(queue.iter().map(|l| l.recipe).collect::<Vec<_>>(), [1]);
 }

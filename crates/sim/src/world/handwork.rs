@@ -1,5 +1,5 @@
 //! Work the player's citizen does by hand in first person: digging,
-//! felling and building. It is the fort's own work on the fort's own
+//! felling, building and making things. It is the fort's own work on the fort's own
 //! orders, so it takes as long and teaches as much. Where nobody ordered
 //! it, the order is there only while the work goes on.
 
@@ -32,7 +32,10 @@ pub(super) struct HandWork {
 impl Deed {
     /// Whether it goes on for as long as the player holds on.
     pub fn is_work(self) -> bool {
-        matches!(self, Deed::Dig(_) | Deed::Fell | Deed::Build)
+        matches!(
+            self,
+            Deed::Dig(_) | Deed::Fell | Deed::Build | Deed::Make { .. }
+        )
     }
 }
 
@@ -42,17 +45,14 @@ impl World {
     pub fn at_work(&self) -> Option<(Pos, Deed, f32)> {
         let w = self.handwork.filter(|w| w.going)?;
         let cid = self.played()?;
-        let (labor, base) = match w.deed {
-            Deed::Dig(_) => (Labors::MINING, DIG_TICKS),
-            Deed::Fell => (Labors::WOODCUTTING, FELL_TICKS),
-            _ => (Labors::BUILDING, BUILD_TICKS),
-        };
         let done = self.hand_progress(cid, w)? as f32;
-        Some((
-            w.at,
-            w.deed,
-            done / self.work_ticks(cid, labor, base) as f32,
-        ))
+        let ticks = match w.deed {
+            Deed::Dig(_) => self.work_ticks(cid, Labors::MINING, DIG_TICKS),
+            Deed::Fell => self.work_ticks(cid, Labors::WOODCUTTING, FELL_TICKS),
+            Deed::Make { .. } => self.bench_ticks(cid, w.at),
+            _ => self.work_ticks(cid, Labors::BUILDING, BUILD_TICKS),
+        };
+        Some((w.at, w.deed, done / ticks as f32))
     }
 
     /// What a plain click does with the thing at `at`: the likeliest deed,
@@ -65,7 +65,7 @@ impl World {
         })
     }
 
-    fn able(&self, cid: CitizenId, labor: Labors) -> bool {
+    pub(super) fn able(&self, cid: CitizenId, labor: Labors) -> bool {
         self.allowed_labors(cid).contains(labor)
             && self.citizens.get(cid).is_some_and(|c| c.body.hands_free())
     }
@@ -93,6 +93,14 @@ impl World {
             if site.supplied() && self.able(cid, Labors::BUILDING) {
                 first.push(Deed::Build);
             }
+        }
+        if let Some(bench) = self.bench_near(at)
+            && let shop = &self.workshops[&bench]
+            && (shop.orders > 0 || self.handwork.is_some_and(|w| w.at == bench))
+            && self.can_make(at, shop.recipe).is_ok()
+        {
+            let recipe = shop.recipe;
+            first.push(Deed::Make { recipe, on: true });
         }
         if self.tool_in_hand(ItemKind::Axe)
             && self.able(cid, Labors::WOODCUTTING)
@@ -190,6 +198,7 @@ impl World {
     pub(super) fn set_to_work(&mut self, cid: CitizenId, at: Pos, deed: Deed) {
         let at = match deed {
             Deed::Fell => self.standing_at(at).expect("offered"),
+            Deed::Make { .. } => self.bench_near(at).expect("offered"),
             _ => at,
         };
         if self
@@ -217,6 +226,10 @@ impl World {
                     item: None,
                     up: None,
                 });
+                Before::Ordered
+            }
+            Deed::Make { recipe, .. } => {
+                self.take_bench(cid, at, recipe);
                 Before::Ordered
             }
             _ => return,
@@ -297,6 +310,10 @@ impl World {
                 .filter(|j| j.target == w.at)
                 .map(|j| j.progress),
             Deed::Fell => c.fell.filter(|f| f.tree == w.at).map(|f| f.progress),
+            Deed::Make { .. } => {
+                c.craft.filter(|k| k.shop == w.at)?;
+                Some(self.workshops.get(&w.at)?.progress)
+            }
             _ => {
                 c.build.filter(|b| b.site == w.at)?;
                 Some(self.sites.get(&w.at)?.progress)
@@ -314,12 +331,16 @@ impl World {
             self.abandon(cid);
             self.citizens.get_mut(cid).expect("live").path = path;
         }
-        self.settle_handwork();
+        self.put_by(true);
     }
 
     /// Notes how far the work by hand has come. Once the citizen is no
     /// longer at it, an order that was not there before goes again.
     pub(super) fn settle_handwork(&mut self) {
+        self.put_by(false);
+    }
+
+    fn put_by(&mut self, stopped: bool) {
         let Some(mut w) = self.handwork.filter(|w| w.going) else {
             return;
         };
@@ -328,6 +349,21 @@ impl World {
         {
             w.progress = progress;
             self.handwork = Some(w);
+            return;
+        }
+        if let Deed::Make { recipe, on } = w.deed {
+            self.leave_bench(w.at);
+            self.handwork = None;
+            if on
+                && !stopped
+                && let Some(cid) = self.played()
+                && self.can_make(w.at, recipe).is_ok()
+            {
+                self.set_to_work(cid, w.at, w.deed);
+            } else if self.workshops.get(&w.at).is_some_and(|s| s.held > 0) {
+                w.going = false;
+                self.handwork = Some(w);
+            }
             return;
         }
         let waits = match w.deed {

@@ -2,6 +2,7 @@
 //! player's steps reach the sim as commands, like any other order.
 
 mod atlas;
+mod bench;
 mod cards;
 mod hands;
 mod hud;

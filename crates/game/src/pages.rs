@@ -1218,7 +1218,7 @@ fn ascii(text: &str) -> String {
 /// Books a scriptorium page offers to copy.
 const COPY_ROWS: usize = 6;
 
-fn title_of(kind: WorkshopKind) -> String {
+pub(crate) fn title_of(kind: WorkshopKind) -> String {
     let name = piece_name(Piece::Furniture(Furniture::Workshop(kind)));
     let mut chars = name.chars();
     chars

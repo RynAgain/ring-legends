@@ -13,6 +13,7 @@ mod background;
 mod bag;
 mod beastform;
 mod belts;
+mod bench;
 mod blows;
 mod body;
 mod bonds;
@@ -160,6 +161,7 @@ pub use autofort::{
 pub use autoplan::RoomFor;
 pub use bag::{BAG_SLOTS, Bag, Load};
 pub use belts::{BELT_SIDES, BeltInfo, BeltLoad, WAREHOUSE_FILTERS, WAREHOUSE_TOP};
+pub use bench::Lack;
 pub use body::{BLEED_PERIOD, Body, BodyPart, Care, Injury, MAX_SEVERITY, TREAT_TICKS, Wound};
 pub use bonds::{Bond, Bonds, FRIEND_AT, MAX_BONDS, RIVAL_AT};
 pub use build::{

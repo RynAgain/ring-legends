@@ -1,14 +1,15 @@
 //! What the citizen's hands can do with what the eye rests on: the left
 //! button does the likeliest thing, the right one lists them all.
 
-use super::orders;
 use super::scene::{Grid, LEVEL};
 use super::slots::load_text;
 use super::view::Session;
 use super::walk::Eye;
+use super::{bench, orders};
 use crate::Sim;
 use crate::hud::item_text;
-use crate::names::piece_name;
+use crate::names::{piece_name, product_text};
+use crate::pages::title_of;
 use crate::render::material_name;
 use crate::shell_spawn::{PANEL, button_color};
 use crate::tools::Tool;
@@ -50,6 +51,8 @@ pub(super) struct Choice(pub(super) Pos, pub(super) What);
 pub(super) enum What {
     Do(Deed),
     Order(Tool),
+    /// One more of a recipe for the fort to make.
+    Queue(u8),
 }
 
 /// The tiles along the eye's line as far as `reach`, from the eye's own.
@@ -166,6 +169,15 @@ pub(super) fn words(world: &World, at: Pos, deed: Deed) -> String {
             format!("Add {what} to {}", planned(world, at))
         }
         Deed::Build => format!("Build {}", planned(world, at)),
+        Deed::Make { recipe, .. } => world
+            .workshop_at(at)
+            .and_then(|p| {
+                world.workshops()[&p]
+                    .kind
+                    .recipes()
+                    .get(usize::from(recipe))
+            })
+            .map_or_else(String::new, |r| format!("Make {}", product_text(*r))),
     }
 }
 
@@ -263,6 +275,14 @@ pub(super) fn spawn(root: &mut ChildSpawnerCommands) {
     });
 }
 
+pub(super) fn text_of(world: &World, at: Pos, what: What) -> String {
+    match what {
+        What::Do(deed) => words(world, at, deed),
+        What::Order(tool) => format!("Order: {}", orders::label(tool)),
+        What::Queue(_) => "Order".into(),
+    }
+}
+
 fn list(commands: &mut Commands, world: &World, camera: Entity, choices: &[(Pos, What)]) -> Entity {
     commands
         .spawn((
@@ -280,10 +300,6 @@ fn list(commands: &mut Commands, world: &World, camera: Entity, choices: &[(Pos,
         ))
         .with_children(|menu| {
             for &(at, what) in choices {
-                let text = match what {
-                    What::Do(deed) => words(world, at, deed),
-                    What::Order(tool) => format!("Order: {}", orders::label(tool)),
-                };
                 menu.spawn((
                     Hovered::default(),
                     Node {
@@ -294,7 +310,7 @@ fn list(commands: &mut Commands, world: &World, camera: Entity, choices: &[(Pos,
                     BackgroundColor(button_color(false, false)),
                     Choice(at, what),
                 ))
-                .with_child(label(text));
+                .with_child(label(text_of(world, at, what)));
             }
         })
         .id()
@@ -326,6 +342,13 @@ pub(super) fn hands(
             match choice.1 {
                 What::Do(deed) => sim.world.submit(Command::Do { at, deed }),
                 What::Order(tool) => orders::give(&mut view, &mut sim, tool, (at, at)),
+                What::Queue(recipe) => {
+                    sim.world.submit(Command::QueueAdd {
+                        at,
+                        recipe,
+                        count: 1,
+                    });
+                }
             }
         }
         color.set_if_neq(BackgroundColor(button_color(false, hovered.get())));
@@ -356,14 +379,22 @@ pub(super) fn hands(
         .flatten();
     let under = world.citizens().get(session.who).map(|c| c.pos);
     let first = target.and_then(|at| Some((at, world.first_deed(at)?)));
+    let bench = idle
+        .then(|| {
+            let near = |p| world.bench_near(p).is_some();
+            let at = aim(&session.grid, &session.eye, way, near)?;
+            world.bench_near(at)
+        })
+        .flatten();
     let first = first.or_else(|| {
-        let at = under.filter(|_| idle)?;
+        let at = under.filter(|_| idle && bench.is_none())?;
         let held = [Deed::EatHeld, Deed::DrinkHeld];
         let deed = world.deeds(at).into_iter().find(|d| held.contains(d))?;
         Some((at, deed))
     });
     let text = first
         .map(|(at, deed)| words(world, at, deed))
+        .or_else(|| Some(title_of(world.workshops()[&bench?].kind)))
         .or_else(|| Some(orders::words(order?, session.swept)));
     for (mut shown, children) in &mut offers {
         shown.set_if_neq(if text.is_some() {
@@ -399,7 +430,8 @@ pub(super) fn hands(
     if !idle {
         return;
     }
-    if mouse.just_pressed(MouseButton::Right) {
+    let opens = clicked && first.is_none() && bench.is_some();
+    if mouse.just_pressed(MouseButton::Right) || opens {
         let target = target.or_else(|| {
             aim(&session.grid, &session.eye, way, |p| {
                 world.deeds(p).iter().any(|&d| of_place(p, d))
@@ -424,9 +456,14 @@ pub(super) fn hands(
         });
         let deeds = deeds.into_iter().map(|(at, d)| (at, What::Do(d)));
         let all: Vec<(Pos, What)> = deeds.chain(orders).collect();
-        if !all.is_empty() {
-            session.menu = Some(list(&mut commands, world, session.camera, &all));
+        let camera = session.camera;
+        if let Some(bench) = bench {
+            session.menu = Some(bench::open(&mut commands, world, camera, bench, &all));
+        } else if !all.is_empty() {
+            session.menu = Some(list(&mut commands, world, camera, &all));
         }
+        session.free |= session.menu.is_some();
+        session.spent |= opens;
     } else if let Some((at, deed)) = first.filter(|(_, d)| d.is_work()) {
         let tick = world.tick();
         // Asked for again when it was broken off with the button down.

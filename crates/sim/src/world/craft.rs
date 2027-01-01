@@ -207,7 +207,7 @@ impl Recipe {
     }
 
     /// Whether a batch holds more than one material.
-    fn blend(&self) -> bool {
+    pub(super) fn blend(&self) -> bool {
         self.mixed() || self.also.is_some()
     }
 
@@ -800,7 +800,7 @@ impl Workshop {
 
     /// Units of `m` in the batch on the bench, 0 when it is for another
     /// recipe than `index`.
-    fn holds_of(&self, index: usize, m: MaterialId) -> u16 {
+    pub(super) fn holds_of(&self, index: usize, m: MaterialId) -> u16 {
         if usize::from(self.recipe) != index {
             return 0;
         }
@@ -869,7 +869,7 @@ impl Workshop {
     }
 
     /// Whether the batch about to start still wants an empty barrel.
-    fn wants_barrel(&self) -> bool {
+    pub(super) fn wants_barrel(&self) -> bool {
         matches!(self.recipe().product, Product::Brew { .. }) && self.barrel.is_none()
     }
 
@@ -1353,6 +1353,9 @@ impl World {
         } else {
             shop.keeps.iter().any(|k| k.recipe == shop.recipe)
         };
+        let by_hand = shop.worker.is_some_and(|c| self.by_hand(c, at));
+        let live = live || by_hand;
+        let shop = self.workshops.get_mut(&at).expect("checked");
         self.rooms_version += 1;
         if !live {
             shop.orders = 0;
@@ -1638,7 +1641,7 @@ impl World {
 
     /// Switches the idle workshop at `at` to another of its recipes, and the
     /// input it held goes back on the ground.
-    fn switch_recipe(&mut self, at: Pos, recipe: u8) {
+    pub(super) fn switch_recipe(&mut self, at: Pos, recipe: u8) {
         let Some(shop) = self.workshops.get_mut(&at) else {
             return;
         };
@@ -2089,7 +2092,7 @@ impl World {
 
     /// Puts the part batch a bench holds back on the ground, for the bench
     /// to start again with other stone.
-    fn return_batch(&mut self, p: Pos) {
+    pub(super) fn return_batch(&mut self, p: Pos) {
         let shop = self.workshops.get_mut(&p).expect("open");
         let load = shop.load();
         shop.held = 0;
@@ -2335,7 +2338,7 @@ impl World {
                     self.drop_craft(cid);
                 }
             }
-            _ if at != craft.shop => self.drop_craft(cid),
+            _ if at != craft.shop && !self.by_hand(cid, craft.shop) => self.drop_craft(cid),
             Some(fetch) => {
                 let shop = self
                     .workshops
@@ -2358,6 +2361,10 @@ impl World {
             None => {
                 let shop = &self.workshops[&craft.shop];
                 let (recipe, held) = (shop.recipe(), shop.held);
+                if !shop.supplied() && self.by_hand(cid, craft.shop) {
+                    self.drop_craft(cid);
+                    return;
+                }
                 if !shop.supplied() {
                     let limit = self.input_limit(craft.shop);
                     let mut path =
@@ -2442,11 +2449,7 @@ impl World {
                 let level = self.citizens.get(cid).map_or(0, |c| c.skills.level(labor));
                 let arcane = self.citizens.get(cid).map_or(0, |c| c.skills.arcane());
                 let maker = self.citizens.get(cid).and_then(|c| c.person);
-                let needed = self.work_ticks(cid, labor, recipe.ticks);
-                let mut needed = self.blown_ticks(craft.shop, needed);
-                if self.magma_forge(craft.shop) {
-                    needed = needed.div_ceil(2);
-                }
+                let needed = self.bench_ticks(cid, craft.shop);
                 self.practice(cid, labor);
                 let shop = self.workshops.get_mut(&craft.shop).expect("live");
                 shop.progress += 1;
@@ -2476,6 +2479,18 @@ impl World {
                     Quality::Masterwork,
                 );
             }
+        }
+    }
+
+    /// Ticks `cid` takes over one order of what the bench is set to.
+    pub(super) fn bench_ticks(&self, cid: CitizenId, at: Pos) -> u32 {
+        let shop = &self.workshops[&at];
+        let ticks = self.work_ticks(cid, shop.kind.labor(), shop.recipe().ticks);
+        let ticks = self.blown_ticks(at, ticks);
+        if self.magma_forge(at) {
+            ticks.div_ceil(2)
+        } else {
+            ticks
         }
     }
 
@@ -2666,7 +2681,9 @@ impl World {
                     .and_then(|c| c.craft)
                     .is_some_and(|c| c.shop == p)
             });
-            let admitted = shop.worker.is_none_or(|cid| shop.admits(cid))
+            let admitted = shop
+                .worker
+                .is_none_or(|cid| shop.admits(cid) || self.by_hand(cid, p))
                 && shop
                     .allowed
                     .iter()

@@ -40,6 +40,11 @@ pub enum Deed {
     /// Puts what is in hand to a planned piece.
     Bring,
     Build,
+    /// Makes something at a bench: one, or on and on.
+    Make {
+        recipe: u8,
+        on: bool,
+    },
 }
 
 impl World {
@@ -107,7 +112,7 @@ impl World {
         let c = self.citizens.get(cid).expect("live");
         let near = (at.x - c.pos.x).abs().max((at.y - c.pos.y).abs()) <= 1;
         let mut deeds = Vec::new();
-        if c.errand.is_some() || !near {
+        if c.errand.is_some() || !(near || self.bench_near(at).is_some()) {
             return deeds;
         }
         let mut later = Vec::new();
@@ -214,7 +219,11 @@ impl World {
         let Some(cid) = self.played() else {
             return;
         };
-        if !self.deeds(at).contains(&deed) {
+        let offered = match deed {
+            Deed::Make { recipe, .. } => self.can_make(at, recipe) == Ok(()),
+            _ => self.deeds(at).contains(&deed),
+        };
+        if !offered {
             return;
         }
         if deed.is_work() {
@@ -243,7 +252,7 @@ impl World {
             Deed::DrinkHeld => return self.relieve_from_hand(cid, Need::Thirst),
             Deed::Drop => return self.drop_hand(),
             Deed::Bring => return self.bring_from_hand(at),
-            Deed::Dig(_) | Deed::Fell | Deed::Build => unreachable!("work"),
+            Deed::Dig(_) | Deed::Fell | Deed::Build | Deed::Make { .. } => unreachable!("work"),
             Deed::Eat => (Need::Hunger, at),
             Deed::Drink if self.draws_here(here, at) => (Need::Thirst, here),
             Deed::Drink => (Need::Thirst, at),

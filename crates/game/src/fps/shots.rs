@@ -225,10 +225,14 @@ impl Walk {
     /// time.
     fn enter(&mut self) -> Vec<Duration> {
         let adult = crate::view::View::adults(&self.sim().world)[0];
+        self.enter_as(adult)
+    }
+
+    fn enter_as(&mut self, who: sim::CitizenId) -> Vec<Duration> {
         self.app
             .world_mut()
             .resource_mut::<crate::view::View>()
-            .first_person = Some(adult);
+            .first_person = Some(who);
         let mut frames = Vec::new();
         loop {
             let start = Instant::now();
@@ -769,5 +773,49 @@ fn pictures_of_orders() {
         walk.session().asked = true;
         walk.picture(at, ahead(at, way, n), -0.25, &format!("orders-{tab:?}.png"));
         walk.session().free = false;
+    }
+}
+
+#[test]
+#[ignore = "draws with the GPU"]
+fn pictures_of_benches() {
+    use sim::WorkshopKind;
+    for kind in [WorkshopKind::Carpenter, WorkshopKind::Forge] {
+        let mut walk = Walk::new(true);
+        walk.hour(sim::DAY_TICKS / 2);
+        let world = &mut walk.app.world_mut().resource_mut::<crate::Sim>().world;
+        let (bench, at) = world
+            .workshops()
+            .iter()
+            .filter(|(_, w)| w.kind == kind)
+            .find_map(|(&bench, _)| {
+                let far = kind.footprint(bench).iter().map(|p| p.y).max()? - bench.y + 1;
+                let at = bench.offset(0, far, 0);
+                world.map().walkable(at).then_some((bench, at))
+            })
+            .expect("the fort has one");
+        world.submit(Command::SpawnCitizen { at });
+        world.apply_pending();
+        let who = world.citizens().iter().filter(|(_, c)| c.pos == at).last();
+        let who = who.expect("came").0;
+        walk.enter_as(who);
+        let mut sim = walk.app.world_mut().resource_mut::<crate::Sim>();
+        let material = sim::material::WOOD;
+        let amount = 1;
+        sim.world.submit(Command::AddGoods {
+            at,
+            material,
+            amount,
+        });
+        let deed = sim::Deed::TakeLoad;
+        sim.world.submit(Command::Do { at, deed });
+        sim.world.apply_pending();
+        walk.picture(at, middle(bench), -0.7, &format!("bench-{kind:?}.png"));
+        walk.app.world_mut().write_message(MouseButtonInput {
+            button: MouseButton::Right,
+            state: ButtonState::Pressed,
+            window: Entity::PLACEHOLDER,
+        });
+        walk.picture(at, middle(bench), -0.7, &format!("makes-{kind:?}.png"));
     }
 }
