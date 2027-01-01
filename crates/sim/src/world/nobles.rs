@@ -9,8 +9,8 @@ use super::mood::ThoughtKind;
 use super::posts::Post;
 use super::{CitizenId, SEASON_TICKS, World, ZoneKind};
 use crate::{
-    Event, FactionId, Happened, Home, ItemKind, MaterialId, Purpose, Rng, SettlementId,
-    material as m,
+    Event, FactionId, Happened, Home, ItemKind, MaterialId, PersonId, Purpose, Rng, SettlementId,
+    VisitorKind, material as m,
 };
 
 const DEMAND_SALT: u64 = 0x4b1d_9a3c_07e2_5f68;
@@ -64,6 +64,8 @@ pub struct RankStage {
     pub places: &'static [Place],
     /// Families a season who ask to join.
     pub newcomers: u8,
+    /// Attendants who come with the noble and stay as guests.
+    pub household: u8,
 }
 
 /// The ladder, lowest first.
@@ -76,6 +78,7 @@ pub const STAGES: [RankStage; 5] = [
         people: 0,
         places: &[],
         newcomers: 1,
+        household: 0,
     },
     RankStage {
         rank: Rank::Village,
@@ -85,6 +88,7 @@ pub const STAGES: [RankStage; 5] = [
         people: 20,
         places: &[Place::Tavern, Place::Temple],
         newcomers: 1,
+        household: 0,
     },
     RankStage {
         rank: Rank::Town,
@@ -94,6 +98,7 @@ pub const STAGES: [RankStage; 5] = [
         people: 45,
         places: &[Place::Depot, Place::GuildHall],
         newcomers: 2,
+        household: 2,
     },
     RankStage {
         rank: Rank::City,
@@ -103,6 +108,7 @@ pub const STAGES: [RankStage; 5] = [
         people: 75,
         places: &[Place::Library, Place::Hospital],
         newcomers: 2,
+        household: 3,
     },
     RankStage {
         rank: Rank::Capital,
@@ -112,6 +118,7 @@ pub const STAGES: [RankStage; 5] = [
         people: 110,
         places: &[Place::Barracks, Place::Vault],
         newcomers: 3,
+        household: 3,
     },
 ];
 
@@ -137,6 +144,13 @@ impl Rank {
     /// Wealth and citizens needed to reach this rank.
     pub fn needs(self) -> (u64, usize) {
         (self.stage().wealth, self.stage().people)
+    }
+
+    /// The room, in tiles, and the count of new items a noble of this
+    /// rank asks for.
+    pub fn noble_asks(self) -> (u16, u16) {
+        let n = self as u16;
+        (8 * n, 2 * n)
     }
 
     /// Every place that must work to reach this rank.
@@ -299,6 +313,7 @@ impl World {
             return;
         }
         self.rank = next;
+        self.send_household();
         if let Some(realm) = self.ruling_realm().map(|(_, f)| f) {
             self.chronicle(Happened::ColonyRose { rank: next, realm });
         }
@@ -332,16 +347,15 @@ impl World {
         {
             return;
         }
-        let Some((town, _)) = self.ruling_realm() else {
+        let Some((town, realm)) = self.ruling_realm() else {
             return;
         };
-        let t = &self.world_map.settlements[usize::from(town)];
-        let Some(route) = self.world_map.route((t.x, t.y), self.world_map.site) else {
-            return;
-        };
-        if route.len() < 2 {
+        if self.world_map.declared(realm) {
             return;
         }
+        let Some(route) = self.route_from(town) else {
+            return;
+        };
         let rulers = crate::rule::rulers(&self.world_map.factions);
         let adults: Vec<_> = self
             .people
@@ -354,12 +368,76 @@ impl World {
         }
         let mut rng = Rng::mixed(self.tick ^ NOBLE_SALT);
         let pick = adults[rng.range_i32(0, adults.len() as i32) as usize];
-        self.set_out(Purpose::Noble, vec![pick], town, route);
+        let mut members = vec![pick];
+        members.extend(self.household_of(town, pick));
+        self.set_out(Purpose::Noble, members, town, route);
+    }
+
+    fn route_from(&self, town: SettlementId) -> Option<Vec<(u32, u32)>> {
+        let t = &self.world_map.settlements[usize::from(town)];
+        let route = self.world_map.route((t.x, t.y), self.world_map.site)?;
+        (route.len() >= 2).then_some(route)
+    }
+
+    /// The attendants this stage gives the noble: their own first, then
+    /// others of the ruling town.
+    fn household_of(&self, town: SettlementId, noble: PersonId) -> Vec<PersonId> {
+        let want = usize::from(self.rank.stage().household);
+        let rulers = crate::rule::rulers(&self.world_map.factions);
+        let own = (self.people.get(noble).partner.into_iter()).chain(self.people.children(noble));
+        let mut out = Vec::new();
+        for p in own.chain(self.people.adults_at(Home::Town(town))) {
+            let person = self.people.get(p);
+            if out.len() < want
+                && p != noble
+                && !out.contains(&p)
+                && person.alive()
+                && !person.demon
+                && person.home == Home::Town(town)
+                && !rulers.contains(&p)
+            {
+                out.push(p);
+            }
+        }
+        out
+    }
+
+    /// A seated noble's household comes to visit as the colony rises.
+    fn send_household(&mut self) {
+        let Some(noble) = self
+            .noble()
+            .and_then(|id| self.citizens.get(id))
+            .and_then(|c| c.person)
+        else {
+            return;
+        };
+        let Some((town, realm)) = self.ruling_realm() else {
+            return;
+        };
+        if self.world_map.declared(realm) {
+            return;
+        }
+        let members = self.household_of(town, noble);
+        let Some(route) = self.route_from(town).filter(|_| !members.is_empty()) else {
+            return;
+        };
+        let kind = VisitorKind::Household;
+        self.set_out(Purpose::Visitor(kind), members, town, route);
     }
 
     /// The noble walks in and takes the post.
     pub(super) fn noble_arrives(&mut self, party: &crate::Party, at: crate::Pos) {
-        self.welcome_party(party, at);
+        let mut alone = party.clone();
+        let household = alone.members.split_off(1);
+        self.welcome_party(&alone, at);
+        if !household.is_empty() {
+            let mut guests = party.clone();
+            guests.id = self.world_map.next_party;
+            self.world_map.next_party += 1;
+            guests.members = household;
+            guests.purpose = Purpose::Visitor(VisitorKind::Household);
+            self.begin_stay(guests, VisitorKind::Household, at);
+        }
         let person = party.members[0];
         let found = self
             .citizens
@@ -380,19 +458,22 @@ impl World {
         let Some((_, realm)) = self.ruling_realm() else {
             return;
         };
-        let n = self.rank as u16;
+        if self.world_map.declared(realm) {
+            return;
+        }
+        let (tiles, more) = self.rank.noble_asks();
         let mut rng = Rng::mixed(self.tick ^ DEMAND_SALT);
         let roll = rng.range_i32(0, if self.allow_bans { 3 } else { 2 });
         let ask = match roll {
             0 => Ask::Room {
                 kind: ROOMS[rng.range_i32(0, ROOMS.len() as i32) as usize],
-                tiles: 4 + 4 * n,
+                tiles,
             },
             1 => {
                 let kind = MAKEABLE[rng.range_i32(0, MAKEABLE.len() as i32) as usize];
                 Ask::Make {
                     kind,
-                    total: self.items_of(kind) as u16 + 1 + n,
+                    total: self.items_of(kind) as u16 + more,
                 }
             }
             _ => Ask::NoExport {
@@ -415,7 +496,7 @@ impl World {
         let Some(d) = self.demand else {
             return;
         };
-        if !self.has_post(Post::Noble) {
+        if !self.has_post(Post::Noble) || self.world_map.declared(d.realm) {
             self.demand = None;
             return;
         }
@@ -470,7 +551,7 @@ mod tests {
     use super::*;
     use crate::world::guilds::Guild;
     use crate::world::testkit::{Z, citizen, hall};
-    use crate::{ATLAS_SIZES, Area, Atlas, Command, Furniture, Pos};
+    use crate::{ATLAS_SIZES, Area, Atlas, Command, Furniture, Pos, WorldMap};
 
     fn zoned(w: &mut World, kind: ZoneKind, x: i32) {
         let at = Pos::new(x, 4, Z);
@@ -479,6 +560,106 @@ mod tests {
             zone: Some(kind),
         });
         w.apply_pending();
+    }
+
+    /// The hall on a site the first town can reach, people and all.
+    fn realm() -> World {
+        let a = Atlas::generate(3, ATLAS_SIZES[0]);
+        let site = (0..a.size * a.size)
+            .map(|i| (i % a.size, i / a.size))
+            .find(|&(x, y)| a.can_settle(x, y) && WorldMap::new(&a, (x, y)).days_away[0].is_some())
+            .expect("a site town 0 can reach");
+        let mut w = hall();
+        w.set_migration(false);
+        w.set_world_map(WorldMap::new(&a, site));
+        w.set_people(a.people.clone());
+        citizen(&mut w, 0, 0);
+        w
+    }
+
+    fn noble_party(w: &World) -> crate::Party {
+        let parties = w.parties().iter();
+        let mut noble = parties.filter(|p| p.purpose == Purpose::Noble);
+        noble.next().expect("a noble set out").clone()
+    }
+
+    #[test]
+    fn a_household_comes_with_the_noble_at_town_and_city_and_stays_as_guests() {
+        for (rank, want) in [(Rank::Village, 0), (Rank::Town, 2), (Rank::City, 3)] {
+            let mut w = realm();
+            w.rank = rank;
+            w.send_noble();
+            let party = noble_party(&w);
+            assert_eq!(party.members.len(), 1 + want, "{rank:?}");
+            w.world_map.parties.clear();
+            w.noble_arrives(&party, Pos::new(0, 1, Z));
+            assert_eq!(w.citizens().len(), 2, "the noble only");
+            assert!(w.noble().is_some());
+            let guests = w.stay().map_or(0, |s| s.party.members.len());
+            assert_eq!(guests, want);
+            assert!(w.stay().is_none_or(|s| s.kind == VisitorKind::Household));
+        }
+    }
+
+    #[test]
+    fn a_seated_nobles_household_visits_as_the_colony_rises() {
+        let mut w = realm();
+        w.rank = Rank::Village;
+        w.send_noble();
+        let party = noble_party(&w);
+        w.world_map.parties.clear();
+        w.noble_arrives(&party, Pos::new(0, 1, Z));
+        w.rank = Rank::Town;
+        w.send_household();
+        let kinds: Vec<_> = w.parties().iter().map(|p| p.purpose).collect();
+        assert_eq!(kinds, [Purpose::Visitor(VisitorKind::Household)]);
+    }
+
+    #[test]
+    fn a_realm_at_war_sends_no_noble_and_asks_nothing() {
+        let mut w = realm();
+        w.rank = Rank::Town;
+        let (_, realm) = w.ruling_realm().expect("a realm rules here");
+        w.world_map.declared[usize::from(realm)] = true;
+        w.send_noble();
+        assert!(w.parties().is_empty());
+
+        w.posts[Post::Noble.code()] = w.citizens.iter().next().map(|(id, _)| id);
+        w.make_demand();
+        assert!(w.demand().is_none());
+
+        w.world_map.declared[usize::from(realm)] = false;
+        w.make_demand();
+        assert!(w.demand().is_some());
+        w.world_map.declared[usize::from(realm)] = true;
+        let standing = w.world_map.standing[usize::from(realm)];
+        w.judge_demand();
+        assert!(w.demand().is_none());
+        assert_eq!(w.world_map.standing[usize::from(realm)], standing);
+    }
+
+    #[test]
+    fn a_nobles_demands_grow_with_the_stage() {
+        let asks: Vec<_> = STAGES[1..].iter().map(|s| s.rank.noble_asks()).collect();
+        assert_eq!(asks, [(8, 2), (16, 4), (24, 6), (32, 8)]);
+        let mut w = realm();
+        w.rank = Rank::City;
+        w.posts[Post::Noble.code()] = w.citizens.iter().next().map(|(id, _)| id);
+        let mut rooms = 0;
+        for tick in 0..40 {
+            w.tick = tick;
+            w.demand = None;
+            w.make_demand();
+            match w.demand().expect("asked").ask {
+                Ask::Room { tiles, .. } => {
+                    assert_eq!(tiles, 24);
+                    rooms += 1;
+                }
+                Ask::Make { total, .. } => assert_eq!(total, 6),
+                _ => {}
+            }
+        }
+        assert!(rooms > 0);
     }
 
     #[test]

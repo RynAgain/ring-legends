@@ -97,6 +97,8 @@ pub enum VisitorKind {
     Scholar,
     Mercenary,
     MonsterHunter,
+    /// Who comes with the noble to a town or city.
+    Household,
 }
 
 impl VisitorKind {
@@ -106,6 +108,7 @@ impl VisitorKind {
             VisitorKind::Scholar => "scholar",
             VisitorKind::Mercenary => "mercenary",
             VisitorKind::MonsterHunter => "monster hunter",
+            VisitorKind::Household => "attendant",
         }
     }
 
@@ -115,6 +118,7 @@ impl VisitorKind {
             VisitorKind::Scholar => "scholars",
             VisitorKind::Mercenary => "mercenaries",
             VisitorKind::MonsterHunter => "monster hunters",
+            VisitorKind::Household => "attendants",
         }
     }
 }

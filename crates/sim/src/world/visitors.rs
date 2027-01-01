@@ -156,6 +156,12 @@ impl World {
     /// The guests are let in. A scholar tells the colony the history of
     /// their home realm.
     pub(super) fn begin_stay(&mut self, party: Party, kind: VisitorKind, at: Pos) {
+        // The noble's household takes other guests' place.
+        if kind == VisitorKind::Household
+            && let Some(guests) = self.stay.take_if(|s| s.kind != kind)
+        {
+            self.send_home(guests.party);
+        }
         if self.stay.is_some() {
             self.send_home(party);
             return;
@@ -431,7 +437,9 @@ impl World {
             self.guests_visit_halls(&stay.party.members, stay.party.id);
         }
         let roll = hash(self.tick ^ JOIN_SALT, 42, i64::from(stay.party.id), 0);
-        let ask = roll.is_multiple_of(u64::from(JOIN_ONE_IN)) && !self.under_raid();
+        let ask = roll.is_multiple_of(u64::from(JOIN_ONE_IN))
+            && stay.kind != VisitorKind::Household
+            && !self.under_raid();
         if ask && !stay.party.members.is_empty() {
             let i = (roll / u64::from(JOIN_ONE_IN)) as usize % stay.party.members.len();
             let who = stay.party.members.remove(i);

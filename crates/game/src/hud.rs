@@ -1492,6 +1492,7 @@ fn party_lines(world: &World) -> Vec<String> {
                         sim::VisitorKind::Scholar => "Scholars",
                         sim::VisitorKind::Mercenary => "Mercenaries",
                         sim::VisitorKind::MonsterHunter => "Monster hunters",
+                        sim::VisitorKind::Household => "Attendants",
                     },
                     if p.homeward {
                         format!("going home to {town}")

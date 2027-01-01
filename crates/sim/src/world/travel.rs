@@ -9,7 +9,7 @@ use super::World;
 use super::raid::RAID_WARNING_DAYS;
 use crate::{
     Allegiance, Event, Home, Party, PersonId, Pos, Purpose, Rng, SettlementId, SettlementKind,
-    Shelter, TOWN_ROOM,
+    Shelter, TOWN_ROOM, VisitorKind,
 };
 
 const MIGRANT_SALT: u64 = 0x510e_527f_ade6_82d1;
@@ -306,6 +306,10 @@ impl World {
                 }
             }
             Purpose::Migrants => self.wait_at_edge(party, at),
+            // The noble's household is not asked in.
+            Purpose::Visitor(VisitorKind::Household) => {
+                self.begin_stay(party, VisitorKind::Household, at);
+            }
             Purpose::Visitor(_) => self.raise_petition(party, at),
             Purpose::Noble => self.noble_arrives(&party, at),
             _ => self.welcome_party(&party, at),
