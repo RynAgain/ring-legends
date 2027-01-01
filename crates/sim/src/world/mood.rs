@@ -613,7 +613,8 @@ impl World {
         }
     }
 
-    /// The citizen smashes the nearest piece of furniture in reach.
+    /// The citizen smashes the nearest piece of furniture in reach, which
+    /// leaves the order to build it again.
     fn tantrum(&mut self, cid: CitizenId, now: u64) {
         self.abandon(cid);
         let c = self.citizens.get_mut(cid).expect("live");
@@ -632,8 +633,9 @@ impl World {
             })
             .min_by_key(|(p, _)| ((p.x - at.x).abs() + (p.y - at.y).abs(), **p))
             .map(|(&p, &f)| (p, f));
-        if let Some((p, _)) = target {
+        if let Some((p, f)) = target {
             self.drop_furniture(p);
+            self.add_site(p, super::Piece::Furniture(f));
         } else {
             self.strike_nearest(cid);
         }
@@ -739,7 +741,7 @@ impl World {
 mod tests {
     use super::super::testkit::{self, Z};
     use super::*;
-    use crate::Mind;
+    use crate::{ItemKind, Mind, material};
 
     const ALL: [ThoughtKind; 19] = [
         ThoughtKind::AteFavorite,
@@ -1442,6 +1444,37 @@ mod tests {
         assert!(w.furniture.contains_key(&Pos::new(11, 8, Z)));
         assert!(w.furniture.contains_key(&Pos::new(12, 8, Z)));
         assert!(!w.furniture.contains_key(&Pos::new(13, 8, Z)));
+    }
+
+    #[test]
+    fn a_smashed_piece_is_ordered_again_and_goes_back_up() {
+        let at = Pos::new(13, 8, Z);
+        for (piece, kit) in [
+            (Furniture::Chair, Some(ItemKind::Chair)),
+            (Furniture::Bookcase, None),
+        ] {
+            let mut w = testkit::hall();
+            let id = feeler(&mut w, 10, 8, Mind::plain());
+            w.furniture.insert(at, piece);
+            if let Some(kind) = kit {
+                let item = w.make_item(at, kind, material::WOOD, 0, None);
+                w.lift_item(item);
+                w.placed.insert(at, item);
+            }
+            w.add_goods(Pos::new(8, 8, Z), material::WOOD, 20);
+            w.tantrum(id, 100);
+            assert!(!w.furniture.contains_key(&at), "{piece:?}");
+            assert_eq!(w.sites[&at].piece, crate::world::Piece::Furniture(piece));
+            for _ in 0..2000 {
+                if w.furniture.contains_key(&at) {
+                    break;
+                }
+                w.step();
+            }
+            assert_eq!(w.furniture.get(&at), Some(&piece));
+            assert!(w.sites.is_empty());
+            assert_eq!(w.placed.contains_key(&at), kit.is_some());
+        }
     }
 
     #[test]
