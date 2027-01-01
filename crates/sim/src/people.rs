@@ -530,7 +530,7 @@ impl Person {
         self.mother.is_none() && self.father.is_some()
     }
 
-    fn parents(&self) -> impl Iterator<Item = PersonId> {
+    pub(crate) fn parents(&self) -> impl Iterator<Item = PersonId> {
         self.mother.into_iter().chain(self.father)
     }
 }

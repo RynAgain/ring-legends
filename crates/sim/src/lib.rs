@@ -13,6 +13,7 @@ mod faith;
 pub mod fortplan;
 mod ground;
 mod history;
+mod inherit;
 mod known;
 mod lesser;
 mod ley;
