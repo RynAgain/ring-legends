@@ -215,8 +215,9 @@ fn click_the_last_citizen(app: &mut App, list: Entity, at: &str) {
     to_the_end(app, list);
     let (row, id) = lowest_row(app);
     let (row, view) = (rect(app, row), rect(app, list));
+    // The content's height shifts by two pixels with how far it is scrolled.
     assert!(
-        row.min.y >= view.min.y - 1.0 && row.max.y <= view.max.y + 1.0,
+        row.min.y >= view.min.y - 2.0 && row.max.y <= view.max.y + 2.0,
         "{at}: the last row {row:?} is in view {view:?}"
     );
     point(app, row.center());

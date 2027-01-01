@@ -5251,15 +5251,15 @@ mod tests {
         click_action(&mut sim, &mut view, open);
         let listed = texts(&drawn_rows(&sim, &view));
         assert!(listed.contains(&"Any (chosen)".to_string()), "{listed:?}");
-        assert!(listed.contains(&"oak 12".to_string()), "{listed:?}");
+        assert!(listed.contains(&"oak wood 12".to_string()), "{listed:?}");
         click_action(
             &mut sim,
             &mut view,
             Action::Shop(at, ShopEdit::Kind(0, Some(OAK))),
         );
         let rows = drawn_rows(&sim, &view);
-        assert_eq!(&chair(&rows)[1..], ["Keep", "oak"]);
-        assert!(!texts(&rows).contains(&"oak 12".to_string()), "closed");
+        assert_eq!(&chair(&rows)[1..], ["Keep", "oak wood"]);
+        assert!(!texts(&rows).contains(&"oak wood 12".to_string()), "closed");
         let add = rows
             .iter()
             .find(|r| r.len() > 1 && r[0].1.starts_with("1 wood chair <- "))
@@ -5273,27 +5273,23 @@ mod tests {
         assert!(
             lines
                 .iter()
-                .any(|l| l.starts_with("1. 1 wood chair, oak 0/1")),
+                .any(|l| l.starts_with("1. 1 wood chair, oak wood 0/1")),
             "{lines:?}"
         );
         assert!(
-            lines.iter().any(|l| l.contains("chair, oak: have ")),
+            lines.iter().any(|l| l.contains("chair, oak wood: have ")),
             "{lines:?}"
         );
-        // Another recipe of the bench still says any, and one not in stock
-        // stays listed while chosen.
-        click_action(
-            &mut sim,
-            &mut view,
-            Action::Shop(at, ShopEdit::Kind(1, Some(PINE))),
-        );
+        // A kind chosen for another recipe stays listed when none is left.
+        let pine = Action::Shop(at, ShopEdit::Kind(1, Some(PINE)));
+        dispatch(&mut view, &mut sim, pine);
         click_action(&mut sim, &mut view, Action::Shop(at, ShopEdit::KindList(1)));
         let listed = texts(&drawn_rows(&sim, &view));
         assert!(
-            listed.contains(&"pine 0 (chosen)".to_string()),
+            listed.contains(&"pine wood 0 (chosen)".to_string()),
             "{listed:?}"
         );
-        assert_eq!(chair(&drawn_rows(&sim, &view))[2], "oak");
+        assert_eq!(chair(&drawn_rows(&sim, &view))[2], "oak wood");
     }
 
     #[test]
