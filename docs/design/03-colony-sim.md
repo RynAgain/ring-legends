@@ -49,6 +49,19 @@ Status: in. `World::lost`, `Event::ColonyLost` at the last death and `Command::S
 - A citizen who is in a fine room that is not their own bedroom, or passes fine statues or engravings outside one, is glad of it: 1 mood for a day, 2 in a grand or splendid place. Each citizen looks on one day in 3. It never pushes another thought out, and a jail or a pasture gives none.
 - The auto fort makes no statues.
 
+## Chests, wardrobes and own things
+
+- Chests and wardrobes are made of wood at the carpenter, of stone at the stonecutter and of metal at the forge, and set up from the Build menu. Each counts in the value of its room as a table does. Neither is a store: no hauler puts goods in one.
+- Those who sleep in a bedroom each have a chest and a wardrobe of their own in it, the owner first, in the order the pieces stand. With fewer pieces than sleepers some share one.
+- With a wardrobe, spare clothes hang there: a citizen changes on waking at home. One kept from home changes from the spares before the clothes are tattered. Without a wardrobe the spares stay in the pack.
+- A citizen owns at most 3 small things (`MOST_THINGS`, `World.belongings`): bone carvings, beast carvings and coins. A settler or newcomer brings one: a coin of their realm one time in 4, else a carving. It lies in their chest, or stays on them without one.
+- Someone with a chest takes one more about once a season, on waking: the finest kind in the stores they have none of yet. At least 3 carvings or 20 coins stay. Nothing reserved, in a vault, on a trade table, under an export ban, or that a bench has orders for or keeps a stock of is taken, and nothing at all while a demand for goods is open.
+- Own things are listed by person and are no goods on a tile, so no count, hauler, trader or auto fort sees them. Taking down a chest, or giving the room to someone else, loses and doubles nothing.
+- Mood: waking beside one's own things +1 for 2 days, a new thing +2 for 2 days, a thing stolen or its chest burnt or smashed -3 for 4 days. Three things are no gladder than one.
+- On a death the things go to the partner, then the children from the eldest, then parents, siblings and grandchildren, each up to 3. What is left lies for the stores. An exile takes everything along.
+- A raiding thief can take one thing from a chest. Citizens do not steal from each other.
+- The auto fort makes no chests or wardrobes.
+
 ## Bones
 
 - The butcher gives a bone with each carcass (`BUTCHER_BONES`). A big animal leaves more carcasses, so it gives more: a burrowhop 1, a fernstag 3, a tuskhog 4, a gloomback 8.
@@ -110,7 +123,7 @@ Every store has a **filter** (category, material, quality, condition) and a **pr
 ### Boxes and barrels (#221)
 
 - A floor tile holds 40 units of one good, or 4 items. With a box or barrel on it, it holds 120 units of one good, or 12 items, not both. `tile_holds` in `world/stores.rs` is the one place that says how much.
-- A box takes dry goods and items. Big pieces (chair, table, bed, stool, ladder, barrel, coffin, statue, ballista bolt, another box) go in nothing. A barrel takes food, seed and drink, and is the same barrel a brewery fills.
+- A box takes dry goods and items. Big pieces (chair, table, bed, stool, ladder, barrel, coffin, statue, chest, wardrobe, ballista bolt, another box) go in nothing. A barrel takes food, seed and drink, and is the same barrel a brewery fills.
 - A box is 2 wood at the carpenter or 2 metal at the forge. Barrels are wood.
 - Each store (stockpile tiles that touch) says how many boxes and how many barrels it wants, none at first. Haulers bring empty ones and fill those tiles first.
 - While a brewery has orders and no empty barrel lies free, none is taken to a store, and an empty one standing in a store goes back to it.
@@ -139,7 +152,7 @@ One screen lists every good the settlement has, where it is, how much is reserve
 - **Coins (#220).** The forge strikes one bar of copper, silver, gold or syluvel into one unit of coins, worth twice the bar (`sim::COIN_PERCENT`). Coins are goods like any other, 40 to a tile (120 in a box), so a tile of silver coins is worth 1,600 and a tile of silver bars 800. They are concentrated value, not money: nothing has a price in coins, nobody is paid, and a caravan takes them by value like all goods. Each pile says who struck it: the fort's name and the year, or the town's name. Coins of another year or town lie on their own tile. Haulers take coins to a vault first, also coins that lie in other stores, and to any store when there is no vault or it is full. Thieves take them from open stores, never from a vault. The auto fort strikes none.
 - **Cut gems (#218).** A jeweler's workshop, built from 3 wood and 1 rough stone, cuts one rough gem into one cut gem. The cutter's skill sets how well: cut, fine cut or flawless, worth 1.5, 2 or 3 times the rough gem (`sim::CUT_PERCENT`), by the same roll that gives a made thing its quality. The work is the Crafting labor, like all other bench work with small tools. An order takes any gem or one named kind. Each gem and each cut lies on its own tile. The auto fort builds no jeweler and cuts nothing by itself.
 - **Plain jewellery (#218).** The jeweler makes rings (1 bar), amulets (2) and crowns (3) of silver, gold or syluvel. They hold no magic and no charge, and are not worn in a magic ring's place (see 05). Each bar made to jewellery is worth two and a half bars at plain quality and twelve and a half at masterwork. Once a day each citizen past infancy puts on at most one free piece: one ring and one amulet each, and a crown only for the noble or the ruler who lives here. Those with the least go first, and what lies in a vault stays there. Each piece worn lifts their mood by 1. The citizen card's Gear tab wears and takes off pieces by hand. A dead wearer's pieces lie where they fell.
-- **Gems set in things (#218).** The jeweler sets one cut gem in a finished ring, amulet, crown, chair, table, bed, coffin, sword, war hammer, spear, shield, helm or statue that lies free. The crafter brings the thing to the bench as a brewer brings a barrel. The gem adds one and a half times its own worth (`sim::SET_PERCENT`), its name ends the name of the thing ("plain wood chair set with a fine cut ruby"), and it shows in the picture. A thing holds one gem, and it stays for good, also through a wearer's hands. Magic things and artifacts take none. A piece with a gem adds 2 to the value of the room it stands in, and worn jewellery with a gem lifts the mood by 2, up to 3 in all. One more kind is one more line in the jeweler's recipes and a spot for the gem in its picture.
+- **Gems set in things (#218).** The jeweler sets one cut gem in a finished ring, amulet, crown, chair, table, bed, coffin, chest, wardrobe, sword, war hammer, spear, shield, helm or statue that lies free. The crafter brings the thing to the bench as a brewer brings a barrel. The gem adds one and a half times its own worth (`sim::SET_PERCENT`), its name ends the name of the thing ("plain wood chair set with a fine cut ruby"), and it shows in the picture. A thing holds one gem, and it stays for good, also through a wearer's hands. Magic things and artifacts take none. A piece with a gem adds 2 to the value of the room it stands in, and worn jewellery with a gem lifts the mood by 2, up to 3 in all. One more kind is one more line in the jeweler's recipes and a spot for the gem in its picture.
 
 ### Wood
 
