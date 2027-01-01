@@ -1416,6 +1416,7 @@ impl World {
         match piece {
             Piece::Furniture(furniture) => {
                 self.furniture.insert(pos, furniture);
+                self.free_bin(pos);
                 self.add_workshop(pos, furniture);
                 self.add_bin(pos, furniture);
                 self.add_engine(pos, furniture);

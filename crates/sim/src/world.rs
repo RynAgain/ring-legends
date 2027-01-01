@@ -35,6 +35,7 @@ mod digorder;
 mod diplomacy;
 mod director;
 pub use debug::{DebugAction, DebugEvent};
+pub use stores::{BOXED_GOODS, BOXED_ITEMS, StoreBin, Stored, tile_holds};
 mod election;
 mod engines;
 mod engrave;
@@ -102,6 +103,9 @@ mod squads;
 mod stamp_plan;
 pub use stamp_plan::{FLOOD_WARNING, NEAR_MAGMA, StampPlan, StepCounts};
 mod stamps;
+mod stores;
+#[cfg(test)]
+mod stores_tests;
 mod tavern;
 #[cfg(test)]
 mod testkit;
@@ -954,6 +958,10 @@ pub struct World {
     capital_of: Option<crate::FactionId>,
     /// The fort's name and who struck which coins; see [`coins`].
     coinage: coins::Coinage,
+    /// The stockpile tiles told to hold a box or barrel; see [`stores`].
+    store_wants: BTreeMap<Pos, StoreBin>,
+    /// The boxes and barrels standing on them.
+    store_bins: BTreeMap<Pos, ItemId>,
 }
 
 impl World {
@@ -1020,6 +1028,8 @@ impl World {
             remains: BTreeMap::new(),
             capital_of: None,
             coinage: Default::default(),
+            store_wants: BTreeMap::new(),
+            store_bins: BTreeMap::new(),
             housing: Housing::default(),
             roles: roles::starter_roles(),
             next_role: roles::starter_roles().len() as RoleId,
@@ -1421,6 +1431,7 @@ impl World {
             Command::TradeAccept => self.trade_accept(),
             Command::RefuseDemand => self.refuse_demand(),
             Command::RefusePostDemand { post } => self.refuse_post_demand(post),
+            Command::SetStoreBins { at, bin, count } => self.set_store_bins(at, bin, count),
             Command::AllowBans { on } => self.set_allow_bans(on),
             Command::SetDifficulty { difficulty } => self.set_difficulty(difficulty),
             Command::SetSiegeDig { mode } => self.set_siege_dig(mode),
@@ -1879,6 +1890,7 @@ impl World {
             self.labor_round = level;
             self.assign_jobs();
             self.assign_burials();
+            self.assign_bins();
             self.assign_hauls();
             self.assign_carries();
             self.assign_builds();
@@ -3077,6 +3089,14 @@ impl World {
             h.write(fingerprint(r));
         }
         self.coinage.hash_into(&mut h);
+        for (&p, &bin) in &self.store_wants {
+            h.pos(p);
+            h.write(bin as u64);
+        }
+        for (&p, &item) in &self.store_bins {
+            h.pos(p);
+            h.write(u64::from(item.index()));
+        }
         h.write(self.rank as u64);
         if let Some(realm) = self.capital_of {
             h.write(u64::from(realm));

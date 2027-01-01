@@ -1075,6 +1075,12 @@ pub enum Command {
     },
     /// An action of the Debug panel. It marks the fort's save.
     Debug(crate::DebugAction),
+    /// How many boxes or barrels the store joined to `at` holds.
+    SetStoreBins {
+        at: Pos,
+        bin: crate::StoreBin,
+        count: u16,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -1692,6 +1698,14 @@ mod tests {
                     post: crate::Post::Leader,
                 },
                 156,
+            ),
+            (
+                Command::SetStoreBins {
+                    at: Pos::default(),
+                    bin: crate::StoreBin::Barrel,
+                    count: 2,
+                },
+                158,
             ),
         ] {
             let bytes = postcard::to_extend(&command, Vec::new()).unwrap();

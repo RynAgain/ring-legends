@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::stores::{Stored, room, tile_holds};
 use super::{CitizenId, World};
 use crate::book::Drift;
 use crate::skills::shift_roll;
@@ -73,13 +74,15 @@ pub enum ItemKind {
     Amulet,
     /// A war hammer, which crushes.
     Hammer,
-    /// Holds one of the dead in a tomb. Saves keep a kind's place in this
-    /// list: a new one goes last.
+    /// Holds one of the dead in a tomb.
     Coffin,
+    /// Lets a stockpile tile hold more; see [`super::stores`]. Saves keep a
+    /// kind's place in this list: a new one goes last.
+    Box,
 }
 
 impl ItemKind {
-    pub const ALL: [ItemKind; 28] = [
+    pub const ALL: [ItemKind; 29] = [
         ItemKind::Chair,
         ItemKind::Table,
         ItemKind::Bed,
@@ -108,6 +111,7 @@ impl ItemKind {
         ItemKind::Amulet,
         ItemKind::Hammer,
         ItemKind::Coffin,
+        ItemKind::Box,
     ];
 
     pub fn name(self) -> &'static str {
@@ -140,6 +144,7 @@ impl ItemKind {
             ItemKind::Amulet => "amulet",
             ItemKind::Hammer => "war hammer",
             ItemKind::Coffin => "coffin",
+            ItemKind::Box => "box",
         }
     }
 
@@ -254,13 +259,15 @@ impl World {
         &self.placed
     }
 
-    /// Items set up as furniture, brought to a site or held by a brewery.
+    /// Items set up as furniture, brought to a site, held by a brewery or
+    /// standing in a store.
     pub(super) fn items_in_use(&self) -> BTreeSet<ItemId> {
         self.placed
             .values()
             .copied()
             .chain(self.sites.values().filter_map(|s| s.item))
             .chain(self.workshops.values().filter_map(|w| w.barrel))
+            .chain(self.store_bins.values().copied())
             .chain(self.the_one.item)
             .collect()
     }
@@ -371,17 +378,13 @@ impl World {
         item
     }
 
-    pub(super) fn item_room(&self, p: Pos) -> bool {
-        has_room(&self.item_at, &self.items_bound, p)
-    }
-
     /// Lays an item on `p`, or on the nearest tile that takes it when `p`
     /// is a full stockpile tile or cannot be stood on.
     pub(super) fn place_item(&mut self, item: ItemId, p: Pos) {
         let (map, stockpile) = (&self.map, &self.stockpile);
-        let (item_at, bound) = (&self.item_at, &self.items_bound);
-        let fits =
-            |q: Pos| map.walkable(q) && (!stockpile.contains(&q) || has_room(item_at, bound, q));
+        let room = room!(self);
+        let kind = self.items.get(item).expect("live").kind;
+        let fits = |q: Pos| map.walkable(q) && (!stockpile.contains(&q) || room.items(q, kind) > 0);
         // A bookcase takes its books whatever else the tile is.
         let shelved = self.items.get(item).expect("live").book.is_some()
             && self
@@ -529,14 +532,7 @@ impl World {
         if no_shelf && self.stockpile.is_empty() {
             return;
         }
-        let mut room = vec![false; self.reach.labels()];
-        for &p in &self.stockpile {
-            if self.item_room(p)
-                && let Some(r) = self.reach.region(&self.map, p)
-            {
-                room[r as usize] = true;
-            }
-        }
+        let mut space = self.item_space();
         let mut shelf_room = [0, 1].map(|tier: usize| {
             let mut room = vec![false; self.reach.labels()];
             for &p in shelves[tier].keys() {
@@ -599,30 +595,31 @@ impl World {
             let to = if let Some((_, to)) = shelved {
                 to
             } else {
-                if !stock || !room[r] {
+                let kind = self.items.get(item).expect("live").kind;
+                if !stock {
                     continue;
                 }
                 let only: Option<BTreeSet<Pos>> = self.gives_to(from).cloned();
-                if let Some(only) = &only
-                    && !only.iter().any(|&q| {
-                        self.item_room(q) && self.reach.region(&self.map, q) == Some(region)
-                    })
-                {
+                let left = room!(self);
+                let best = match &only {
+                    Some(only) => only
+                        .iter()
+                        .filter(|&&q| self.reach.region(&self.map, q) == Some(region))
+                        .filter_map(|&q| left.rank(q, kind))
+                        .min(),
+                    None => space.best(region, kind),
+                };
+                let Some(best) = best else {
                     continue;
-                }
+                };
                 let mut path = std::mem::take(&mut self.scratch_path);
-                let (stockpile, item_at, bound) =
-                    (&self.stockpile, &self.item_at, &self.items_bound);
-                let found = self.search.best(&self.map, from, &mut path, 0, |q| {
+                let stockpile = &self.stockpile;
+                let found = self.search.best(&self.map, from, &mut path, best, |q| {
                     let linked = only.as_ref().is_none_or(|o| o.contains(&q));
-                    (linked && stockpile.contains(&q) && has_room(item_at, bound, q))
-                        .then_some((0, ()))
+                    (linked && stockpile.contains(&q)).then(|| Some((left.rank(q, kind)?, ())))?
                 });
                 self.scratch_path = path;
                 let Some((to, _)) = found else {
-                    if only.is_none() {
-                        room[r] = false;
-                    }
                     continue;
                 };
                 to
@@ -631,15 +628,7 @@ impl World {
                 continue;
             };
             trips += 1;
-            *self.items_bound.entry(to).or_default() += 1;
-            self.items.get_mut(item).expect("live").carrier = Some(cid);
-            let citizen = self.citizens.get_mut(cid).expect("live");
-            citizen.path = path;
-            citizen.carry = Some(Carry {
-                item,
-                to,
-                carrying: false,
-            });
+            self.begin_carry(cid, path, item, to);
             if let Some((rank, to)) = shelved {
                 let left = shelves[rank].get_mut(&to).expect("open");
                 *left -= 1;
@@ -649,11 +638,8 @@ impl World {
                         .keys()
                         .any(|&q| self.reach.region(&self.map, q) == Some(region));
                 }
-            } else if !self.item_room(to) {
-                room[r] = self
-                    .stockpile
-                    .iter()
-                    .any(|&q| self.item_room(q) && self.reach.region(&self.map, q) == Some(region));
+            } else {
+                self.item_sent(&mut space, to, region);
             }
             if waiting.is_empty() || trips == CARRY_TRIPS_PER_PASS {
                 break;
@@ -693,7 +679,9 @@ impl World {
                 self.items_bound.remove(&at);
             }
             self.citizens.get_mut(cid).expect("live").carry = None;
-            self.place_item(carry.item, at);
+            if !self.stand_bin(carry.item, at) {
+                self.place_item(carry.item, at);
+            }
             self.events.push(Event::ItemStored {
                 item: carry.item,
                 at,
@@ -722,9 +710,18 @@ impl World {
             }
         }
         let mut bound: BTreeMap<Pos, usize> = BTreeMap::new();
+        // A box or barrel may be on its way to stand on a full tile.
+        let mut bins: BTreeMap<Pos, usize> = BTreeMap::new();
         for (cid, c) in self.citizens.iter() {
             if let Some(k) = c.carry {
                 *bound.entry(k.to).or_default() += 1;
+                if self
+                    .items
+                    .get(k.item)
+                    .is_some_and(|i| matches!(i.kind, ItemKind::Box | ItemKind::Barrel))
+                {
+                    *bins.entry(k.to).or_default() += 1;
+                }
                 let shelf = self
                     .furniture
                     .get(&k.to)
@@ -797,6 +794,12 @@ impl World {
             }
         }
         used.extend(held);
+        self.stores_consistent()?;
+        for (&p, &i) in &self.store_bins {
+            if used.insert(i, p).is_some() {
+                return Err(p);
+            }
+        }
         if let (Some(item), Some(cid)) = (self.the_one.item, self.the_one.wearer) {
             let Some(c) = self.citizens.get(cid) else {
                 return Err(Pos::default());
@@ -850,7 +853,11 @@ impl World {
                 .furniture
                 .get(&p)
                 .is_some_and(|f| f.book_capacity() > 0);
-            if !shelf && self.items_at(p).len() + n > ITEMS_PER_TILE {
+            let here = self.items_at(p);
+            let n = n - bins.get(&p).copied().unwrap_or(0);
+            let kind = here.first().and_then(|&i| self.items.get(i));
+            let what = Stored::Item(kind.map_or(ItemKind::Ring, |i| i.kind));
+            if !shelf && n > 0 && here.len() + n > tile_holds(self.store_bin(p), what) {
                 return Err(p);
             }
         }
@@ -868,14 +875,6 @@ pub(super) fn full_barrel_in(
         let item = items.get(i).expect("listed items are live");
         item.brew > 0 && item.carrier.is_none()
     })
-}
-
-pub(super) fn has_room(
-    item_at: &BTreeMap<Pos, Vec<ItemId>>,
-    bound: &BTreeMap<Pos, usize>,
-    p: Pos,
-) -> bool {
-    item_at.get(&p).map_or(0, Vec::len) + bound.get(&p).copied().unwrap_or(0) < ITEMS_PER_TILE
 }
 
 impl World {

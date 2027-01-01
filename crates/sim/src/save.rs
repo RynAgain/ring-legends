@@ -16,7 +16,8 @@ pub(crate) const MAGIC: &[u8; 4] = b"RLSV";
 /// 91: the realm whose capital the colony is.
 /// 92: the fort's name and who struck which coins, last in the world.
 /// 93: bones, no change of shape: an older game has no name for them.
-pub const SAVE_VERSION: u32 = 93;
+/// 94: boxes and barrels in the stores.
+pub const SAVE_VERSION: u32 = 94;
 /// The oldest save still read; its labor experience counts on the old
 /// curve.
 pub(crate) const OLD_CURVE_VERSION: u32 = 74;
@@ -50,6 +51,8 @@ const REMAINS_VERSION: u32 = 90;
 const RULER_VERSION: u32 = 91;
 /// The first version that saves the fort's name and its coins' stamps.
 const COINS_VERSION: u32 = 92;
+/// The first version that saves the boxes and barrels in the stores.
+const STORES_VERSION: u32 = 94;
 pub(crate) const HEADER: usize = MAGIC.len() + 4;
 const ATLAS_MAGIC: &[u8; 4] = b"RLWD";
 pub const ATLAS_VERSION: u32 = 25;
@@ -103,6 +106,12 @@ impl World {
     pub(crate) fn save_bytes_as(&self, version: u32) -> Vec<u8> {
         let mut bytes = self.save_bytes();
         bytes[MAGIC.len()..HEADER].copy_from_slice(&version.to_le_bytes());
+        if version < STORES_VERSION {
+            let mark = bytes.pop();
+            assert_eq!(bytes.pop(), Some(0), "no store has a box");
+            assert_eq!(bytes.pop(), Some(0), "no store wants a box");
+            bytes.extend(mark);
+        }
         if version < COINS_VERSION {
             let mark = bytes.pop().expect("the debug mark");
             assert_eq!(bytes.pop(), Some(0), "no coins were struck");
@@ -228,6 +237,10 @@ impl World {
         }
         if version < COINS_VERSION {
             // A fort without a name, no stamps.
+            body.to_mut().extend_from_slice(&[0, 0]);
+        }
+        if version < STORES_VERSION {
+            // No store wants or has a box or barrel.
             body.to_mut().extend_from_slice(&[0, 0]);
         }
         let (mut world, rest): (World, _) =

@@ -12,7 +12,7 @@
 
 use std::collections::BTreeSet;
 
-use super::haul::STOCKPILE_CAPACITY;
+use super::stores::room;
 use super::{CitizenId, Furniture, Haul, Store, World, Zone, ZoneKind, material};
 use crate::{Area, MaterialId, Pos};
 
@@ -26,11 +26,18 @@ const LINE_REACH: usize = 64;
 pub const BELT_SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
 /// Goods a warehouse can be set to take.
-pub const WAREHOUSE_FILTERS: [MaterialId; 19] = [
+pub const WAREHOUSE_FILTERS: [MaterialId; 26] = [
     material::STONE,
     material::ORE,
     material::BLOCK,
     material::METAL,
+    material::SILVER,
+    material::GOLD,
+    material::SYLUVEL,
+    material::COPPER_COINS,
+    material::SILVER_COINS,
+    material::GOLD_COINS,
+    material::SYLUVEL_COINS,
     material::WOOD,
     material::PLANKS,
     material::FOOD,
@@ -195,14 +202,11 @@ impl World {
             {
                 return Err("Warehouse takes other goods");
             }
-            let room = match self.piles.get(&to) {
-                Some(pile) if !pile.accepts(material) => {
-                    return Err("Stockpile holds other goods");
-                }
-                Some(pile) => STOCKPILE_CAPACITY.saturating_sub(pile.amount + pile.incoming),
-                None => STOCKPILE_CAPACITY,
-            };
-            return match room.min(amount) {
+            let room = room!(self);
+            if !room.takes(to, material) {
+                return Err("Stockpile holds other goods");
+            }
+            return match room.goods(to, material).min(amount) {
                 0 => Err("Stockpile is full"),
                 n => Ok(n),
             };

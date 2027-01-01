@@ -293,6 +293,7 @@ const CARPENTER: &[Recipe] = &[
     Recipe::item(material::BEAST_BONE, 1, 80, ItemKind::Helm),
     Recipe::item(material::BEAST_BONE, 3, 120, ItemKind::Mail),
     Recipe::item(material::BEAST_BONE, 2, 100, ItemKind::Greaves),
+    Recipe::item(material::WOOD, 2, 70, ItemKind::Box),
 ];
 /// The metals a forge order can name, besides any metal.
 const METALS: [MaterialId; 5] = [
@@ -320,15 +321,15 @@ const fn with_metals(list: &[Recipe]) -> usize {
 }
 
 /// [`FORGE_BASE`], then each of its metal recipes again for each of
-/// [`METALS`], then [`FORGE_LATER`], [`FORGE_LAST`] and [`FORGE_COINS`] the same way. Saves keep a recipe's
-/// place in this list: a new forge recipe or metal goes after all that are
-/// here.
+/// [`METALS`], then [`FORGE_LATER`], [`FORGE_LAST`], [`FORGE_COINS`] and
+/// [`FORGE_BOX`] the same way. Saves keep a recipe's place in this list: a
+/// new forge recipe or metal goes after all that are here.
 const fn forge_recipes<const N: usize>() -> [Recipe; N] {
     let mut out = [FORGE_BASE[0]; N];
     let mut at = 0;
     let mut part = 0;
-    while part < 4 {
-        let list = [FORGE_BASE, FORGE_LATER, FORGE_LAST, FORGE_COINS][part];
+    while part < 5 {
+        let list = [FORGE_BASE, FORGE_LATER, FORGE_LAST, FORGE_COINS, FORGE_BOX][part];
         let mut i = 0;
         while i < list.len() {
             out[at] = list[i];
@@ -361,6 +362,7 @@ const FORGE: &[Recipe] = &forge_recipes::<
             + with_metals(FORGE_LATER)
             + with_metals(FORGE_LAST)
             + with_metals(FORGE_COINS)
+            + with_metals(FORGE_BOX)
     },
 >();
 
@@ -381,6 +383,8 @@ const FORGE_COINS: &[Recipe] = &[
     coins(material::GOLD, material::GOLD_COINS),
     coins(material::SYLUVEL, material::SYLUVEL_COINS),
 ];
+
+const FORGE_BOX: &[Recipe] = &[Recipe::item(material::METAL, 2, 100, ItemKind::Box)];
 
 const FORGE_BASE: &[Recipe] = &[
     Recipe::item(material::METAL, 1, 90, ItemKind::Pick),

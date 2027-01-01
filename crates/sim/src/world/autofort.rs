@@ -381,6 +381,7 @@ fn hand_area(command: &Command) -> Option<Area> {
         | Command::QueueMove { at, .. }
         | Command::QueueSetCount { at, .. }
         | Command::QueueClear { at }
+        | Command::SetStoreBins { at, .. }
         | Command::SetWarehouse { at, .. } => Some(Area::single(*at)),
         Command::PlaceStamp { stamp, at, .. } => {
             let (w, h, d) = stamp.size();

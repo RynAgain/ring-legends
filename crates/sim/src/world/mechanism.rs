@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::ItemKind;
 use super::plumb::Gate;
-use super::{BodyPart, CitizenId, STOCKPILE_CAPACITY, World, Wound};
+use super::{BodyPart, CitizenId, World, Wound};
 use crate::{
     Area, Death, Event, MaterialId, PersonId, Piece, Pos, Quality, Shape, Species, Tile, material,
 };
@@ -839,12 +839,8 @@ impl World {
         if patch.is_empty() {
             return false;
         }
-        let held: u32 = patch
-            .iter()
-            .filter_map(|q| self.piles.get(q))
-            .map(|pile| u32::from(pile.amount))
-            .sum();
-        held * 100 >= patch.len() as u32 * u32::from(STOCKPILE_CAPACITY) * SENSOR_FULL
+        let (held, whole) = self.store_fill(&patch);
+        whole > 0 && held * 100 >= whole * SENSOR_FULL
     }
 
     /// Whether a raider or beast is on a tile of the zone holding `p`, or

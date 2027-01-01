@@ -124,6 +124,7 @@ pub(crate) fn item_name(kind: ItemKind) -> &'static str {
         ItemKind::Table => "table",
         ItemKind::Bed => "bed",
         ItemKind::Barrel => "barrel",
+        ItemKind::Box => "box",
         ItemKind::Pick => "pick",
         ItemKind::Axe => "axe",
         ItemKind::Mechanism => "mechanism",

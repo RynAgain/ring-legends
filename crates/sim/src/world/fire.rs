@@ -61,6 +61,14 @@ impl World {
                 .piles
                 .get(&p)
                 .is_some_and(|pile| material::class(pile.material) == material::WOOD)
+            || self.wooden_bin(p)
+    }
+
+    fn wooden_bin(&self, p: Pos) -> bool {
+        self.store_bins
+            .get(&p)
+            .and_then(|&i| self.items.get(i))
+            .is_some_and(|i| material::class(i.material) == material::WOOD)
     }
 
     fn can_burn(&self, p: Pos) -> bool {
@@ -187,6 +195,9 @@ impl World {
                 .is_some_and(|f| *f != Furniture::Well)
             {
                 self.drop_furniture(p);
+            }
+            if self.wooden_bin(p) {
+                self.break_bin(p);
             }
             self.events.push(Event::BurntOut { at: p });
         }

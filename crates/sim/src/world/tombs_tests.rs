@@ -525,21 +525,21 @@ fn a_coffin_is_made_where_beds_are_and_planned_from_the_item() {
         .collect();
     use crate::WorkshopKind::{Carpenter, Forge, Stonecutter, TripHammer};
     assert_eq!(shops, [Stonecutter, Carpenter, Forge, TripHammer]);
-    for shop in [Stonecutter, Carpenter] {
-        // What was added later stands behind it.
-        let of_bone = |r: &crate::Recipe| {
+    let boxes = |r: &crate::Recipe| r.product == crate::Product::Item(ItemKind::Box);
+    for shop in [Stonecutter, Carpenter, Forge] {
+        let list = shop.recipes();
+        let first = list.iter().position(makes).unwrap();
+        let later = list[first..].iter().skip_while(|r| makes(r));
+        let coins = |r: &&crate::Recipe| match r.product {
+            crate::Product::Bulk { material, .. } => crate::material::is_coins(material),
+            _ => false,
+        };
+        let of_bone = |r: &&crate::Recipe| {
             let class = crate::material::class(r.input);
             [crate::material::BONE, crate::material::BEAST_BONE].contains(&class)
         };
-        let saved: Vec<_> = shop.recipes().iter().filter(|r| !of_bone(r)).collect();
-        let (last, old) = saved.split_last().unwrap();
-        assert!(
-            makes(last) && !old.iter().any(|r| makes(r)),
-            "after all saved ones"
-        );
+        let later = later.skip_while(coins).skip_while(of_bone);
+        assert!(later.clone().all(boxes), "after all saved ones");
+        assert_eq!(later.count() > 0, shop != Stonecutter);
     }
-    let forge = Forge.recipes();
-    let first = forge.iter().position(makes).unwrap();
-    let last = forge.iter().rposition(makes).unwrap();
-    assert!(forge[first..=last].iter().all(makes), "one block");
 }

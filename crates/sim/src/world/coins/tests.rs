@@ -1,8 +1,8 @@
 use super::super::testkit::{self, Z};
 use super::*;
 use crate::{
-    Area, Command, Event, Furniture, Party, Pos, Post, Product, Purpose, TradeSide, WorkshopKind,
-    ZoneKind,
+    Area, Command, Event, Furniture, ItemKind, Party, Pos, Post, Product, Purpose, TradeSide,
+    WorkshopKind, ZoneKind,
 };
 
 const COINS: [(MaterialId, MaterialId); 4] = [
@@ -97,12 +97,13 @@ fn an_order_waits_for_its_own_metal() {
 }
 
 #[test]
-fn the_coin_recipes_stand_behind_all_others() {
+fn the_coin_recipes_stand_behind_all_but_the_boxes() {
     let recipes = WorkshopKind::Forge.recipes();
-    let last: Vec<Product> = recipes[recipes.len() - 4..]
-        .iter()
-        .map(|r| r.product)
-        .collect();
+    let mut last: Vec<Product> = recipes.iter().map(|r| r.product).collect();
+    while last.last() == Some(&Product::Item(ItemKind::Box)) {
+        last.pop();
+    }
+    let last = last.split_off(last.len() - 4);
     let want = COINS.map(|(_, material)| Product::Bulk { material, makes: 1 });
     assert_eq!(last, want);
     for (_, coins) in COINS {

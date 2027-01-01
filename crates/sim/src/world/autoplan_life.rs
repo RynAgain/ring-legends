@@ -404,12 +404,10 @@ fn is_barrel(r: &Recipe) -> bool {
     r.product == Product::Item(ItemKind::Barrel)
 }
 
-/// Barrels for the drink the breweries are meant to keep, ordered at a
-/// carpenter once a brewery has none to fill. Barrels already made, full
-/// or not, and those on order count, so the fort is not filled with them.
-pub(super) fn plan_barrels(world: &World, drink: &StockRow, out: &mut Vec<Proposal>) {
-    // Drink is one stock, so the keep lines of two breweries do not add
-    // up; each order in a queue takes a barrel of its own.
+/// Barrels the breweries' keep lines and orders ask for, and whether one
+/// of them has none to fill. Drink is one stock, so the keep lines of two
+/// breweries do not add up; each order in a queue takes a barrel of its own.
+pub(super) fn barrels_for_drink(world: &World) -> (u32, bool) {
     let (mut kept, mut queued, mut waiting) = (0, 0, false);
     for (&at, w) in &world.workshops {
         if w.kind != WorkshopKind::Brewery {
@@ -426,14 +424,18 @@ pub(super) fn plan_barrels(world: &World, drink: &StockRow, out: &mut Vec<Propos
         queued += orders;
         waiting |= keeps + orders > 0 && world.bench_stock(at).no_barrel;
     }
+    (kept + queued, waiting)
+}
+
+/// Barrels for the drink the breweries are meant to keep, ordered at a
+/// carpenter once a brewery has none to fill. Barrels already made, full
+/// or not, and those on order count, so the fort is not filled with them.
+pub(super) fn plan_barrels(world: &World, drink: &StockRow, out: &mut Vec<Proposal>) {
+    let (wanted, waiting) = barrels_for_drink(world);
     if !waiting {
         return;
     }
-    let have = world
-        .items
-        .iter()
-        .filter(|(_, i)| i.kind == ItemKind::Barrel)
-        .count() as u32;
+    let have = world.barrels_about();
     let carpenters: Vec<(Pos, &Workshop, u8)> = world
         .workshops
         .iter()
@@ -447,7 +449,7 @@ pub(super) fn plan_barrels(world: &World, drink: &StockRow, out: &mut Vec<Propos
             once + u32::from(w.keep_of(r)).saturating_sub(have)
         })
         .sum();
-    let short = (kept + queued).saturating_sub(have + ordered);
+    let short = wanted.saturating_sub(have + ordered);
     if short == 0 {
         return;
     }

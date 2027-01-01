@@ -5,7 +5,7 @@
 //! may path over it: a step is no stair. When the work is done the worker
 //! takes it to the next job that needs one, or to a stockpile.
 
-use super::items::has_room;
+use super::stores::room;
 use super::{CitizenId, ItemId, ItemKind, Piece, World, digorder::Waits, open_jobs_above};
 use crate::{Event, Labors, Pos};
 
@@ -342,9 +342,10 @@ impl World {
     ) -> bool {
         let at = self.citizens.get(cid).expect("live").pos;
         let mut path = std::mem::take(&mut self.scratch_path);
-        let (stockpile, item_at, bound) = (&self.stockpile, &self.item_at, &self.items_bound);
+        let (stockpile, room) = (&self.stockpile, room!(self));
+        let kind = self.items.get(item).expect("live").kind;
         let found = self.search.best(&self.map, at, &mut path, 0, |q| {
-            (stockpile.contains(&q) && has_room(item_at, bound, q)).then_some((0, ()))
+            (stockpile.contains(&q) && room.items(q, kind) > 0).then_some((0, ()))
         });
         let Some((to, _)) = found else {
             self.scratch_path = path;

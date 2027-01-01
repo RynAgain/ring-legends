@@ -695,28 +695,36 @@ impl World {
     }
 
     /// The citizen smashes the nearest piece of furniture in reach, which
-    /// leaves the order to build it again.
-    fn tantrum(&mut self, cid: CitizenId, now: u64) {
+    /// leaves the order to build it again. Without one, the nearest box or
+    /// barrel in a store; the store still wants one there.
+    pub(super) fn tantrum(&mut self, cid: CitizenId, now: u64) {
         self.abandon(cid);
         let c = self.citizens.get_mut(cid).expect("live");
         c.feelings.think(ThoughtKind::LostControl, now);
         let at = c.pos;
+        let near =
+            |p: &Pos| p.z == at.z && (p.x - at.x).abs().max((p.y - at.y).abs()) <= SMASH_RANGE;
+        let far = |p: &Pos| ((p.x - at.x).abs() + (p.y - at.y).abs(), *p);
         let target = self
             .furniture
             .iter()
             .filter(|(p, f)| {
-                p.z == at.z
-                    && (p.x - at.x).abs().max((p.y - at.y).abs()) <= SMASH_RANGE
+                near(p)
                     && !matches!(
                         f,
                         Furniture::Workshop(_) | Furniture::Annex | Furniture::Well
                     )
             })
-            .min_by_key(|(p, _)| ((p.x - at.x).abs() + (p.y - at.y).abs(), **p))
+            .min_by_key(|(p, _)| far(p))
             .map(|(&p, &f)| (p, f));
         if let Some((p, f)) = target {
             self.drop_furniture(p);
             self.add_site(p, super::Piece::Furniture(f));
+        } else if let Some(p) = {
+            let bins = self.store_bins.keys().copied();
+            bins.filter(near).min_by_key(far)
+        } {
+            self.break_bin(p);
         } else if !self.reformed(cid)
             || Rng::mixed(now ^ REFORM_SALT ^ u64::from(cid.index()).rotate_left(23))
                 .chance(super::justice::REFORM_SLIP)

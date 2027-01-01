@@ -7,7 +7,6 @@
 use std::collections::BTreeMap;
 
 use super::craft::WorkshopKind;
-use super::haul::STOCKPILE_CAPACITY;
 use super::needs::Need;
 use super::{CitizenId, World, ZoneKind};
 use crate::{LifeStage, Pos};
@@ -377,12 +376,7 @@ impl World {
         tiers
             .into_values()
             .map(|(tier, tiles)| {
-                let units: u32 = tiles
-                    .iter()
-                    .filter_map(|p| self.piles.get(p))
-                    .map(|pile| u32::from(pile.amount))
-                    .sum();
-                let room = tiles.len() as u32 * u32::from(STOCKPILE_CAPACITY);
+                let (units, room) = self.store_fill(&tiles);
                 let fill = (units * 100).checked_div(room).map_or(0, |f| f.min(100));
                 StoreRow {
                     tier,

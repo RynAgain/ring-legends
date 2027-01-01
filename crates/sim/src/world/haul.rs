@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::belts::{WAREHOUSE_TOP, warehouse_in};
+use super::stores::{StoreBin, room};
 use super::{Citizen, CitizenId, World};
 use crate::{Area, Event, Labors, MaterialId, Pos, ZoneKind, material as m};
 
@@ -44,7 +45,7 @@ pub struct Pile {
 }
 
 impl Pile {
-    fn idle(&self) -> bool {
+    pub(super) fn idle(&self) -> bool {
         self.amount == 0 && self.reserved == 0 && self.incoming == 0
     }
 
@@ -176,14 +177,17 @@ impl World {
     /// Adds goods at `p`, or at the nearest walkable tile that takes them.
     /// Goods with nowhere to go are lost.
     pub(super) fn drop_goods(&mut self, p: Pos, material: MaterialId, amount: u16) {
-        if self.map.walkable(p) && self.add_goods(p, material, amount) {
+        if self.map.walkable(p)
+            && room!(self).takes(p, material)
+            && self.add_goods(p, material, amount)
+        {
             return;
         }
         let mut path = std::mem::take(&mut self.scratch_path);
-        let piles = &self.piles;
+        let room = room!(self);
         // The search starts on `p` itself, which has just failed.
         let found = self.search.best(&self.map, p, &mut path, 0, |q| {
-            (q != p && piles.get(&q).is_none_or(|pile| pile.accepts(material))).then_some((0, ()))
+            (q != p && room.takes(q, material)).then_some((0, ()))
         });
         self.scratch_path = path;
         if let Some((q, _)) = found {
@@ -216,6 +220,9 @@ impl World {
                 self.goods_version += 1;
                 if on {
                     self.order_mark(p);
+                } else {
+                    self.store_wants.remove(&p);
+                    self.free_bin(p);
                 }
             }
         }
@@ -275,16 +282,25 @@ impl World {
         self.release_builds(|b| b.fetch.is_some_and(|f| !f.carrying && f.from == p));
         self.release_crafts(|c| c.fetch.is_some_and(|f| !f.carrying && f.from == p));
         self.release_farms(|f| f.seed.is_some_and(|s| !s.carrying && s.from == p));
+        let bin = self.store_bins.remove(&p);
         if self.stockpile.remove(&p) {
             self.goods_version += 1;
+            self.store_wants.remove(&p);
             self.prune_links();
         }
         if let Some(pile) = self.piles.remove(&p) {
             self.goods_version += 1;
-            self.drop_goods(to, pile.material, pile.amount);
+            if bin.is_some() {
+                self.tip_out(to, pile);
+            } else {
+                self.drop_goods(to, pile.material, pile.amount);
+            }
         }
         self.displace_items(p, to);
         self.displace_remains(p, to);
+        if let Some(bin) = bin {
+            self.place_item(bin, to);
+        }
     }
 
     /// Fallen fruit is carried off only from the Gather zone; outside it,
@@ -320,21 +336,31 @@ impl World {
         let to_vault = |p: &Pos, pile: &Pile| {
             m::is_coins(pile.material) && !vault.is_empty() && !vault.contains(p)
         };
+        let mut takes_kind: BTreeSet<(u32, StoreBin)> = BTreeSet::new();
+        let left = room!(self);
         for &p in &self.stockpile {
+            let begun = self.piles.get(&p).filter(|pile| !pile.idle());
+            if begun.is_some_and(|q| left.goods_over(p, q.material, q.amount + q.incoming) == 0) {
+                continue;
+            }
             let Some(region) = self.reach.region(&self.map, p) else {
                 continue;
             };
-            match self.piles.get(&p) {
-                Some(pile) if !pile.idle() => {
-                    if pile.amount + pile.incoming < STOCKPILE_CAPACITY {
-                        takes.insert((region, pile.material));
-                    }
+            match (begun, left.bin(p)) {
+                (Some(pile), _) => {
+                    takes.insert((region, pile.material));
                 }
-                _ => takes_any[region as usize] = true,
+                (None, None) => takes_any[region as usize] = true,
+                (None, Some(bin)) if self.items_at(p).is_empty() => {
+                    takes_kind.insert((region, bin));
+                }
+                (None, Some(_)) => {}
             }
         }
         let has_room = |region: u32, material| {
-            takes_any[region as usize] || takes.contains(&(region, material))
+            takes_any[region as usize]
+                || takes.contains(&(region, material))
+                || takes_kind.contains(&(region, StoreBin::for_goods(material)))
         };
         let sources: Vec<Pos> = self
             .piles
@@ -428,13 +454,14 @@ impl World {
     /// Idle haulers with nothing to carry merge part-filled stacks of one
     /// material on one level of a store, the smallest onto the largest
     /// that takes it whole, so a tile empties for other goods. A stack
-    /// only ever grows by this, so no pair moves back and forth. Runs on
+    /// only ever grows by this, and boxed goods never leave their box for
+    /// the open floor, so no pair moves back and forth. Runs on
     /// the hauling pass only, over the part-filled tiles, a few trips at
     /// most.
     fn tidy_stacks(&mut self, waiting: &mut Waiting) {
         let warehouses = self.has_warehouse();
         // By region, store level, material and height.
-        let mut groups: BTreeMap<_, Vec<(u16, Pos)>> = BTreeMap::new();
+        let mut groups: BTreeMap<_, Vec<(bool, u16, Pos)>> = BTreeMap::new();
         for &p in &self.stockpile {
             let Some(pile) = self.piles.get(&p) else {
                 continue;
@@ -460,24 +487,25 @@ impl World {
             groups
                 .entry((region, level, pile.material, p.z, safe))
                 .or_default()
-                .push((pile.amount, p));
+                .push((self.store_bins.contains_key(&p), pile.amount, p));
         }
         let mut trips = 0;
         for stacks in groups.values_mut() {
             stacks.sort_unstable();
-            let Some(&(small, from)) = stacks.first() else {
+            let Some(&(_, small, from)) = stacks.first() else {
                 continue;
             };
-            let Some(&(_, to)) = stacks.iter().skip(1).rev().find(|&&(n, q)| {
-                n + small <= STOCKPILE_CAPACITY
-                    && (q.x - from.x).abs().max((q.y - from.y).abs()) <= TIDY_REACH
+            let material = self.piles[&from].material;
+            let left = room!(self);
+            let Some(&(.., to)) = stacks.iter().skip(1).rev().find(|&&(_, n, q)| {
+                (q.x - from.x).abs().max((q.y - from.y).abs()) <= TIDY_REACH
+                    && small <= left.goods_over(q, material, n)
             }) else {
                 continue;
             };
             let Some((cid, path)) = self.nearest_waiting(from, 1, waiting).pop() else {
                 continue;
             };
-            let material = self.piles[&from].material;
             self.begin_haul(
                 cid,
                 path,
@@ -535,6 +563,7 @@ impl World {
         }
         let mut path = std::mem::take(&mut self.scratch_path);
         let (piles, stockpile, zones) = (&self.piles, &self.stockpile, &self.zones);
+        let left_on = room!(self);
         // Warehouses are filled in order of priority, plain stockpiles
         // counting as 1; without any, one search serves.
         // A level no warehouse could take the goods at is not searched: its
@@ -581,10 +610,10 @@ impl World {
             &[None]
         };
         let region = self.reach.region(&self.map, from);
-        // Room a stockpile tile offers this pass and level, 0 if it is
-        // not one to fill now.
+        // Room the stockpile tile `p` offers this pass and level, 0 if it
+        // is not one to fill now.
         let room_at = |p: Pos, pass: Option<bool>, level: Option<u8>| -> u16 {
-            if !stockpile.contains(&p) || only.is_some_and(|o| !o.contains(&p)) {
+            if only.is_some_and(|o| !o.contains(&p)) {
                 return 0;
             }
             if let (Some(inside), Some(tiles)) = (pass, home)
@@ -604,33 +633,40 @@ impl World {
             {
                 return 0;
             }
-            match piles.get(&p) {
-                Some(pile) if !pile.accepts(material) => 0,
-                Some(pile) => STOCKPILE_CAPACITY.saturating_sub(pile.amount + pile.incoming),
-                None => STOCKPILE_CAPACITY,
-            }
+            left_on.goods(p, material)
         };
-        // A tile already holding this material, rather than an empty one.
-        let is_started = |p: Pos| piles.get(&p).is_some_and(|q| q.material == material);
+        // How late a tile is filled: boxes first, and a tile already
+        // holding this material before an empty one.
+        let turn = |p: Pos| {
+            let begun = piles.get(&p).is_some_and(|q| q.material == material);
+            2 * usize::from(!left_on.bins.contains_key(&p)) + usize::from(!begun)
+        };
         'passes: for &pass in passes {
             for &level in levels {
                 // Counting the tiles with room in the region lets a search
                 // skip a region with none, and stop once it has seen the
                 // last of them, instead of covering the whole region.
-                let (mut left, mut started) = (0, 0);
+                let mut unseen = [0; 4];
+                let mut offers: Vec<(Pos, u16, usize)> = Vec::new();
                 for &p in stockpile {
-                    if self.reach.region(&self.map, p) == region && room_at(p, pass, level) > 0 {
-                        left += 1;
-                        started += usize::from(is_started(p));
+                    if self.reach.region(&self.map, p) != region {
+                        continue;
+                    }
+                    let room = room_at(p, pass, level);
+                    if room > 0 {
+                        let turn = turn(p);
+                        unseen[turn] += 1;
+                        offers.push((p, room, turn));
                     }
                 }
+                let mut left = offers.len();
                 if left == 0 {
                     continue;
                 }
-                // Empty tiles met before the last started one wait here,
-                // nearest first, so goods top up part-filled stacks
+                // Tiles met before the last one of an earlier turn wait
+                // here, nearest first, so goods top up part-filled stacks
                 // before they start a new tile.
-                let mut spare: Vec<(Pos, u16)> = Vec::new();
+                let mut spare: [Vec<(Pos, u16)>; 4] = Default::default();
                 let mut drained = false;
                 let fill = |p: Pos, mut room: u16, amount: &mut u16, plan: &mut Vec<_>| {
                     while room > 0 && *amount > 0 && plan.len() < most {
@@ -640,22 +676,17 @@ impl World {
                     }
                 };
                 let done = self.search.best(&self.map, from, &mut path, 0, |p| {
-                    let room = room_at(p, pass, level);
-                    if room == 0 {
-                        return None;
-                    }
+                    let i = offers.binary_search_by_key(&p, |o| o.0).ok()?;
+                    let (_, room, turn) = offers[i];
                     left -= 1;
-                    if is_started(p) {
-                        started -= 1;
-                        fill(p, room, &mut amount, &mut plan);
-                    } else if started > 0 {
-                        spare.push((p, room));
-                    } else {
-                        fill(p, room, &mut amount, &mut plan);
-                    }
-                    if started == 0 {
-                        for (q, room) in std::mem::take(&mut spare) {
+                    unseen[turn] -= 1;
+                    spare[turn].push((p, room));
+                    for (unseen, spare) in unseen.iter().zip(&mut spare) {
+                        for (q, room) in std::mem::take(spare) {
                             fill(q, room, &mut amount, &mut plan);
+                        }
+                        if *unseen > 0 {
+                            break;
                         }
                     }
                     if amount == 0 || plan.len() == most {
@@ -682,9 +713,7 @@ impl World {
     /// stockpile tile allow. Looks the tiles up directly, so it costs no
     /// search; the short walks between piles are found on the way.
     fn gather(&self, haul: &mut Haul, region: u32) {
-        let room = self.piles.get(&haul.to).map_or(STOCKPILE_CAPACITY, |p| {
-            STOCKPILE_CAPACITY.saturating_sub(p.amount + p.incoming)
-        });
+        let room = room!(self).goods(haul.to, haul.material);
         let mut most = CARRY.min(room).saturating_sub(haul.amount);
         if most == 0 {
             return;
@@ -725,10 +754,7 @@ impl World {
     /// Whether one of `tiles` in `region` has room for `material`.
     fn room_in(&self, tiles: &BTreeSet<Pos>, material: MaterialId, region: u32) -> bool {
         tiles.iter().any(|&p| {
-            let room = self.piles.get(&p).is_none_or(|pile| {
-                pile.accepts(material) && pile.amount + pile.incoming < STOCKPILE_CAPACITY
-            });
-            room && self.reach.region(&self.map, p) == Some(region)
+            room!(self).goods(p, material) > 0 && self.reach.region(&self.map, p) == Some(region)
         })
     }
 
