@@ -353,7 +353,7 @@ impl World {
         let from = match post {
             Post::Leader => Rank::Village,
             Post::Sheriff | Post::Broker => Rank::Town,
-            Post::Manager | Post::Bookkeeper => Rank::City,
+            Post::Manager | Post::Bookkeeper | Post::Librarian => Rank::City,
             Post::Liaison | Post::Noble => return None,
         };
         if self.rank < from {
@@ -385,6 +385,7 @@ impl World {
                 total: self.furniture_count(|f| matches!(f, Furniture::Workshop(_))) + 1,
             }),
             Post::Bookkeeper => no_room(ZoneKind::Office),
+            Post::Librarian => no_room(ZoneKind::Library),
             Post::Liaison | Post::Noble => None,
         }
     }
@@ -967,6 +968,7 @@ pub(super) mod tests {
         assert_eq!(w.post_ask(Post::Leader), Some(Ask::Beds { total: 7 }));
         assert_eq!(w.post_ask(Post::Sheriff), None);
         w.rank = Rank::Town;
+        assert_eq!(w.post_ask(Post::Librarian), None);
         let room = |kind| Some(Ask::Room { kind, tiles: 4 });
         assert_eq!(w.post_ask(Post::Sheriff), room(ZoneKind::Jail));
         let goods = Some(Ask::Goods { worth: 50 });
@@ -976,6 +978,7 @@ pub(super) mod tests {
         let shop = Some(Ask::Workshops { total: 1 });
         assert_eq!(w.post_ask(Post::Manager), shop);
         assert_eq!(w.post_ask(Post::Bookkeeper), room(ZoneKind::Office));
+        assert_eq!(w.post_ask(Post::Librarian), room(ZoneKind::Library));
         assert_eq!(w.post_ask(Post::Liaison), None);
         for x in 0..7 {
             w.furniture.insert(Pos::new(x, 6, Z), Furniture::Bed);

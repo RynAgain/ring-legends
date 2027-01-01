@@ -226,11 +226,7 @@ impl World {
             return;
         }
         if self.noble() != Some(id) {
-            for slot in &mut self.posts {
-                if *slot == Some(id) {
-                    *slot = None;
-                }
-            }
+            self.leave_post(id);
             self.posts[Post::Noble.code()] = Some(id);
         }
         if self.bedroom_of(id).is_none()

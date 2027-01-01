@@ -69,6 +69,7 @@ mod justice;
 mod keepers;
 pub mod layout;
 mod leycharge;
+mod librarian;
 mod library;
 mod loss;
 mod manning;
@@ -781,8 +782,9 @@ pub struct World {
     next_burrow: BurrowId,
     alert: Alert,
     squads: Vec<Squad>,
-    /// The holder of each post, in [`Post::ALL`] order.
-    posts: [Option<CitizenId>; Post::ALL.len()],
+    /// The holder of each post in [`Post::ALL`] order, but for the librarian,
+    /// who is last in the world: older saves hold seven.
+    posts: [Option<CitizenId>; 7],
     /// Crimes done, newest last; see [`justice`].
     crimes: Vec<Crime>,
     next_crime: u32,
@@ -975,6 +977,7 @@ pub struct World {
     /// What each statue shows; see [`statues`].
     statues: BTreeMap<ItemId, statues::Statue>,
     book_state: books::BookState,
+    librarian: librarian::LibraryPost,
 }
 
 impl World {
@@ -1046,6 +1049,7 @@ impl World {
             jewels: Default::default(),
             statues: BTreeMap::new(),
             book_state: books::BookState::new(),
+            librarian: Default::default(),
             housing: Housing::default(),
             roles: roles::starter_roles(),
             next_role: roles::starter_roles().len() as RoleId,
@@ -1053,7 +1057,7 @@ impl World {
             next_burrow: 0,
             alert: Alert::default(),
             squads: Vec::new(),
-            posts: [None; Post::ALL.len()],
+            posts: [None; 7],
             crimes: Vec::new(),
             next_crime: 0,
             exiled: Vec::new(),
@@ -3122,6 +3126,7 @@ impl World {
         self.jewels.hash_into(&mut h);
         self.hash_statues(&mut h);
         self.book_state.hash_into(&mut h);
+        self.librarian.hash_into(&mut h);
         h.write(self.rank as u64);
         if let Some(realm) = self.capital_of {
             h.write(u64::from(realm));

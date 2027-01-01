@@ -220,3 +220,32 @@ fn pictures_of_the_library_page() {
         shoot(&mut walk.app, target, &name);
     }
 }
+
+#[test]
+#[ignore = "draws with the GPU to $BOOKS_OUT"]
+fn pictures_of_the_posts_page() {
+    let dir = std::env::var("BOOKS_OUT").expect("BOOKS_OUT is a folder");
+    std::fs::create_dir_all(&dir).expect("a folder");
+    for (w, h, scale) in [(1280, 720, 100), (1280, 720, 150), (1600, 900, 125)] {
+        let (sim, _) = library();
+        let mut walk = Walk::sized(sim, true, Some((w, h)));
+        let world = walk.app.world_mut();
+        let mut camera = world.query_filtered::<Entity, With<crate::shell_spawn::MainCamera>>();
+        let camera = camera.single(walk.app.world()).expect("one camera");
+        walk.app.world_mut().entity_mut(camera).insert((
+            RenderTarget::Image(walk.target.clone().into()),
+            bevy::ui::IsDefaultUiCamera,
+        ));
+        let mut view = walk.app.world_mut().resource_mut::<View>();
+        view.feel.ui_scale = scale;
+        view.z = Z;
+        view.look_at = Some(at(38, 15));
+        view.act(crate::action::Action::Panel(crate::action::Panel::Posts));
+        for _ in 0..20 {
+            walk.app.update();
+        }
+        let target = walk.target.clone();
+        let name = format!("{dir}/posts-{w}x{h}-{scale}.png");
+        shoot(&mut walk.app, target, &name);
+    }
+}

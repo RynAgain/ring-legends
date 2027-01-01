@@ -6572,7 +6572,7 @@ mod tests {
         let mut sim = new_sim(1, AREA);
         let mut view = test_view();
         view.act(Action::Panel(Panel::Posts));
-        assert_eq!(Post::ALL.len(), 7);
+        assert_eq!(Post::ALL.len(), 8);
         let lines: Vec<(Option<Action>, String)> = post_rows(&sim.world, view.post)
             .into_iter()
             .flatten()

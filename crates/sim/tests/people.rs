@@ -795,12 +795,13 @@ fn a_woman_whose_partner_is_off_the_map_does_not_conceive() {
 
 #[test]
 fn a_post_holder_who_dies_in_the_day_pass_leaves_the_post_empty_that_step() {
-    const POSTS: [Post; 5] = [
+    const POSTS: [Post; 6] = [
         Post::Liaison,
         Post::Manager,
         Post::Bookkeeper,
         Post::Broker,
         Post::Sheriff,
+        Post::Librarian,
     ];
     let mut hit = 0;
     // The day pass draws the same dice every run, so which holder dies

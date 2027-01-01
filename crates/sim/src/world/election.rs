@@ -114,7 +114,7 @@ impl World {
         let winner = candidates[first];
         let gave_up = self.post_of(winner).filter(|&p| p != Post::Leader);
         if let Some(post) = gave_up {
-            self.posts[post.code()] = None;
+            self.set_holder(post, None);
         }
         self.posts[Post::Leader.code()] = Some(winner);
         self.election.votes = order

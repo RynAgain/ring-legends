@@ -1,4 +1,5 @@
-//! Colony posts: leader, manager, bookkeeper, broker, sheriff and liaison. Each
+//! Colony posts: leader, manager, bookkeeper, broker, sheriff, liaison and
+//! librarian (see `librarian.rs`). Each
 //! has at most one holder, and a citizen holds at most one post. The citizens
 //! elect the leader (see `election.rs`); the other posts are empty until the
 //! player appoints someone; when its holder dies or
@@ -29,10 +30,12 @@ pub enum Post {
     Liaison,
     /// Sent by the realm; makes demands. Never appointed by hand.
     Noble,
+    /// Looks after the library and its books.
+    Librarian,
 }
 
 impl Post {
-    pub const ALL: [Post; 7] = [
+    pub const ALL: [Post; 8] = [
         Post::Leader,
         Post::Manager,
         Post::Bookkeeper,
@@ -40,6 +43,7 @@ impl Post {
         Post::Sheriff,
         Post::Liaison,
         Post::Noble,
+        Post::Librarian,
     ];
 
     pub fn name(self) -> &'static str {
@@ -51,6 +55,7 @@ impl Post {
             Post::Sheriff => "Sheriff",
             Post::Liaison => "Liaison",
             Post::Noble => "Noble",
+            Post::Librarian => "Librarian",
         }
     }
 
@@ -64,6 +69,7 @@ impl Post {
             Post::Sheriff => "Keeps the peace; justice will use it",
             Post::Liaison => "Speaks to realms: a strong presence helps envoys too",
             Post::Noble => "Makes demands; meeting them keeps the realm's goodwill",
+            Post::Librarian => "Looks after the library; readers learn more",
         }
     }
 
@@ -94,7 +100,23 @@ pub fn blurred(n: u32) -> u32 {
 impl World {
     /// Who holds the post, if anyone.
     pub fn holder(&self, post: Post) -> Option<CitizenId> {
-        self.posts[post.code()]
+        match post {
+            Post::Librarian => self.librarian.holder,
+            _ => self.posts[post.code()],
+        }
+    }
+
+    pub(super) fn set_holder(&mut self, post: Post, holder: Option<CitizenId>) {
+        match post {
+            Post::Librarian => self.librarian.holder = holder,
+            _ => self.posts[post.code()] = holder,
+        }
+    }
+
+    pub(super) fn leave_post(&mut self, cid: CitizenId) {
+        if let Some(post) = self.post_of(cid) {
+            self.set_holder(post, None);
+        }
     }
 
     /// The post a citizen holds, if any.
@@ -149,19 +171,15 @@ impl World {
         if !post.appointable() || !self.can_appoint(cid) || held.is_some_and(|p| !p.appointable()) {
             return;
         }
-        for slot in &mut self.posts {
-            if *slot == Some(cid) {
-                *slot = None;
-            }
-        }
-        self.posts[post.code()] = Some(cid);
+        self.leave_post(cid);
+        self.set_holder(post, Some(cid));
     }
 
     pub(super) fn dismiss(&mut self, post: Post) {
         if !post.appointable() {
             return;
         }
-        self.posts[post.code()] = None;
+        self.set_holder(post, None);
     }
 
     /// A post whose holder is gone falls empty, with one alert.
@@ -172,7 +190,7 @@ impl World {
                 continue;
             };
             if self.citizens.get(cid).is_none() {
-                self.posts[post.code()] = None;
+                self.set_holder(post, None);
                 self.events.push(Event::PostEmpty { post });
             }
         }
@@ -180,7 +198,7 @@ impl World {
 
     pub(super) fn posts_consistent(&self) -> Result<(), CitizenId> {
         let mut seen = Vec::new();
-        for cid in self.posts.iter().flatten().copied() {
+        for cid in Post::ALL.into_iter().filter_map(|p| self.holder(p)) {
             if self.citizens.get(cid).is_none() || seen.contains(&cid) {
                 return Err(cid);
             }
