@@ -83,10 +83,16 @@ pub enum Furniture {
     /// [`super::carts`].
     TrackStop,
     /// Set up from a coffin item. In a tomb it is taken before a bare
-    /// tile. Saves keep a piece's place in this list: a new one goes last.
+    /// tile.
     Coffin,
     /// Set up from a statue item.
     Statue,
+    /// Set up from a chest item, for what its owner has of their own. See
+    /// [`super::belongings`].
+    Chest,
+    /// Set up from a wardrobe item, for its owner's spare clothes. Saves
+    /// keep a piece's place in this list: a new one goes last.
+    Wardrobe,
 }
 
 /// Tiles the smallest warehouse covers.
@@ -153,7 +159,15 @@ impl Furniture {
             Furniture::TrackStop => 143,
             Furniture::Coffin => 144,
             Furniture::Statue => 145,
+            Furniture::Chest => 146,
+            Furniture::Wardrobe => 147,
         }
+    }
+
+    /// Whether it makes a room finer.
+    pub(super) fn adorns(self) -> bool {
+        use Furniture::*;
+        matches!(self, Chair | Table | Bookcase | Chest | Wardrobe)
     }
 }
 

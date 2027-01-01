@@ -200,7 +200,9 @@ impl World {
                 | Furniture::MotorTrack
                 | Furniture::TrackStop
                 | Furniture::Coffin
-                | Furniture::Statue => 0,
+                | Furniture::Statue
+                | Furniture::Chest
+                | Furniture::Wardrobe => 0,
             })
             .sum();
         goods + items + built

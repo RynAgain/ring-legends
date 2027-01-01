@@ -286,6 +286,8 @@ const STONECUTTER: &[Recipe] = &[
         STATUE_TICKS,
         ItemKind::Statue,
     ),
+    Recipe::item(material::STONE, 2, 90, ItemKind::Chest),
+    Recipe::item(material::STONE, 3, 100, ItemKind::Wardrobe),
 ];
 const SMELTER: &[Recipe] = &[
     Recipe::bulk(material::ORE, 2, 80, material::METAL, 1),
@@ -332,6 +334,8 @@ const CARPENTER: &[Recipe] = &[
     Recipe::item(material::BEAST_BONE, 3, 120, ItemKind::Mail),
     Recipe::item(material::BEAST_BONE, 2, 100, ItemKind::Greaves),
     Recipe::item(material::WOOD, 2, 70, ItemKind::Box),
+    Recipe::item(material::WOOD, 2, 80, ItemKind::Chest),
+    Recipe::item(material::WOOD, 3, 90, ItemKind::Wardrobe),
 ];
 /// The metals a forge order can name, besides any metal.
 const METALS: [MaterialId; 5] = [
@@ -360,14 +364,14 @@ const fn with_metals(list: &[Recipe]) -> usize {
 
 /// [`FORGE_BASE`], then each of its metal recipes again for each of
 /// [`METALS`], then [`FORGE_LATER`], [`FORGE_LAST`], [`FORGE_COINS`],
-/// [`FORGE_BOX`] and [`FORGE_STATUES`] the same way. Saves keep a recipe's
-/// place in this list: a new forge recipe or metal goes after all that are
-/// here.
+/// [`FORGE_BOX`], [`FORGE_STATUES`] and [`FORGE_CHEST`] the same way. Saves
+/// keep a recipe's place in this list: a new forge recipe or metal goes
+/// after all that are here.
 const fn forge_recipes<const N: usize>() -> [Recipe; N] {
     let mut out = [FORGE_BASE[0]; N];
     let mut at = 0;
     let mut part = 0;
-    while part < 6 {
+    while part < 7 {
         let list = [
             FORGE_BASE,
             FORGE_LATER,
@@ -375,6 +379,7 @@ const fn forge_recipes<const N: usize>() -> [Recipe; N] {
             FORGE_COINS,
             FORGE_BOX,
             FORGE_STATUES,
+            FORGE_CHEST,
         ][part];
         let mut i = 0;
         while i < list.len() {
@@ -410,6 +415,7 @@ const FORGE: &[Recipe] = &forge_recipes::<
             + with_metals(FORGE_COINS)
             + with_metals(FORGE_BOX)
             + with_metals(FORGE_STATUES)
+            + with_metals(FORGE_CHEST)
     },
 >();
 
@@ -448,6 +454,11 @@ const FORGE_STATUES: &[Recipe] = &[
         STATUE_TICKS,
         ItemKind::Statue,
     ),
+];
+
+const FORGE_CHEST: &[Recipe] = &[
+    Recipe::item(material::METAL, 2, 100, ItemKind::Chest),
+    Recipe::item(material::METAL, 3, 120, ItemKind::Wardrobe),
 ];
 
 const FORGE_BASE: &[Recipe] = &[
@@ -566,6 +577,8 @@ const JEWELER: &[Recipe] = &[
     Recipe::set(ItemKind::Shield),
     Recipe::set(ItemKind::Helm),
     Recipe::set(ItemKind::Statue),
+    Recipe::set(ItemKind::Chest),
+    Recipe::set(ItemKind::Wardrobe),
 ];
 const QUERN: &[Recipe] = &[
     Recipe::bulk(material::SUNROOT, 2, 120, material::FLOUR, 1),
@@ -3207,8 +3220,14 @@ mod tests {
                 WorkshopKind::MagmaForge
             ]
         );
+        let newer = |r: &&Recipe| {
+            [ItemKind::Chest, ItemKind::Wardrobe]
+                .into_iter()
+                .any(|k| r.product == Product::Item(k))
+        };
         let stone = WorkshopKind::Stonecutter.recipes();
-        assert!(statue(&stone.last().unwrap()), "after all saved ones");
+        let last = stone.iter().rev().find(|r| !newer(r));
+        assert!(statue(&last.unwrap()), "after all saved ones");
         let metals: Vec<_> = of(WorkshopKind::Forge).iter().map(|r| r.input).collect();
         for m in METALS.iter().copied().chain([
             material::METAL,
@@ -3221,7 +3240,7 @@ mod tests {
         let forge = WorkshopKind::Forge.recipes();
         let first = forge.iter().position(|r| statue(&r)).unwrap();
         assert!(
-            forge[first..].iter().all(|r| statue(&r)),
+            forge[first..].iter().all(|r| statue(&r) || newer(&r)),
             "after all saved ones"
         );
         let piece = Piece::Furniture(Furniture::Statue);

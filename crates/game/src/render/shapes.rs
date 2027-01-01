@@ -747,6 +747,14 @@ fn gem_spot(whole: Thing) -> Option<[[Span; 3]; 2]> {
             [(12.4, 19.6), (25.0, 29.2), (7.0, 7.9)],
             [(13.7, 18.3), (25.7, 28.5), (7.9, 9.5)],
         ],
+        Thing::Piece(Furniture::Chest) => [
+            [(12.5, 19.5), (12.5, 19.5), (14.9, 15.9)],
+            [(13.9, 18.1), (13.9, 18.1), (15.9, 17.5)],
+        ],
+        Thing::Piece(Furniture::Wardrobe) => [
+            [(12.5, 19.5), (19.6, 21.3), (22.6, 29.3)],
+            [(13.9, 18.1), (20.6, 22.3), (23.9, 28.0)],
+        ],
         _ => return None,
     })
 }
@@ -1354,6 +1362,58 @@ fn shut_coffin(k: &mut Kit) {
     );
 }
 
+/// Shut, under a rounded lid with two straps over it and a lock in front.
+fn chest(k: &mut Kit) {
+    use Stuff::*;
+    let (x, mid) = ((3.0, 29.0), 16.0);
+    k.cube(Wood, x, (7.0, 25.0), (1.5, 9.0));
+    for foot in [3.0, 25.0] {
+        k.cube(DarkWood, (foot, foot + 4.0), (7.5, 24.5), (0.0, 1.5));
+    }
+    // The lid, a slice at a time.
+    for (half, h) in [(9.6, (9.0, 11.5)), (8.0, (11.5, 13.5)), (5.0, (13.5, 15.0))] {
+        k.cube(Wood, x, (mid - half, mid + half), h);
+        for strap in [7.0, 21.5] {
+            let y = (mid - half - 0.5, mid + half + 0.5);
+            k.cube(Iron, (strap, strap + 3.5), y, (h.0, h.1 + 0.4));
+        }
+    }
+    for strap in [7.0, 21.5] {
+        k.cube(Iron, (strap, strap + 3.5), (6.4, 25.6), (1.5, 9.0));
+    }
+    k.cube(Brass, (13.5, 18.5), (25.0, 27.4), (6.0, 11.5)).cube(
+        Soot,
+        (15.3, 16.7),
+        (27.4, 27.7),
+        (7.2, 9.6),
+    );
+}
+
+/// Tall, narrow and shut: two long doors under a cornice. Seen from
+/// above, a wide one or one with a drawer looks like a sideboard.
+fn wardrobe(k: &mut Kit) {
+    use Stuff::*;
+    for foot in [7.0, 21.5] {
+        k.cube(DarkWood, (foot, foot + 3.5), (10.0, 18.5), (0.0, 1.5));
+    }
+    k.cube(Wood, (6.5, 25.5), (9.5, 18.5), (1.5, 27.0))
+        .cube(Wood, (5.0, 27.0), (9.0, 20.5), (27.0, 29.5))
+        .cube(DarkWood, (15.4, 16.6), (18.5, 18.9), (2.0, 27.0));
+    for door in [7.0, 16.6] {
+        k.cube(Wood, (door, door + 8.4), (18.5, 19.5), (2.5, 26.0))
+            .cube(
+                DarkWood,
+                (door + 1.4, door + 7.0),
+                (19.5, 19.8),
+                (4.5, 24.0),
+            )
+            .cube(Wood, (door + 2.6, door + 5.8), (19.8, 20.2), (6.5, 22.0));
+    }
+    for knob in [13.9, 16.9] {
+        k.cube(Brass, (knob, knob + 1.2), (19.5, 21.1), (11.0, 16.5));
+    }
+}
+
 fn grave(k: &mut Kit) {
     use Stuff::*;
     for (half, y, high) in [
@@ -1424,6 +1484,8 @@ fn furnishing(k: &mut Kit, piece: Furniture) -> Option<()> {
         }
         Furniture::Coffin => open_coffin(k),
         Furniture::Statue => statues::statue(k, statues::PLAIN),
+        Furniture::Chest => chest(k),
+        Furniture::Wardrobe => wardrobe(k),
         Furniture::CompostBin => {
             k.cube(Leather, (5.0, 27.0), (5.0, 27.0), (0.0, 9.0))
                 .drum(Green, (12.0, 12.0), 5.0, (9.0, 12.0))

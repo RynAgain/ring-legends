@@ -49,7 +49,7 @@ impl World {
     }
 
     /// How fine each tile of level `z` looks: smoothed and engraved stone
-    /// and chairs, tables and bookcases, felt on the tile and its eight
+    /// and furniture that adorns, felt on the tile and its eight
     /// neighbours, and statues, felt as far as [`STATUE_REACH`].
     pub fn beauty_grid(&self, z: i32) -> Vec<u8> {
         let mut sums = vec![0u32; self.level_len()];
@@ -65,7 +65,7 @@ impl World {
             spread(*p, CUT_POINTS + e.quality as u32);
         }
         for (p, f) in self.furniture.iter().filter(|(p, _)| p.z == z) {
-            if matches!(f, Furniture::Chair | Furniture::Table | Furniture::Bookcase) {
+            if f.adorns() {
                 spread(*p, DECOR_BEAUTY);
             }
         }

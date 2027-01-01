@@ -76,6 +76,8 @@ pub(crate) fn piece_name(piece: Piece) -> &'static str {
         Piece::Furniture(Furniture::OfferingPlace) => "offering place",
         Piece::Furniture(Furniture::Coffin) => "coffin",
         Piece::Furniture(Furniture::Statue) => "statue",
+        Piece::Furniture(Furniture::Chest) => "chest",
+        Piece::Furniture(Furniture::Wardrobe) => "wardrobe",
         Piece::Wall => "wall",
         Piece::Floor => "floor",
         Piece::Stair => "stair",
@@ -157,6 +159,8 @@ pub(crate) fn item_name(kind: ItemKind) -> &'static str {
         ItemKind::PlainRing => "plain ring",
         ItemKind::PlainAmulet => "plain amulet",
         ItemKind::Crown => "crown",
+        ItemKind::Chest => "chest",
+        ItemKind::Wardrobe => "wardrobe",
     }
 }
 

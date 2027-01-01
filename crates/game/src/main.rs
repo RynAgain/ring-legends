@@ -6255,7 +6255,7 @@ mod tests {
             view.act(Action::Pick(tool));
             assert_eq!(view.tool, tool);
         }
-        assert_eq!(PIECES.len(), 70);
+        assert_eq!(PIECES.len(), 72);
     }
 
     #[test]

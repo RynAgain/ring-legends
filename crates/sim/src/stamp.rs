@@ -524,6 +524,10 @@ fn all_furniture() -> Vec<Furniture> {
         Track,
         MotorTrack,
         TrackStop,
+        Coffin,
+        Statue,
+        Chest,
+        Wardrobe,
     ]
     .into();
     all.extend(WorkshopKind::ALL.map(Workshop));

@@ -350,10 +350,17 @@ impl World {
     /// A coffin of `made` at `at`.
     #[doc(hidden)]
     pub fn put_coffin_for_tests(&mut self, at: Pos, made: crate::MaterialId) {
-        let id = self.make_item(at, crate::ItemKind::Coffin, made, 0, None);
+        self.put_made_for_tests(at, Furniture::Coffin, made);
+    }
+
+    /// A piece set up at `at` from an item of `made`.
+    #[doc(hidden)]
+    pub fn put_made_for_tests(&mut self, at: Pos, piece: Furniture, made: crate::MaterialId) {
+        let kind = crate::Piece::Furniture(piece).item().expect("an item");
+        let id = self.make_item(at, kind, made, 0, None);
         self.lift_item(id);
         self.placed.insert(at, id);
-        self.place_furniture(crate::Area::single(at), Furniture::Coffin);
+        self.place_furniture(crate::Area::single(at), piece);
     }
 
     /// Kills the citizen at `at`, where they are buried at once if it is a

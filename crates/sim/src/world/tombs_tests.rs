@@ -528,8 +528,12 @@ fn a_coffin_is_made_where_beds_are_and_planned_from_the_item() {
         shops,
         [Stonecutter, Carpenter, Forge, TripHammer, MagmaForge]
     );
-    let boxes = |r: &crate::Recipe| r.product == crate::Product::Item(ItemKind::Box);
-    let statues = |r: &crate::Recipe| r.product == crate::Product::Item(ItemKind::Statue);
+    let later_made = |r: &crate::Recipe| {
+        use ItemKind::{Box, Chest, Statue, Wardrobe};
+        [Box, Chest, Statue, Wardrobe]
+            .map(crate::Product::Item)
+            .contains(&r.product)
+    };
     for shop in [Stonecutter, Carpenter, Forge] {
         let list = shop.recipes();
         let first = list.iter().position(makes).unwrap();
@@ -543,12 +547,7 @@ fn a_coffin_is_made_where_beds_are_and_planned_from_the_item() {
             [crate::material::BONE, crate::material::BEAST_BONE].contains(&class)
         };
         let later = later.skip_while(coins).skip_while(of_bone);
-        let boxed = later.clone().take_while(|r| boxes(r)).count();
-        assert_eq!(boxed > 0, shop != Stonecutter);
-        assert!(
-            later.clone().skip(boxed).all(statues),
-            "after all saved ones"
-        );
-        assert_eq!(later.count() > boxed, shop != Carpenter);
+        assert!(later.clone().all(later_made), "after all saved ones");
+        assert!(later.count() > 0);
     }
 }

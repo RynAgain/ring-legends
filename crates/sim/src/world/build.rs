@@ -428,6 +428,8 @@ impl Piece {
                 | Furniture::Table
                 | Furniture::Coffin
                 | Furniture::Statue
+                | Furniture::Chest
+                | Furniture::Wardrobe
                 | Furniture::Annex,
             ) => &[],
             Piece::Furniture(Furniture::Workshop(WorkshopKind::Mechanic)) => &[
@@ -509,6 +511,8 @@ impl Piece {
             Piece::Furniture(Furniture::Table) => Some(ItemKind::Table),
             Piece::Furniture(Furniture::Coffin) => Some(ItemKind::Coffin),
             Piece::Furniture(Furniture::Statue) => Some(ItemKind::Statue),
+            Piece::Furniture(Furniture::Chest) => Some(ItemKind::Chest),
+            Piece::Furniture(Furniture::Wardrobe) => Some(ItemKind::Wardrobe),
             Piece::Mechanism(
                 MechKind::Lever
                 | MechKind::Bridge

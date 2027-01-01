@@ -22,6 +22,8 @@ mod walk;
 #[cfg(test)]
 mod book_shots;
 #[cfg(test)]
+pub(crate) mod chest_shots;
+#[cfg(test)]
 pub(crate) mod coin_shots;
 #[cfg(test)]
 mod farm_shots;

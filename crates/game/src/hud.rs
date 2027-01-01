@@ -907,7 +907,9 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
                 &piece @ (Furniture::Chair
                 | Furniture::Table
                 | Furniture::Coffin
-                | Furniture::Statue),
+                | Furniture::Statue
+                | Furniture::Chest
+                | Furniture::Wardrobe),
             ),
             _,
         ) => {

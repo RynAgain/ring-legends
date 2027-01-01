@@ -135,9 +135,7 @@ impl World {
             .area
             .positions()
             .map(|p| match self.furniture.get(&p) {
-                Some(Furniture::Chair | Furniture::Table | Furniture::Bookcase) => {
-                    material::finish(self.furniture_material(p)).div_ceil(2)
-                }
+                Some(f) if f.adorns() => material::finish(self.furniture_material(p)).div_ceil(2),
                 Some(Furniture::Statue) => self.statue_worth(p),
                 _ => 0,
             })

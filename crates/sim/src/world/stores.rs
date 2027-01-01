@@ -81,6 +81,8 @@ impl StoreBin {
                 | ItemKind::Box
                 | ItemKind::Coffin
                 | ItemKind::Statue
+                | ItemKind::Chest
+                | ItemKind::Wardrobe
         );
         (!big).then_some(StoreBin::Box)
     }

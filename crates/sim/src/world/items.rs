@@ -80,15 +80,19 @@ pub enum ItemKind {
     Box,
     /// Shows a person, a beast or a deed.
     Statue,
-    /// Jewellery with no magic in it; see [`super::jewels`]. Saves keep a
-    /// kind's place in this list: a new one goes last.
+    /// Jewellery with no magic in it; see [`super::jewels`].
     PlainRing,
     PlainAmulet,
     Crown,
+    /// Holds what its owner has of their own; see [`super::belongings`].
+    Chest,
+    /// Holds its owner's spare clothes; see [`super::belongings`]. Saves
+    /// keep a kind's place in this list: a new one goes last.
+    Wardrobe,
 }
 
 impl ItemKind {
-    pub const ALL: [ItemKind; 33] = [
+    pub const ALL: [ItemKind; 35] = [
         ItemKind::Chair,
         ItemKind::Table,
         ItemKind::Bed,
@@ -122,6 +126,8 @@ impl ItemKind {
         ItemKind::PlainRing,
         ItemKind::PlainAmulet,
         ItemKind::Crown,
+        ItemKind::Chest,
+        ItemKind::Wardrobe,
     ];
 
     pub fn name(self) -> &'static str {
@@ -159,6 +165,8 @@ impl ItemKind {
             ItemKind::PlainRing => "plain ring",
             ItemKind::PlainAmulet => "plain amulet",
             ItemKind::Crown => "crown",
+            ItemKind::Chest => "chest",
+            ItemKind::Wardrobe => "wardrobe",
         }
     }
 
