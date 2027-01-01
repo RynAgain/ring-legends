@@ -1256,12 +1256,17 @@ pub(crate) fn doing(world: &World, id: CitizenId, c: &Citizen) -> String {
         },
     }
     if let Some(kind) = world.tool_kind(id) {
-        s += &format!(", has a {}", kind.name());
+        s += &has_words(kind);
     }
     if let Some(why) = c.skipped {
         s += &format!(", {}", why.words());
     }
     s
+}
+
+/// The tool in hand at the end of a state line.
+fn has_words(tool: sim::ItemKind) -> String {
+    format!(", has {}", crate::beastlore::a_or_an(tool.name()))
 }
 
 /// "Writing <title>" for the order a scribe is at; a book not yet
@@ -2368,5 +2373,11 @@ mod tests {
             care_words(Vec::new(), true, &["no doctor", "no hospital bed"]),
             "Sick: the rot (no doctor, no hospital bed)"
         );
+    }
+
+    #[test]
+    fn a_state_line_says_an_axe_and_a_pick() {
+        assert_eq!(super::has_words(sim::ItemKind::Axe), ", has an axe");
+        assert_eq!(super::has_words(sim::ItemKind::Pick), ", has a pick");
     }
 }
