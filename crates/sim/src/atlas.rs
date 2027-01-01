@@ -7,7 +7,8 @@
 use crate::people::{HISTORY_YEARS, Register};
 use crate::rng::Rng;
 use crate::settlement::{
-    Faction, Relations, Settlement, form_factions, form_warren_factions, place_towns, place_warrens,
+    Faction, Relations, Settlement, SettlementId, WorldMap, form_factions, form_warren_factions,
+    neighbours, place_towns, place_warrens,
 };
 use crate::worldgen::Worldgen;
 use std::cmp::Reverse;
@@ -178,6 +179,55 @@ fn raise_volcanoes(seed: u64, size: u32, want: Option<usize>, regions: &mut [Reg
     }
 }
 
+/// Why a land region may not be founded on: someone lives on it, or less
+/// than a day's travel away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Taken {
+    Here(SettlementId),
+    Near(SettlementId),
+}
+
+/// The travel days a new site keeps from anyone living.
+const KEEP_OFF: u32 = 1;
+
+/// Per region, who of `lived` is under `days` of travel from it.
+fn within(
+    map: &WorldMap,
+    lived: impl Iterator<Item = SettlementId>,
+    days: u32,
+) -> Vec<Option<Taken>> {
+    let size = map.size;
+    let index = |(x, y): (u32, u32)| (y * size + x) as usize;
+    let mut taken = vec![None; (size * size) as usize];
+    let mut open = BinaryHeap::new();
+    for i in lived {
+        let s = &map.settlements[usize::from(i)];
+        open.push(Reverse((0, i, (s.x, s.y))));
+    }
+    // Walked backwards from each place: a trip from `n` through `at` pays
+    // for entering `at`.
+    while let Some(Reverse((d, who, at))) = open.pop() {
+        if taken[index(at)].is_some() {
+            continue;
+        }
+        taken[index(at)] = Some(if d == 0 {
+            Taken::Here(who)
+        } else {
+            Taken::Near(who)
+        });
+        let next = d + u32::from(map.crossing(at.0, at.1));
+        if next >= days {
+            continue;
+        }
+        for n in neighbours(size, at.0, at.1) {
+            if map.crossing(n.0, n.1) > 0 && taken[index(n)].is_none() {
+                open.push(Reverse((next, who, n)));
+            }
+        }
+    }
+    taken
+}
+
 /// What a site to settle offers, from its region and the ones around it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SiteInfo {
@@ -335,6 +385,17 @@ impl Atlas {
     /// Settling on water is refused; everything else can be settled.
     pub fn can_settle(&self, x: u32, y: u32) -> bool {
         x < self.size && y < self.size && !self.get(x, y).biome.is_water()
+    }
+
+    /// The regions a colony may not be founded on though they are land, row
+    /// by row. A settlement that is not a ruin, as the world map draws it,
+    /// is lived in. Walks the whole map, so work it out once.
+    pub fn taken(&self) -> Vec<Option<Taken>> {
+        // Any site will do: only the travel costs and the places are used.
+        let map = WorldMap::new(self, (0, 0));
+        let lived =
+            (0..self.settlements.len() as SettlementId).filter(|&i| !self.people.lore.is_ruin(i));
+        within(&map, lived, KEEP_OFF)
     }
 
     pub fn site(&self, x: u32, y: u32) -> SiteInfo {
@@ -1024,5 +1085,100 @@ mod tests {
                 .sum::<f32>()
         };
         assert!(side(20) > side(34) * 1.5, "{} vs {}", side(20), side(34));
+    }
+
+    fn at(atlas: &Atlas, i: SettlementId) -> usize {
+        let s = &atlas.settlements[usize::from(i)];
+        (s.y * atlas.size + s.x) as usize
+    }
+
+    fn lived(atlas: &Atlas) -> impl Iterator<Item = SettlementId> + '_ {
+        (0..atlas.settlements.len() as SettlementId).filter(|&i| !atlas.people.lore.is_ruin(i))
+    }
+
+    #[test]
+    fn a_living_town_warren_and_camp_are_taken_and_the_region_beside_is_free() {
+        use crate::SettlementKind::{Camp, Town, Warren};
+        let mut left = vec![Town, Warren, Camp];
+        for seed in 0..36 {
+            let atlas = Atlas::generate(seed, 65);
+            let taken = atlas.taken();
+            let map = WorldMap::new(&atlas, (0, 0));
+            for i in lived(&atlas) {
+                let s = &atlas.settlements[usize::from(i)];
+                assert_eq!(taken[at(&atlas, i)], Some(Taken::Here(i)), "{}", s.name);
+                let beside = neighbours(atlas.size, s.x, s.y).find(|&n| {
+                    atlas.can_settle(n.0, n.1)
+                        && lived(&atlas).all(|o| {
+                            let o = &atlas.settlements[usize::from(o)];
+                            (o.x, o.y) != n
+                        })
+                });
+                let Some(n) = beside else { continue };
+                assert!(map.travel_days(n, (s.x, s.y)).unwrap() >= KEEP_OFF);
+                assert_eq!(taken[(n.1 * atlas.size + n.0) as usize], None);
+                left.retain(|&k| k != s.kind);
+            }
+            if left.is_empty() {
+                return;
+            }
+        }
+        panic!("no seed has a living {left:?}");
+    }
+
+    #[test]
+    fn taken_follows_the_travel_days_of_the_world() {
+        let atlas = Atlas::generate(5, 65);
+        let map = WorldMap::new(&atlas, (0, 0));
+        let days = 4;
+        let taken = within(&map, lived(&atlas), days);
+        let mut near = 0;
+        for y in 0..atlas.size {
+            for x in 0..atlas.size {
+                let beside: Vec<_> = lived(&atlas)
+                    .filter(|&i| {
+                        let s = &atlas.settlements[usize::from(i)];
+                        s.x.abs_diff(x) < days && s.y.abs_diff(y) < days
+                    })
+                    .collect();
+                let close = |i: SettlementId| {
+                    let s = &atlas.settlements[usize::from(i)];
+                    atlas.can_settle(x, y)
+                        && map
+                            .travel_days((x, y), (s.x, s.y))
+                            .is_some_and(|d| d < days)
+                };
+                let got = taken[(y * atlas.size + x) as usize];
+                assert_eq!(got.is_some(), beside.into_iter().any(close), "{x},{y}");
+                if let Some(Taken::Near(i)) = got {
+                    assert!(close(i), "{x},{y}");
+                    near += 1;
+                }
+            }
+        }
+        assert!(near > 0);
+    }
+
+    #[test]
+    fn a_ruin_is_free_until_someone_lives_on_it_again() {
+        let (mut atlas, ruin) = (0..36)
+            .find_map(|seed| {
+                let atlas = Atlas::generate(seed, 65);
+                let taken = atlas.taken();
+                let ruin = atlas
+                    .people
+                    .lore
+                    .ruins
+                    .iter()
+                    .map(|r| r.place)
+                    .find(|&p| taken[at(&atlas, p)].is_none());
+                ruin.map(|p| (atlas, p))
+            })
+            .expect("a world with an empty ruin");
+        let mut warren = atlas.settlements[usize::from(ruin)].clone();
+        warren.kind = crate::SettlementKind::Warren;
+        atlas.settlements.push(warren);
+        let new = (atlas.settlements.len() - 1) as SettlementId;
+        assert_eq!(atlas.taken()[at(&atlas, ruin)], Some(Taken::Here(new)));
     }
 }

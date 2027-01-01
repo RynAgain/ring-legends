@@ -55,8 +55,8 @@ pub use arena::{ARENA_SURFACE, arena_middle, arena_world};
 pub use army::{ARMY_MAX, ARMY_STAY, Army, ArmyGoal, ArmyPlan, Clash, clash};
 pub use arts::{ArtForm, ArtKind};
 pub use atlas::{
-    ATLAS_SIZES, Atlas, Biome, HILLS_AT, MOUNTAINS_AT, Region, SEA_LEVEL, SiteInfo, WATER_REACH,
-    Water, place_name,
+    ATLAS_SIZES, Atlas, Biome, HILLS_AT, MOUNTAINS_AT, Region, SEA_LEVEL, SiteInfo, Taken,
+    WATER_REACH, Water, place_name,
 };
 pub use beast::{BEAST_NAMES, BeastDef, BeastKind, Megabeast};
 pub use book::{

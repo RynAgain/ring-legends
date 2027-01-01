@@ -291,12 +291,17 @@ fn info_text(atlas: &Atlas, at: (u32, u32), reached: &mut Reached) -> String {
     lines.join("\n")
 }
 
-/// The land region nearest the middle of the map.
+/// The region free to found on nearest the middle of the map.
+#[cfg(test)]
 pub fn start(atlas: &Atlas) -> (u32, u32) {
+    first_marker(atlas, &atlas.taken())
+}
+
+fn first_marker(atlas: &Atlas, taken: &[Option<sim::Taken>]) -> (u32, u32) {
     let mid = (atlas.size / 2) as i64;
     (0..atlas.size)
         .flat_map(|y| (0..atlas.size).map(move |x| (x, y)))
-        .filter(|&(x, y)| atlas.can_settle(x, y))
+        .filter(|&(x, y)| atlas.can_settle(x, y) && taken[(y * atlas.size + x) as usize].is_none())
         .min_by_key(|&(x, y)| (x as i64 - mid).pow(2) + (y as i64 - mid).pow(2))
         .unwrap_or((atlas.size / 2, atlas.size / 2))
 }
@@ -451,6 +456,9 @@ struct SiteMap;
 struct Mark;
 
 #[derive(Component)]
+struct Ring;
+
+#[derive(Component)]
 struct Heading;
 
 #[derive(Component)]
@@ -600,9 +608,12 @@ fn open(
     if let Some(preview) = slots.preview {
         screen::fill(&mut commands, preview, &[map]);
     }
+    let first = picking
+        .is_none()
+        .then(|| first_marker(atlas, &overlay.taken));
     commands.insert_resource(overlay);
-    if picking.is_none() {
-        commands.insert_resource(Picking::new(start(atlas), AREAS[1].1));
+    if let Some(first) = first {
+        commands.insert_resource(Picking::new(first, AREAS[1].1));
         commands.insert_resource(Zoom::default());
     } else if zoom.is_none() {
         let around = picking
@@ -778,6 +789,7 @@ fn click(
                 said = Some(look_closer(atlas, &mut picking));
             }
         }
+        Some(Pick::Settle) if overlay.taken(picking.at).is_some() => {}
         Some(Pick::Settle) => {
             let (x, y) = picking.at;
             picking.start_square(atlas);
@@ -926,10 +938,38 @@ fn rebuild(
         let mark = spawn_mark(&mut commands, landmark, window, zoom.0.is_some());
         commands.entity(map).add_child(mark);
     }
+    for landmark in overlay.landmarks.iter().filter(|l| window.contains(l.at)) {
+        if overlay.taken(landmark.at).is_some() {
+            let ring = spawn_ring(&mut commands, landmark.at, window, zoom.0.is_some());
+            commands.entity(map).add_child(ring);
+        }
+    }
     for (at, _) in overlay.beasts.iter().filter(|(at, _)| window.contains(*at)) {
         let mark = spawn_lair(&mut commands, window, *at, zoom.0.is_some());
         commands.entity(map).add_child(mark);
     }
+}
+
+/// The mark covers most of its region, so a refused one is ringed too.
+fn spawn_ring(commands: &mut Commands, at: (u32, u32), window: Window, big: bool) -> Entity {
+    let size: f32 = if big { 20.0 } else { 13.0 };
+    let centre = window.centre_px(at);
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(centre.x - size / 2.0),
+                top: Val::Px(centre.y - size / 2.0),
+                width: Val::Px(size),
+                height: Val::Px(size),
+                border: UiRect::all(Val::Px(2.0)),
+                ..default()
+            },
+            BorderColor::from(Color::BLACK),
+            Mark,
+            Ring,
+        ))
+        .id()
 }
 
 /// A megabeast's lair: a purple diamond.
@@ -1004,12 +1044,12 @@ fn spawn_mark(commands: &mut Commands, landmark: &Landmark, window: Window, name
             border_radius: BorderRadius::all(Val::Px(round)),
             ..default()
         },
-        BackgroundColor(if landmark.ruined {
+        BackgroundColor(if landmark.ruined.is_some() {
             Color::srgb_u8(40, 40, 40)
         } else {
             Color::srgb_u8(r, g, b)
         }),
-        BorderColor::from(if landmark.ruined {
+        BorderColor::from(if landmark.ruined.is_some() {
             Color::srgb_u8(200, 60, 60)
         } else {
             edge
@@ -1112,7 +1152,7 @@ fn show(
     for (button, mut node) in &mut buttons {
         let shown = match button.0 {
             Pick::Closer => !picking.close,
-            Pick::Settle => picking.close,
+            Pick::Settle => picking.close && overlay.taken((x, y)).is_none(),
             Pick::ZoomOut => zoom.0.is_some() || picking.close,
             _ => continue,
         };
@@ -1137,6 +1177,9 @@ fn show(
     let near = overlay.here_line((x, y));
     if !near.is_empty() {
         lines = format!("{near}\n{lines}");
+    }
+    if let Some(why) = overlay.site_line((x, y)) {
+        lines = format!("{why}\n{lines}");
     }
     let (area, cost) = area_lines(picking.chunks, crate::DEPTH);
     for mut text in &mut info {
@@ -1826,5 +1869,130 @@ mod tests {
             pixels(&mut app).len(),
             (REGION_TILES * REGION_TILES * 4) as usize
         );
+    }
+
+    /// A world and one of its regions with a living place, and one with an
+    /// empty ruin.
+    fn taken_and_ruin() -> (Atlas, (u32, u32), (u32, u32)) {
+        (0..36)
+            .find_map(|seed| {
+                let atlas = Atlas::generate(seed, 65);
+                let overlay = Overlay::build(&atlas);
+                let place = |ruin: bool| {
+                    overlay
+                        .landmarks
+                        .iter()
+                        .find(|l| {
+                            l.ruined.is_some() == ruin && overlay.taken(l.at).is_none() == ruin
+                        })
+                        .map(|l| l.at)
+                };
+                let (lived, ruin) = (place(false)?, place(true)?);
+                Some((atlas, lived, ruin))
+            })
+            .expect("a world with a living place and a ruin")
+    }
+
+    fn rings(app: &mut App) -> usize {
+        let mut rings = app.world_mut().query_filtered::<(), With<Ring>>();
+        rings.iter(app.world()).count()
+    }
+
+    /// The picker with the marker on `at`, after `steps` presses of Look closer.
+    fn picker_on(atlas: &Atlas, at: (u32, u32), steps: usize) -> App {
+        let mut app = screen(atlas.clone());
+        app.world_mut().resource_mut::<Picking>().at = at;
+        app.update();
+        for _ in 0..steps {
+            press(&mut app, Pick::Closer);
+        }
+        app
+    }
+
+    #[test]
+    fn a_lived_in_region_is_marked_and_says_why_and_cannot_be_settled() {
+        let (atlas, at, _) = taken_and_ruin();
+        let why = Overlay::build(&atlas).site_line(at).unwrap();
+        assert!(why.starts_with("The "), "{why}");
+        assert!(why.ends_with(" stands here"), "{why}");
+        for steps in 0..3 {
+            let mut app = picker_on(&atlas, at, steps);
+            assert_eq!(picking(&app).close, steps == 2);
+            let said = info(&mut app);
+            assert_eq!(said.lines().next(), Some(why.as_str()), "{steps}");
+            assert!(!shown(&mut app, Pick::Settle), "{steps}");
+            assert_eq!(rings(&mut app) > 0, steps < 2, "{steps}");
+            press(&mut app, Pick::Settle);
+            assert!(!left(&app), "{steps}");
+            assert!(!app.world().contains_resource::<Founding>(), "{steps}");
+        }
+    }
+
+    #[test]
+    fn refused_regions_are_tinted_apart_from_ruled_out_ones() {
+        let (atlas, at, ruin) = taken_and_ruin();
+        let overlay = Overlay::build(&atlas);
+        let one = Window {
+            x0: at.0,
+            y0: at.1,
+            span: 1,
+        };
+        let plain = Lens::default();
+        let mut lens = Lens::default();
+        lens.toggle(Filter::Warm);
+        let ground = vec![90u8; (REGION_TILES * REGION_TILES * 4) as usize];
+        let shade = |lens: &Lens| {
+            let up_close = overlay.over_region(&ground, at, None, (0, 0), lens);
+            (overlay.paint_with(one, 1, lens), up_close)
+        };
+        assert_eq!(shade(&plain), shade(&lens), "the finder leaves it as it is");
+        assert_ne!(shade(&plain).1, ground);
+        assert!(!overlay.matches(at, &plain) && overlay.matches(ruin, &plain));
+    }
+
+    #[test]
+    fn a_ruin_says_so_and_can_be_settled() {
+        let (atlas, _, at) = taken_and_ruin();
+        let year = atlas
+            .people
+            .lore
+            .ruins
+            .iter()
+            .filter(|r| {
+                let s = &atlas.settlements[usize::from(r.place)];
+                (s.x, s.y) == at
+            })
+            .map(|r| r.since)
+            .max()
+            .unwrap();
+        let mut app = picker_on(&atlas, at, 2);
+        let said = info(&mut app);
+        let line = said.lines().next().unwrap();
+        assert!(line.starts_with("Ruin of "), "{line}");
+        assert!(line.ends_with(&format!(", empty since {year}")), "{line}");
+        assert!(shown(&mut app, Pick::Settle));
+        press(&mut app, Pick::Settle);
+        assert_eq!(app.world().resource::<Founding>().at, at);
+    }
+
+    #[test]
+    fn next_match_passes_over_refused_regions() {
+        let (atlas, at, _) = taken_and_ruin();
+        let overlay = Overlay::build(&atlas);
+        let before = (at.0 - 1, at.1);
+        let next = overlay.next_match(before, &Lens::default()).unwrap();
+        assert_ne!(next, at);
+        assert!(overlay.taken(next).is_none());
+    }
+
+    #[test]
+    fn every_small_world_has_free_land_and_a_first_marker_on_it() {
+        for seed in 0..36 {
+            let atlas = Atlas::generate(seed, sim::ATLAS_SIZES[0]);
+            let taken = atlas.taken();
+            let (x, y) = first_marker(&atlas, &taken);
+            assert!(atlas.can_settle(x, y), "{seed}");
+            assert_eq!(taken[(y * atlas.size + x) as usize], None, "{seed}");
+        }
     }
 }

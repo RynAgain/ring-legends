@@ -9,7 +9,7 @@ use crate::newworld::{MAP_PX, preview};
 use bevy::prelude::{Resource, Vec2};
 use sim::{
     Atlas, CHUNK, Column, FactionId, Folk, REGION_TILES, Settlement, SettlementKind, Square,
-    Surface, Water, WorldMap,
+    Surface, Taken, Water, WorldMap,
 };
 
 /// Regions across the zoomed view: the clicked region and the land around.
@@ -244,8 +244,8 @@ pub struct Landmark {
     pub kind: SettlementKind,
     pub at: (u32, u32),
     pub faction: FactionId,
-    /// Nobody lives there since a war.
-    pub ruined: bool,
+    /// The year it was left empty; none while someone lives there.
+    pub ruined: Option<i32>,
 }
 
 /// Landmarks, territory and roads of a world, worked out once.
@@ -265,6 +265,8 @@ pub struct Overlay {
     bridges: Vec<(u32, u32)>,
     factions: Vec<(String, sim::Folk)>,
     ground: Vec<Ground>,
+    /// Per region: who keeps a colony off it.
+    pub taken: Vec<Option<Taken>>,
     /// Per region: the nearest town, town of Men and goblin place.
     near_town: Vec<Near>,
     near_men: Vec<Near>,
@@ -377,6 +379,7 @@ impl Overlay {
                 .map(|b| (b.lair, b.title()))
                 .collect(),
             ground,
+            taken: atlas.taken(),
             stamp: atlas.map_stamp(),
             size: atlas.size,
             base: preview(atlas),
@@ -389,7 +392,14 @@ impl Overlay {
                     kind: s.kind,
                     at: (s.x, s.y),
                     faction: s.faction,
-                    ruined: atlas.people.lore.is_ruin(i as sim::SettlementId),
+                    ruined: atlas
+                        .people
+                        .lore
+                        .ruins
+                        .iter()
+                        .filter(|r| usize::from(r.place) == i)
+                        .map(|r| r.since)
+                        .max(),
                 })
                 .collect(),
             owner,
@@ -405,6 +415,35 @@ impl Overlay {
 
     fn index(&self, (x, y): (u32, u32)) -> usize {
         (y * self.size + x) as usize
+    }
+
+    pub fn taken(&self, cell: (u32, u32)) -> Option<Taken> {
+        self.taken[self.index(cell)]
+    }
+
+    /// Why a region is refused, or which ruin a colony there would reclaim.
+    pub fn site_line(&self, cell: (u32, u32)) -> Option<String> {
+        match self.taken(cell) {
+            Some(Taken::Here(s)) => {
+                let s = &self.landmarks[usize::from(s)];
+                let kind = s.kind.name().to_lowercase();
+                Some(format!("The {kind} of {} stands here", s.name))
+            }
+            Some(Taken::Near(s)) => {
+                let name = &self.landmarks[usize::from(s)].name;
+                Some(format!("Less than a day from {name}"))
+            }
+            None => self
+                .landmarks
+                .iter()
+                .filter(|l| l.at == cell)
+                .filter_map(|l| l.ruined.map(|since| (since, l)))
+                .max_by_key(|&(since, _)| since)
+                .map(|(since, l)| {
+                    let kind = l.kind.name();
+                    format!("Ruin of {} {kind}, empty since {since}", l.name)
+                }),
+        }
     }
 
     /// Regions to the nearest megabeast lair.
@@ -430,6 +469,7 @@ impl Overlay {
         let i = self.index(cell);
         let g = self.ground[i];
         g.land
+            && self.taken[i].is_none()
             && match filter {
                 Filter::Water => matches!(g.water, Water::River | Water::Lake | Water::Coast),
                 Filter::Ore => g.ore >= RICH_ORE,
@@ -442,11 +482,23 @@ impl Overlay {
             }
     }
 
-    /// Whether a region fits every filter that is on.
+    /// Whether a region may be founded on and fits every filter that is on.
     pub fn matches(&self, cell: (u32, u32), lens: &Lens) -> bool {
-        Filter::ALL
-            .iter()
-            .all(|&f| !lens.on(f) || self.fits(cell, f))
+        self.taken(cell).is_none()
+            && Filter::ALL
+                .iter()
+                .all(|&f| !lens.on(f) || self.fits(cell, f))
+    }
+
+    /// A region's colour once the refused and the ruled out are marked.
+    fn marked(&self, cell: (u32, u32), colour: [u8; 3], lens: &Lens) -> [u8; 3] {
+        if self.taken(cell).is_some() {
+            mix(colour, TAKEN_RGB, TAKEN_TINT)
+        } else if lens.any() && !self.matches(cell, lens) {
+            colour.map(|c| (f32::from(c) * DIM) as u8)
+        } else {
+            colour
+        }
     }
 
     /// How many regions fit the filters.
@@ -611,9 +663,7 @@ impl Overlay {
                 } else if let Some((tint, share)) = self.layer_tint(cell, lens.layer) {
                     colour = mix(colour, tint, share * LAYER_OVER_LAND);
                 }
-                if lens.any() && !self.matches(cell, lens) {
-                    colour = colour.map(|c| (f32::from(c) * DIM) as u8);
-                }
+                colour = self.marked(cell, colour, lens);
                 out[at..at + 3].copy_from_slice(&colour);
             }
         }
@@ -635,15 +685,15 @@ impl Overlay {
         let mut out = ground.to_vec();
         self.draw_road_up_close(&mut out, cell);
         let tint = self.layer_tint(cell, lens.layer);
-        let dim = lens.any() && !self.matches(cell, lens);
-        if tint.is_some() || dim {
+        let taken = self.taken(cell).is_some();
+        if tint.is_some() || (lens.any() && !self.matches(cell, lens) && !taken) {
             for px in out.as_chunks_mut::<4>().0 {
                 let mut colour = [px[0], px[1], px[2]];
                 if let Some((tint, share)) = tint {
                     colour = mix(colour, tint, share * LAYER_OVER_LAND);
                 }
-                if dim {
-                    colour = colour.map(|c| (f32::from(c) * DIM) as u8);
+                if !taken {
+                    colour = self.marked(cell, colour, lens);
                 }
                 px[..3].copy_from_slice(&colour);
             }
@@ -656,6 +706,13 @@ impl Overlay {
             for y in 0..size {
                 let to = ((top + y) * side + left) * 4;
                 out[to..to + size * 4].copy_from_slice(&inside[y * size * 4..(y + 1) * size * 4]);
+            }
+        }
+        // Over the square too: nothing of a refused region can be founded.
+        if taken {
+            for px in out.as_chunks_mut::<4>().0 {
+                let colour = self.marked(cell, [px[0], px[1], px[2]], lens);
+                px[..3].copy_from_slice(&colour);
             }
         }
         out
@@ -701,10 +758,7 @@ impl Overlay {
             let share = if edge { BORDER_TINT } else { TINT };
             colour = mix(colour, faction_color(f), share);
         }
-        if lens.any() && !self.matches(cell, lens) {
-            colour = colour.map(|c| (f32::from(c) * DIM) as u8);
-        }
-        colour
+        self.marked(cell, colour, lens)
     }
 
     /// The colour and strength a layer tints a region with; none for water.
@@ -749,6 +803,9 @@ const NEAR_BEAST: u32 = 8;
 
 /// Share of the light a region keeps when the finder rules it out.
 const DIM: f32 = 0.3;
+/// Regions a colony may not be founded on.
+const TAKEN_RGB: [u8; 3] = [190, 0, 0];
+const TAKEN_TINT: f32 = 0.6;
 
 /// `from` blended toward `to` by `share`, 0 to 1.
 fn mix(from: [u8; 3], to: [u8; 3], share: f32) -> [u8; 3] {
@@ -1040,7 +1097,10 @@ mod tests {
         };
         let (mut edge, mut inside) = (0, 0);
         for cell in (0..size).flat_map(|y| (0..size).map(move |x| (x, y))) {
-            let Some(f) = overlay.owner_at(cell) else {
+            let owner = overlay
+                .owner_at(cell)
+                .filter(|_| overlay.taken(cell).is_none());
+            let Some(f) = owner else {
                 continue;
             };
             let on_edge = around(size, cell)
@@ -1087,10 +1147,12 @@ mod tests {
     fn no_filter_matches_every_region_and_each_filter_only_narrows() {
         for (atlas, overlay) in worlds() {
             let all = (atlas.size * atlas.size) as usize;
-            assert_eq!(overlay.match_count(&Lens::default()), all);
+            let free = all - overlay.taken.iter().flatten().count();
+            assert!(free < all);
+            assert_eq!(overlay.match_count(&Lens::default()), free);
             for f in Filter::ALL {
                 let one = overlay.match_count(&lens_of(f));
-                assert!(one <= all);
+                assert!(one <= free);
                 let mut both = lens_of(f);
                 if f != Filter::NoAquifer {
                     both.toggle(Filter::NoAquifer);
@@ -1331,8 +1393,14 @@ mod tests {
             .as_chunks::<4>()
             .0
             .iter()
-            .zip(tinted.as_chunks::<4>().0);
-        for (was, now) in pairs.filter(|(was, _)| sea(was)) {
+            .zip(tinted.as_chunks::<4>().0)
+            .enumerate();
+        let refused = |p: usize| {
+            let region = |v: usize| (v * window.span as usize / side) as u32;
+            let cell = (window.x0 + region(p % side), window.y0 + region(p / side));
+            overlay.taken(cell).is_some()
+        };
+        for (_, (was, now)) in pairs.filter(|(p, (was, _))| sea(was) && !refused(*p)) {
             assert!(now == was || now[..3] == ROAD || now[..3] == BRIDGE);
         }
         let dimmed = overlay.over_land(&land, side, window, &lens);
