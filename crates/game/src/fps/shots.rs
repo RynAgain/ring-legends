@@ -937,6 +937,26 @@ pub(super) struct Stage {
     camera: Entity,
 }
 
+pub(crate) fn grid(world: &sim::World) -> Grid {
+    Grid::build(world.map(), |z| {
+        crate::systems::level_decor(world, z, false)
+    })
+}
+
+/// Builds all of `grid`, and says how many pictures it asks for.
+pub(crate) fn build(grid: &Grid) -> usize {
+    let (sx, sy, sz) = grid.size;
+    let mut atlas = Atlas::default();
+    for cz in 0..sz / sim::CHUNK {
+        for cy in 0..sy / sim::CHUNK {
+            for cx in 0..sx / sim::CHUNK {
+                std::hint::black_box(mesh::build(grid, &mut atlas, (cx, cy, cz)));
+            }
+        }
+    }
+    atlas.len()
+}
+
 const VIEW: (u32, u32) = (480, 300);
 
 impl Stage {

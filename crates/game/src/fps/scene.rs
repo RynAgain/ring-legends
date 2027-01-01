@@ -92,6 +92,7 @@ fn things(d: Decor) -> Decor {
         magma: d.magma,
         fire: d.fire,
         cart: d.cart,
+        turf: d.turf,
         ..Decor::default()
     }
 }

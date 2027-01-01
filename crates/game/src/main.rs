@@ -13,6 +13,9 @@ mod homes;
 mod hud;
 mod iso_view;
 mod keys;
+mod land;
+#[cfg(test)]
+mod land_shots;
 mod legends;
 mod missions;
 mod motion;

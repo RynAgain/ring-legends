@@ -32,6 +32,7 @@ pub(crate) use pixel::{trunk_half, trunk_side};
 pub const BEAST_SIDE: usize = pixel::BIG;
 pub use pixel::{BED_GHOST, MonsterLook, dig_color, piece_color, zone_color};
 pub(crate) use pixel::{FELL_MARK, FURROW, SPROUT, crop_color, mix, noise, scale};
+use crate::land::{Corners, Lands};
 use shapes::{Part, Thing};
 use sim::{
     CHUNK, CropKind, DigKind, Furniture, ItemKind, LifeStage, Map, MaterialId, Piece, Pos,
@@ -349,6 +350,9 @@ pub struct Decor {
     /// A plan or job on a level above (`up`) or below (`down`) this tile.
     pub up: bool,
     pub down: bool,
+    /// What the ground is like where its soil lies under the sky, here or
+    /// down through open air.
+    pub turf: Corners,
 }
 
 /// What the level above shows through as a faint outline.
@@ -1061,6 +1065,14 @@ pub fn lay_ground(
     }
 }
 
+/// Says what the ground is like on every tile.
+pub fn lay_lands(map: &Map, decor: &mut [Decor], lands: &Lands) {
+    let sx = map.size().0;
+    for (i, d) in (0..).zip(decor) {
+        d.turf = lands.at(i % sx, i / sx);
+    }
+}
+
 /// Draws level `z` into `out`, which holds `width * px` by `height * px`
 /// RGBA pixels for the art's `px`, top row first.
 #[cfg(test)]
@@ -1110,9 +1122,10 @@ pub fn part_chunk_water(
         let (lx, ly) = (i % CHUNK, i / CHUNK);
         let (x, y) = (cx * CHUNK + lx, cy * CHUNK + ly);
         let p = Pos::new(x, y, z);
+        let here = decor[(y * sx + x) as usize];
         let (from, marks, shade) = match deep.then(|| deep_target(map, p)).flatten() {
-            Some((far, depth)) => (far, Decor::default(), DEEP_SHADE[depth - 1]),
-            None => (p, decor[(y * sx + x) as usize], 100),
+            Some((far, depth)) => (far, below(here), DEEP_SHADE[depth - 1]),
+            None => (p, here, 100),
         };
         if !art.part_water(map, marks, from, &mut tile) {
             continue;
@@ -1152,14 +1165,10 @@ fn draw_tiles(
     let (sx, px) = (map.size().0, art.px());
     let mut tile = vec![[0; 3]; (px * px) as usize];
     for (x, y, slot_x, slot_y) in tiles {
-        art.paint(
-            map,
-            decor[(y * sx + x) as usize],
-            Pos::new(x, y, z),
-            &mut tile,
-        );
+        let here = decor[(y * sx + x) as usize];
+        art.paint(map, here, Pos::new(x, y, z), &mut tile);
         if let Some((far, depth)) = deep.then(|| deep_target(map, Pos::new(x, y, z))).flatten() {
-            show_deeper(art, map, far, depth, &mut tile);
+            show_deeper(art, map, (far, depth), below(here), &mut tile);
         }
         for (i, c) in tile.iter().enumerate() {
             let (dx, dy) = (i as i32 % px, i as i32 / px);
@@ -1188,10 +1197,24 @@ fn deep_target(map: &Map, p: Pos) -> Option<(Pos, usize)> {
     None
 }
 
+/// What is known of a level seen down through the open air at `here`.
+fn below(here: Decor) -> Decor {
+    Decor {
+        turf: here.turf,
+        ..Decor::default()
+    }
+}
+
 /// Replaces `tile`, which shows `far` only dimly, with `far` as it looks
 /// from above, darker the more levels `depth` it lies down.
-fn show_deeper(art: &dyn Art, map: &Map, far: Pos, depth: usize, tile: &mut [Rgb]) {
-    art.paint(map, Decor::default(), far, tile);
+fn show_deeper(
+    art: &dyn Art,
+    map: &Map,
+    (far, depth): (Pos, usize),
+    decor: Decor,
+    tile: &mut [Rgb],
+) {
+    art.paint(map, decor, far, tile);
     for c in tile.iter_mut() {
         *c = c.map(|v| (u32::from(v) * DEEP_SHADE[depth - 1] / 100) as u8);
     }

@@ -1,6 +1,7 @@
 //! The in-play systems: input, the sim clock, drawing, the HUD and the side panel.
 
 use super::*;
+use crate::land::Lands;
 use crate::people_art::{self, PeopleArt};
 use crate::water_draw::{Pool, Pools, Under};
 
@@ -959,6 +960,9 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
         (j.target, mark)
     });
     let mut marks = render::designations(map, jobs, z);
+    let (wide, tall, _) = map.size();
+    let lands = Lands::of(world.world_map(), (wide, tall));
+    render::lay_lands(map, &mut marks, &lands);
     let waiting = world.waiting_on_trees();
     let plans: Vec<Pos> = world
         .jobs()
