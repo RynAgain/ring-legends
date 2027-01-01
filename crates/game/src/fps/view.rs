@@ -1060,11 +1060,15 @@ fn creatures(
             .custom_size
             .map_or(1.0, |s| s.x / crate::render::TILE as f32);
         let toward = at - Vec2::new(eye.x, eye.z);
-        let colonist =
-            citizen.and_then(|c| Some(citizen_look(world, c.0, world.citizens().get(c.0)?)));
+        let colonist = citizen.and_then(|id| {
+            let c = world.citizens().get(id.0)?;
+            let theirs = looks.people.looks(world, c.person);
+            Some(citizen_look(world, id.0, c, theirs))
+        });
         let foe = raider.and_then(|r| {
-            let p = world.people().get(world.raiders().get(r.0)?.person);
-            Some(raider_look(p.folk, p.sex))
+            let r = world.raiders().get(r.0)?;
+            let theirs = looks.people.looks(world, Some(r.person));
+            Some(raider_look(world, r, theirs))
         });
         // A person keeps facing a way when stood still; a beast does not.
         let person = colonist.is_some() || foe.is_some();

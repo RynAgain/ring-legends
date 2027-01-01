@@ -248,7 +248,7 @@ fn lying(look: CitizenLook, up: i32) -> Frame {
     let child = look.stage == LifeStage::Child;
     let head = head(look);
     let (x0, x1, _, y1) = head.bounds();
-    let y1 = y1.min(Build::of(look.folk, look.stage).torso_top() + 2);
+    let y1 = y1.min(Build::person(look).torso_top() + 2);
     let end = if child { 25 } else { 29 };
     let (dx, dy) = (3 - x0, 26 - y1);
     let c = colours(look);
@@ -439,15 +439,11 @@ mod tests {
     use super::super::{Art, Baked, Folk, Outfit};
     use super::*;
     use sim::Sex;
-    use std::collections::BTreeMap;
 
     fn look(folk: Folk, stage: LifeStage, sex: Sex, outfit: Outfit) -> CitizenLook {
         CitizenLook {
-            stage,
             folk,
-            sex,
-            outfit,
-            facing: Facing::Front,
+            ..CitizenLook::colony(stage, sex, outfit)
         }
     }
 
@@ -663,38 +659,25 @@ mod tests {
         ));
     }
 
-    /// An elder is the adult drawing in other colours (grey hair, and a
-    /// violet tunic), so its frames cannot be shared with the adult's
-    /// image without a recolour at draw time: the shapes are the same, the
-    /// pixels are not.
+    /// Age shows in the hair alone, so the strips of those still dark at
+    /// sixty are their children's too.
     #[test]
-    fn an_elder_is_the_adult_in_other_colours() {
+    fn an_elder_is_the_adult_gone_grey() {
         let art = Baked::new();
-        let mut differing = 0;
         for look in CitizenLook::colony_variants().filter(|l| l.stage == LifeStage::Adult) {
-            let elder = CitizenLook {
+            let mut elder = CitizenLook {
                 stage: LifeStage::Elder,
                 ..look
             };
-            let mut recolour = BTreeMap::new();
-            for pose in Pose::ALL {
-                let (a, e) = (
-                    art.citizen_frames(look, pose),
-                    art.citizen_frames(elder, pose),
-                );
-                for (fa, fe) in a.iter().zip(&e) {
-                    for (pa, pe) in fa.as_chunks::<4>().0.iter().zip(fe.as_chunks::<4>().0) {
-                        assert_eq!(pa[3], pe[3], "{look:?} {pose:?}: elder shape differs");
-                        if pa[3] != 0 {
-                            let seen = recolour.entry(*pa).or_insert(*pe);
-                            assert_eq!(seen, pe, "{look:?} {pose:?}: one colour became two");
-                            differing += usize::from(pa != pe);
-                        }
-                    }
-                }
+            let idle = |look| art.citizen_frames(look, Pose::Idle).remove(0);
+            assert_eq!(idle(look), idle(elder), "{look:?}");
+            elder.looks.grey = 2;
+            let (a, e) = (idle(look), idle(elder));
+            assert_ne!(a, e, "{look:?}");
+            for (pa, pe) in a.as_chunks::<4>().0.iter().zip(e.as_chunks::<4>().0) {
+                assert_eq!(pa[3], pe[3], "{look:?}: the shape differs");
             }
         }
-        assert!(differing > 0, "an elder has some colour of its own");
     }
 
     mod sheets {

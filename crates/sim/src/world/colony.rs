@@ -86,6 +86,24 @@ impl World {
         }
     }
 
+    /// Settles living strangers among the citizens until there are `n`.
+    #[doc(hidden)]
+    pub fn fill_for_tests(&mut self, n: usize) {
+        let at: Vec<Pos> = self.citizens.iter().map(|(_, c)| c.pos).collect();
+        let strangers: Vec<PersonId> = (0..self.people.len() as PersonId)
+            .rev()
+            .filter(|&id| {
+                let p = self.people.get(id);
+                p.gone.is_none() && matches!(p.home, Home::Town(_))
+            })
+            .step_by(3)
+            .take(n.saturating_sub(at.len()))
+            .collect();
+        for (i, person) in strangers.into_iter().enumerate() {
+            self.add_citizen(at[i % at.len()], Some(person));
+        }
+    }
+
     pub(super) fn add_citizen(&mut self, at: Pos, person: Option<PersonId>) -> CitizenId {
         let labors = person.map_or(Labors::default(), |p| {
             let person = self.people.get(p);

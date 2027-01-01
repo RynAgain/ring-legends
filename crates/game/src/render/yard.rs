@@ -5,7 +5,7 @@ use super::iso::dump::{Image, Unit, render};
 use super::shapes::Thing;
 use super::{Art, Baked, CitizenLook, Decor, MechLook, draw_chunk, lay_made, lay_mechs, lay_rooms};
 use sim::{
-    Folk, Furniture, ItemKind, LifeStage, Map, MaterialId, MechKind, Piece, Pos, Sex, Shape, Tile,
+    Furniture, ItemKind, LifeStage, Map, MaterialId, MechKind, Piece, Pos, Sex, Shape, Tile,
     WorkshopKind, material,
 };
 use std::path::PathBuf;
@@ -211,13 +211,7 @@ impl Yard {
     }
 
     fn people(&self, art: &Baked) -> Vec<Unit> {
-        let look = CitizenLook {
-            stage: LifeStage::Adult,
-            folk: Folk::Men,
-            sex: Sex::Male,
-            outfit: super::Outfit::Apron,
-            facing: super::Facing::Front,
-        };
+        let look = CitizenLook::colony(LifeStage::Adult, Sex::Male, super::Outfit::Apron);
         let mut out = Vec::new();
         // One at work, one behind and one in front of a few benches.
         for i in [1, 3, 7] {

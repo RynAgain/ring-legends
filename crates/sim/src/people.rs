@@ -613,6 +613,19 @@ impl Register {
         )
     }
 
+    /// A register with towns of every folk; wildblood are born only beside
+    /// enough men and elves.
+    #[doc(hidden)]
+    pub fn every_folk_for_tests(seed: u64) -> Register {
+        let towns: Vec<_> = Folk::ALL
+            .into_iter()
+            .chain([Folk::Men, Folk::Men, Folk::Elf, Folk::Elf])
+            .chain(Folk::ALL)
+            .map(|f| (f, Allegiance::Independent))
+            .collect();
+        Self::seeded_lineage(seed, &towns)
+    }
+
     pub(crate) fn seeded_lineage(seed: u64, towns: &[(Folk, Allegiance)]) -> Register {
         let (mut reg, mut rng) = Register::genesis(seed, towns);
         for _ in 0..HISTORY_YEARS {

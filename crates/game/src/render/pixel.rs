@@ -2262,7 +2262,7 @@ mod tests {
     }
 
     use super::super::body::citizen_sprite;
-    use super::super::{CitizenLook, Facing, Folk, Outfit};
+    use super::super::{CitizenLook, Folk, Outfit};
     use super::*;
     use crate::render::*;
     use sim::{LifeStage, Sex};
@@ -2531,11 +2531,11 @@ mod tests {
                 Sex::Male,
                 Outfit::Tunic
             )),
-            citizen_sprite(CitizenLook::colony(
-                LifeStage::Elder,
-                Sex::Male,
-                Outfit::Tunic
-            ))
+            citizen_sprite({
+                let mut elder = CitizenLook::colony(LifeStage::Elder, Sex::Male, Outfit::Tunic);
+                elder.looks.grey = 2;
+                elder
+            })
         );
         for species in Species::EVERY {
             assert_ne!(animal_sprite(species, false), animal_sprite(species, true));
@@ -2743,13 +2743,13 @@ mod tests {
         for folk in Folk::ALL {
             for sex in CitizenLook::SEXES {
                 for outfit in Outfit::ALL {
-                    let look = CitizenLook {
-                        stage: LifeStage::Adult,
+                    let mut look = CitizenLook {
                         folk,
-                        sex,
-                        outfit,
-                        facing: Facing::Front,
+                        ..CitizenLook::colony(LifeStage::Adult, sex, outfit)
                     };
+                    if sex == Sex::Female {
+                        look.looks.style = sim::HairStyle::Long;
+                    }
                     let pixels = citizen_sprite(look);
                     assert_eq!(pixels.len(), SPRITE * SPRITE * 4);
                     assert!(variants.insert(pixels), "{look:?} duplicated a sprite");

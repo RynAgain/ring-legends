@@ -626,6 +626,34 @@ fn costs_of_the_view() {
 }
 
 #[test]
+#[ignore = "timing on a saved fort"]
+fn costs_with_a_crowd() {
+    for n in [80, 200] {
+        let mut world = mat();
+        world.fill_for_tests(n);
+        let mut walk = Walk::on(crate::Sim::running(world), false);
+        walk.app.world_mut().resource_mut::<crate::Sim>().paused = false;
+        let frames = |walk: &mut Walk, what: &str| {
+            let mut all: Vec<Duration> = (0..600)
+                .map(|_| {
+                    let start = Instant::now();
+                    walk.app.update();
+                    start.elapsed()
+                })
+                .collect();
+            all.sort();
+            println!(
+                "{n} people, {what}: median {:?}, 99th {:?}",
+                all[300], all[594]
+            );
+        };
+        frames(&mut walk, "fort view");
+        walk.enter();
+        frames(&mut walk, "first person");
+    }
+}
+
+#[test]
 #[ignore = "draws with the GPU"]
 fn picture_of_the_words_over_it() {
     let mut walk = Walk::new(true);

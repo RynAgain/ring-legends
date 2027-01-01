@@ -222,20 +222,14 @@ fn dump_everyone() {
     let citizen = |folk, sex, pose: Pose| {
         let look = CitizenLook {
             folk,
-            sex,
-            stage: LifeStage::Adult,
-            outfit: Outfit::Tunic,
-            facing: Facing::Front,
+            ..CitizenLook::colony(LifeStage::Adult, sex, Outfit::Tunic)
         };
         art.citizen_frames(look, pose)
     };
     let raider = |folk, outfit| {
         let look = CitizenLook {
             folk,
-            sex: Sex::Male,
-            stage: LifeStage::Adult,
-            outfit,
-            facing: Facing::Front,
+            ..CitizenLook::colony(LifeStage::Adult, Sex::Male, outfit)
         };
         let strip = raider_strip(&art, look);
         let n = super::raider_strip_len();
@@ -324,10 +318,7 @@ fn dump_furniture() {
     let art = Baked::new();
     let look = CitizenLook {
         folk: Folk::Men,
-        sex: Sex::Female,
-        stage: LifeStage::Adult,
-        outfit: Outfit::Tunic,
-        facing: Facing::Front,
+        ..CitizenLook::colony(LifeStage::Adult, Sex::Female, Outfit::Tunic)
     };
     let sit = art.citizen_frames(look, Pose::Sit);
     let craft = art.citizen_frames(look, Pose::Craft);
@@ -368,10 +359,7 @@ fn dump_folk() {
                         art.citizen_frames(
                             CitizenLook {
                                 folk,
-                                sex,
-                                stage: LifeStage::Adult,
-                                outfit: Outfit::Tunic,
-                                facing: Facing::Front,
+                                ..CitizenLook::colony(LifeStage::Adult, sex, Outfit::Tunic)
                             },
                             Pose::Idle,
                         )[0]
@@ -422,10 +410,8 @@ fn dump_people() {
     let idle = |folk, stage, sex, outfit, facing| {
         let look = CitizenLook {
             folk,
-            sex,
-            stage,
-            outfit,
             facing,
+            ..CitizenLook::colony(stage, sex, outfit)
         };
         art.citizen_frames(look, Pose::Idle).remove(0)
     };
@@ -471,10 +457,8 @@ fn dump_people() {
                 .flat_map(|facing| {
                     let look = CitizenLook {
                         folk,
-                        sex: Sex::Male,
-                        stage: LifeStage::Adult,
-                        outfit: Outfit::Tunic,
                         facing,
+                        ..CitizenLook::colony(LifeStage::Adult, Sex::Male, Outfit::Tunic)
                     };
                     art.citizen_frames(look, Pose::Walk)
                 })
@@ -499,10 +483,8 @@ fn dump_people() {
                     .flat_map(|folk| {
                         let look = CitizenLook {
                             folk,
-                            sex: Sex::Male,
-                            stage: LifeStage::Adult,
-                            outfit: Outfit::Tunic,
                             facing,
+                            ..CitizenLook::colony(LifeStage::Adult, Sex::Male, Outfit::Tunic)
                         };
                         art.citizen_frames(look, pose)
                     })
@@ -512,4 +494,239 @@ fn dump_people() {
         let name = format!("poses_{facing:?}.png").to_lowercase();
         sheet(&rows, 32, 4).save(&out.join(name));
     }
+}
+
+/// Real people of a made-up world: each folk and sex from each side, a
+/// family, and then one thing changed at a time.
+#[test]
+#[ignore]
+fn dump_looks() {
+    use super::{Hurt, Kit};
+    use sim::{Beard, FaceMark, HairStyle, Looks, material as m};
+    let out = out_dir();
+    let art = Baked::new();
+    let people = &sim::Register::every_folk_for_tests(7);
+    let n = people.len() as sim::PersonId;
+    let draw = &|look: CitizenLook, facing| {
+        art.citizen_frames(CitizenLook { facing, ..look }, Pose::Idle)
+            .remove(0)
+    };
+    let person = &|id| {
+        let p = people.get(id);
+        let looks = Looks::of(people, id);
+        let outfit = match looks.dress {
+            sim::Dress::Tunic => Outfit::Tunic,
+            sim::Dress::Apron => Outfit::Apron,
+            sim::Dress::Coat => Outfit::Coat,
+        };
+        CitizenLook {
+            folk: p.folk,
+            looks,
+            ..CitizenLook::colony(p.stage(people.year), p.sex, outfit)
+        }
+    };
+    let sides = [Facing::Front, Facing::Side, Facing::Back];
+    // Two grown people of each folk and sex.
+    let rows: Vec<Vec<Vec<u8>>> = Folk::ALL
+        .into_iter()
+        .map(|folk| {
+            [Sex::Female, Sex::Male]
+                .into_iter()
+                .flat_map(|sex| {
+                    (0..n)
+                        .rev()
+                        .filter(move |&id| {
+                            let p = people.get(id);
+                            (p.folk, p.sex) == (folk, sex)
+                                && p.gone.is_none()
+                                && p.stage(people.year) == LifeStage::Adult
+                        })
+                        .take(2)
+                        .flat_map(|id| sides.map(|s| draw(person(id), s)))
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        })
+        .collect();
+    sheet(&rows, 32, 4).save(&out.join("people.png"));
+    // A family of each folk: the parents, then the children.
+    let mut folks = std::collections::BTreeSet::new();
+    let rows: Vec<Vec<Vec<u8>>> = (0..n)
+        .rev()
+        .filter(|&id| people.get(id).sex == Sex::Female && people.children(id).count() >= 3)
+        .filter_map(|id| {
+            let mut all = vec![id, people.get(people.children(id).next()?).father?];
+            all.extend(people.children(id).take(4));
+            let young = people.get(all[0]).stage(people.year) == LifeStage::Adult;
+            (young && folks.insert(people.get(id).folk as usize)).then_some(all)
+        })
+        .take(9)
+        .map(|all| {
+            all.into_iter()
+                .flat_map(|id| {
+                    let mut look = person(id);
+                    look.stage = look.stage.max(LifeStage::Child);
+                    [Facing::Front, Facing::Side].map(|s| draw(look, s))
+                })
+                .collect()
+        })
+        .collect();
+    sheet(&rows, 32, 4).save(&out.join("family.png"));
+
+    let plain = |folk, sex| CitizenLook {
+        folk,
+        ..CitizenLook::colony(LifeStage::Adult, sex, Outfit::Tunic)
+    };
+    let changes: [fn(&mut Looks); 11] = [
+        |_| (),
+        |l| l.girth = -1,
+        |l| l.girth = 1,
+        |l| l.height = -1,
+        |l| l.height = 1,
+        |l| l.strength = -1,
+        |l| l.strength = 1,
+        |l| l.toughness = -1,
+        |l| l.toughness = 1,
+        |l| l.presence = -1,
+        |l| l.presence = 1,
+    ];
+    let mut rows = Vec::new();
+    for folk in [Folk::Men, Folk::Dwarf, Folk::Elf, Folk::Orc, Folk::Goblin] {
+        for facing in [Facing::Front, Facing::Side] {
+            rows.push(
+                changes
+                    .iter()
+                    .map(|change| {
+                        let mut look = plain(folk, Sex::Male);
+                        change(&mut look.looks);
+                        draw(look, facing)
+                    })
+                    .collect(),
+            );
+        }
+    }
+    sheet(&rows, 32, 4).save(&out.join("builds.png"));
+
+    let mut rows = Vec::new();
+    for sex in [Sex::Female, Sex::Male] {
+        for facing in sides {
+            rows.push(
+                HairStyle::ALL
+                    .into_iter()
+                    .map(|style| {
+                        let mut look = plain(Folk::Men, sex);
+                        look.looks.style = style;
+                        look.looks.hair = sim::Hair::Auburn;
+                        draw(look, facing)
+                    })
+                    .collect::<Vec<_>>(),
+            );
+        }
+    }
+    for folk in [Folk::Men, Folk::Dwarf] {
+        for facing in sides {
+            rows.push(
+                Beard::ALL
+                    .into_iter()
+                    .map(|beard| {
+                        let mut look = plain(folk, Sex::Male);
+                        look.looks.beard = beard;
+                        look.looks.hair = sim::Hair::Sandy;
+                        draw(look, facing)
+                    })
+                    .collect(),
+            );
+        }
+    }
+    for facing in sides {
+        rows.push(
+            (0..3u8)
+                .map(|ears| {
+                    let mut look = plain(Folk::Elf, Sex::Male);
+                    look.looks.ears_lost = ears;
+                    draw(look, facing)
+                })
+                .chain([FaceMark::HeavyBrows, FaceMark::Birthmark].map(|mark| {
+                    let mut look = plain(Folk::Men, Sex::Male);
+                    look.looks.marks[0] = Some(mark);
+                    draw(look, facing)
+                }))
+                .collect(),
+        );
+    }
+    sheet(&rows, 32, 4).save(&out.join("hair.png"));
+
+    let whole = |m| Kit {
+        helm: Some(m),
+        mail: Some(m),
+        greaves: Some(m),
+        shield: Some(m),
+    };
+    let mut rows = Vec::new();
+    for facing in sides {
+        let mut row = Vec::new();
+        for kit in [
+            Kit {
+                helm: Some(m::IRON_BAR),
+                ..Kit::default()
+            },
+            Kit {
+                mail: Some(m::IRON_BAR),
+                ..Kit::default()
+            },
+            Kit {
+                greaves: Some(m::IRON_BAR),
+                ..Kit::default()
+            },
+            Kit {
+                shield: Some(m::PLANKS),
+                ..Kit::default()
+            },
+            whole(m::IRON_BAR),
+            whole(m::COPPER_BAR),
+        ] {
+            row.push(draw(
+                CitizenLook {
+                    kit,
+                    ..plain(Folk::Men, Sex::Female)
+                },
+                facing,
+            ));
+        }
+        for folk in [Folk::Dwarf, Folk::Orc, Folk::Elf, Folk::StagWildblood] {
+            row.push(draw(
+                CitizenLook {
+                    kit: whole(m::IRON_BAR),
+                    ..plain(folk, Sex::Male)
+                },
+                facing,
+            ));
+        }
+        rows.push(row);
+        rows.push(
+            (0..4)
+                .flat_map(|part| {
+                    let kinds: &[Hurt] = match part {
+                        0 | 1 => &[Hurt::Cut, Hurt::Burn, Hurt::Dressed],
+                        _ => &[Hurt::Cut, Hurt::Dressed],
+                    };
+                    kinds.iter().map(move |&hurt| {
+                        let mut hurts = [Hurt::None; 4];
+                        hurts[part] = hurt;
+                        hurts
+                    })
+                })
+                .map(|hurts| {
+                    draw(
+                        CitizenLook {
+                            hurts,
+                            ..plain(Folk::Men, Sex::Male)
+                        },
+                        facing,
+                    )
+                })
+                .collect(),
+        );
+    }
+    sheet(&rows, 32, 4).save(&out.join("arms.png"));
 }

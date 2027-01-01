@@ -129,12 +129,23 @@ People are drawn on 32 by 32 frames (see 06) from parts (head, hair, beard, ears
 |---|---|
 | Men | Base body, the widest range of skin and hair |
 | Dwarves | Body 4 rows shorter and 2 columns wider, beards on most adults |
-| Elves | Body 2 rows taller and 1 column narrower, pointed ears |
+| Elves | Body 1 row taller and 1 column narrower, pointed ears |
 | Orcs | Body 2 rows taller and 3 columns wider, green to grey skin, tusks |
 | Goblins | Body 8 rows shorter, large ears, green to yellow skin |
 | Wildblood | Base body with a head, ears and tail layer per stock, fur in the animal's colours |
 
-Each person has a front, a back and a side drawing; the side one is mirrored for the other way. Everyone faces the way they last walked, or their work, their seat's table, a foe or someone near they talk with. The flat and slanted views pick the drawing by the map (walking up the screen shows the back); first person picks it by where the eye stands. This is view state only: nothing is saved or hashed. A person's strip of frames is drawn when first wanted and at most 1024 are kept.
+Each person has a front, a back and a side drawing; the side one is mirrored for the other way. Everyone faces the way they last walked, or their work, their seat's table, a foe or someone near they talk with. The flat and slanted views pick the drawing by the map (walking up the screen shows the back); first person picks it by where the eye stands. This is view state only: nothing is saved or hashed. A person's strip of frames is drawn when first wanted and at most 1280 are kept, which holds a fort of 200 with guests and a raid from all three sides without drawing any twice.
+
+### How a person looks
+
+`sim::Looks::of` is the one source of a person's features, for the drawings and for the words of their page. It is worked out from the register (id, folk, sex, age, parents) each time; nothing is saved or hashed and no other random stream is touched.
+
+- **From the family**: hair colour, eyes, skin, build, height, face, nose, baldness, a mark such as freckles or heavy brows, and the colour of the trim on their clothes come from the mother or the father, who have them from theirs, up to a few generations. Now and then a child strays from both, but never in eyes or skin.
+- **Their own**: hair style, beard, a mole or a birthmark, and the main colour and cut of their clothes.
+- **From the body**: strong, weak, tough, frail, commanding and easy to overlook are the same attribute limits the words of `Mind::words` use, so a drawing and a description cannot disagree.
+- **From life**: hair greys from about two thirds of old age on and ends white; some men go bald; each child an elf man has given an ear for costs the drawing an ear.
+
+Worn helms, mail, greaves and shields are drawn in their material's colour, and the worst wound of each body part shows as blood, a burn, a bruise or a bandage. A feature too small for 32 pixels (nose, eye colour, freckles, mole, gap tooth) is left to the large drawing of the person's page; `CitizenLook::seen` drops it, so that people drawn alike share a strip.
 
 ## Playing a people
 

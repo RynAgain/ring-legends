@@ -2,9 +2,15 @@
 //! and tail, placed by folk and by the side of them seen. A [`Stance`] says
 //! where the limbs are, so one table of poses serves every folk.
 
+mod hair;
+#[cfg(test)]
+mod tests;
+mod worn;
+
 use super::pixel::SPRITE;
 use super::{CitizenLook, Facing, Folk, LifeStage, Outfit, Rgb};
-use sim::Sex;
+use hair::Skull;
+use sim::{BodyPart, Dye, Face, FaceMark, Hair, Sex};
 
 const S: i32 = SPRITE as i32;
 const CLEAR: [u8; 4] = [0; 4];
@@ -139,6 +145,19 @@ impl Part {
         self.paint(f);
     }
 
+    /// Stamped with no line across the box given (left, right, top, bottom):
+    /// hair grows out of a head, it does not lie on it.
+    fn grow(&self, f: &mut Frame, outline: Rgb, (x0, x1, y0, y1): (i32, i32, i32, i32)) {
+        let was = f.clone();
+        self.stamp(f, outline);
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                f.set(x, y, was.get(x, y));
+            }
+        }
+        self.paint(f);
+    }
+
     /// Paints with no outline: a detail on a part already there.
     pub(super) fn paint(&self, f: &mut Frame) {
         for &(x, y, c) in &self.0 {
@@ -160,36 +179,87 @@ pub(super) struct Colours {
     pub tunic: Rgb,
     pub tunic_light: Rgb,
     pub tunic_dark: Rgb,
+    /// Collar and belt, in the colour of their family.
+    pub trim: Rgb,
+}
+
+fn hair_colour(hair: Hair) -> Rgb {
+    match hair {
+        Hair::Black => [44, 40, 48],
+        Hair::DarkBrown => [66, 44, 32],
+        Hair::Brown => [110, 70, 40],
+        Hair::Auburn => [126, 52, 34],
+        Hair::Red => [182, 70, 36],
+        Hair::Copper => [206, 110, 52],
+        Hair::Sandy => [186, 146, 92],
+        Hair::Golden => [226, 186, 88],
+        Hair::Silver => [214, 212, 200],
+        Hair::Ash => [134, 120, 108],
+    }
+}
+
+fn dye_colour(dye: Dye) -> Rgb {
+    match dye {
+        Dye::Blue => [70, 130, 210],
+        Dye::Green => [84, 152, 88],
+        Dye::Red => [188, 68, 62],
+        Dye::Ochre => [210, 158, 66],
+        Dye::Purple => [134, 92, 168],
+        Dye::Teal => [56, 150, 154],
+        Dye::Grey => [134, 140, 152],
+        Dye::Brown => [150, 106, 70],
+    }
+}
+
+/// The skin of a folk from the palest (0) to the darkest (4).
+fn skin_colour(folk: Folk, shade: u8) -> Rgb {
+    let middle: Rgb = match folk {
+        Folk::Men => {
+            return [
+                [248, 216, 188],
+                [238, 194, 158],
+                [222, 172, 130],
+                [172, 118, 80],
+                [122, 80, 56],
+            ][shade.min(4) as usize];
+        }
+        Folk::Dwarf => [213, 156, 117],
+        Folk::Elf => [236, 208, 178],
+        Folk::Orc => [128, 160, 104],
+        Folk::Goblin => [163, 181, 83],
+        Folk::StagWildblood => [192, 151, 103],
+        Folk::HareWildblood => [214, 198, 176],
+        Folk::BoarWildblood => [169, 148, 130],
+        Folk::HalfElf => [234, 192, 158],
+    };
+    let like_men = matches!(folk, Folk::Dwarf | Folk::Elf | Folk::HalfElf);
+    match shade {
+        3 if like_men => mix(middle, [160, 106, 72], 0.7),
+        4 if like_men => mix(middle, [112, 74, 54], 0.85),
+        0 => mix(middle, [255; 3], 0.28),
+        1 => mix(middle, [255; 3], 0.13),
+        2 => middle,
+        3 => dim(middle, 0.86),
+        _ => dim(middle, 0.72),
+    }
 }
 
 pub(super) fn colours(look: CitizenLook) -> Colours {
-    let (skin, hair): (Rgb, Rgb) = match look.folk {
-        Folk::Men => ([232, 186, 150], [92, 58, 34]),
-        Folk::Dwarf => ([213, 156, 117], [141, 63, 36]),
-        Folk::Elf => ([236, 208, 178], [201, 168, 92]),
-        Folk::Orc => ([128, 160, 104], [44, 48, 42]),
-        Folk::Goblin => ([163, 181, 83], [65, 65, 42]),
-        Folk::StagWildblood => ([192, 151, 103], [96, 67, 49]),
-        Folk::HareWildblood => ([214, 198, 176], [135, 115, 104]),
-        Folk::BoarWildblood => ([169, 148, 130], [71, 58, 49]),
-        Folk::HalfElf => ([234, 192, 158], [140, 100, 52]),
+    let looks = look.looks;
+    let skin = skin_colour(look.folk, looks.skin);
+    let born = hair_colour(looks.hair);
+    let hair = match looks.grey {
+        0 => born,
+        1 => mix(born, [176, 172, 174], 0.45),
+        2 => [158, 154, 158],
+        _ => [228, 226, 222],
     };
-    let hair = if look.stage == LifeStage::Elder {
-        [168, 164, 166]
-    } else {
-        hair
+    let tunic = match look.outfit {
+        Outfit::Tunic | Outfit::Apron => dye_colour(looks.cloth),
+        // Heavier stuff, and what shows from under armour.
+        _ => dim(dye_colour(looks.cloth), 0.8),
     };
-    let tunic = match (look.stage, look.outfit) {
-        (LifeStage::Baby, _) => [174, 87, 84],
-        (LifeStage::Elder, Outfit::Tunic) => [132, 100, 164],
-        (LifeStage::Child, Outfit::Tunic) => [80, 159, 121],
-        (_, Outfit::Tunic) => [70, 130, 210],
-        (_, Outfit::Apron) => [157, 111, 67],
-        (_, Outfit::Coat) => [143, 72, 98],
-        (_, Outfit::Leather) => [149, 98, 57],
-        (_, Outfit::Mail) => [122, 142, 151],
-        (_, Outfit::Plate) => [143, 164, 182],
-    };
+    let trim = dye_colour(looks.trim);
     Colours {
         skin,
         skin_dark: dim(skin, 0.81),
@@ -198,6 +268,7 @@ pub(super) fn colours(look: CitizenLook) -> Colours {
         tunic,
         tunic_light: mix(tunic, [255; 3], 0.3),
         tunic_dark: dim(tunic, 0.62),
+        trim,
     }
 }
 
@@ -210,6 +281,11 @@ pub(super) struct Build {
     pub th: i32,
     pub lh: i32,
     pub aw: i32,
+    /// Rows the head is let down between the shoulders; held high when
+    /// negative.
+    pub stoop: i32,
+    /// How far the belly stands out, seen from the side.
+    pub belly: i32,
 }
 
 const fn build(hw: i32, hh: i32, tw: i32, th: i32, lh: i32, aw: i32) -> Build {
@@ -220,6 +296,8 @@ const fn build(hw: i32, hh: i32, tw: i32, th: i32, lh: i32, aw: i32) -> Build {
         th,
         lh,
         aw,
+        stoop: 0,
+        belly: 0,
     }
 }
 
@@ -241,14 +319,56 @@ impl Build {
         match folk {
             Folk::Men => build(16, 11, 12, 8, 7, 3),
             Folk::Dwarf => build(16, 10, 14, 8, 4, 4),
-            Folk::Elf => build(13, 11, 9, 9, 8, 2),
-            Folk::HalfElf => build(14, 11, 10, 8, 8, 2),
-            Folk::Orc => build(14, 10, 16, 11, 7, 4),
+            Folk::Elf => build(13, 11, 9, 9, 7, 2),
+            Folk::HalfElf => build(14, 11, 10, 8, 7, 2),
+            Folk::Orc => build(14, 9, 16, 10, 7, 4),
             Folk::Goblin => build(12, 9, 8, 5, 4, 2),
-            Folk::StagWildblood => build(15, 10, 12, 8, 7, 3),
+            Folk::StagWildblood => build(15, 10, 12, 8, 6, 3),
             Folk::HareWildblood => build(15, 9, 12, 8, 7, 3),
             Folk::BoarWildblood => build(16, 10, 13, 8, 7, 3),
         }
+    }
+
+    /// The folk's measures altered by what this one is like.
+    pub(super) fn person(look: CitizenLook) -> Build {
+        let mut b = Build::of(look.folk, look.stage);
+        if look.stage == LifeStage::Baby {
+            return b;
+        }
+        let l = look.looks;
+        b.tw += match (l.girth, b.tw) {
+            (1, 12..) => 4,
+            (1, 10..) => 3,
+            (g, _) => 2 * i32::from(g),
+        };
+        b.aw = (b.aw + i32::from(l.strength)).max(1);
+        // No wider than the picture, with an outline and a strong shoulder.
+        b.tw = b.tw.min(S - 4 - 2 * b.aw);
+        b.belly = match i32::from(l.girth) {
+            1 if b.th >= 8 => 2,
+            g => g,
+        };
+        b.lh += match l.height {
+            1 => 1,
+            -1 if b.lh >= 6 => -2,
+            -1 => -1,
+            _ => 0,
+        };
+        b.lh = b.lh.max(2);
+        if l.face == Face::Long {
+            b.hw -= 2;
+        }
+        b.stoop = -i32::from(l.presence);
+        let crown = match look.folk {
+            Folk::StagWildblood | Folk::HareWildblood => 4,
+            Folk::Orc => 2,
+            _ => 1,
+        };
+        // No taller than the picture.
+        while b.head_top() < crown && b.lh > 2 {
+            b.lh -= 1;
+        }
+        b
     }
 
     pub(super) fn leg_top(self) -> i32 {
@@ -260,7 +380,7 @@ impl Build {
     }
 
     pub(super) fn head_top(self) -> i32 {
-        self.torso_top() - self.hh
+        self.torso_top() - self.hh + self.stoop
     }
 
     fn head_x(self) -> (i32, i32) {
@@ -275,7 +395,14 @@ impl Build {
 
     /// The trunk seen from the side.
     fn depth(self) -> i32 {
-        (self.tw * 3 / 4).max(6)
+        ((self.tw - self.belly.max(0)) * 3 / 4).max(5)
+    }
+
+    /// How far the belly stands out on the row `y` of a trunk from `top` to
+    /// `waist`: most of it low, and round.
+    fn paunch(self, y: i32, top: i32, waist: i32) -> i32 {
+        let from_top = (y - top - 1) * 2 / 3;
+        from_top.min(waist + 2 - y).clamp(0, self.belly.max(0))
     }
 }
 
@@ -330,10 +457,11 @@ pub(super) fn figure(look: CitizenLook, stance: &Stance) -> Frame {
     if look.stage == LifeStage::Baby {
         return baby(look);
     }
-    let mut b = Build::of(look.folk, look.stage);
+    let mut b = Build::person(look);
     // Sitting folds the legs away and lets the rest down.
     if stance.sit {
         b.lh = (b.lh - 3).max(1);
+        b.stoop = b.stoop.max(0);
     }
     let mut f = Frame::empty();
     let who = Person {
@@ -353,7 +481,7 @@ pub(super) fn figure(look: CitizenLook, stance: &Stance) -> Frame {
 pub(super) fn head(look: CitizenLook) -> Frame {
     let who = Person {
         look,
-        b: Build::of(look.folk, look.stage),
+        b: Build::person(look),
         c: colours(look),
     };
     let stance = Stance {
@@ -381,13 +509,47 @@ impl Person {
         self.look.stage >= LifeStage::Adult
     }
 
-    fn bearded(&self) -> bool {
-        self.adult() && self.look.folk == Folk::Dwarf
+    /// What they have on, mail over everything.
+    fn outfit_worn(&self) -> Outfit {
+        if self.look.kit.mail.is_some() {
+            Outfit::Mail
+        } else {
+            self.look.outfit
+        }
+    }
+
+    fn armour(&self) -> (Rgb, Rgb, Rgb) {
+        match self.look.kit.mail {
+            Some(m) => worn::metal(m),
+            None => armour_colours(self.look.outfit),
+        }
+    }
+
+    fn marked(&self, mark: FaceMark) -> bool {
+        self.look.looks.marks.contains(&Some(mark))
+    }
+
+    fn skirted(&self) -> bool {
+        self.female()
+            && self.look.kit.greaves.is_none()
+            && matches!(self.outfit_worn(), Outfit::Tunic | Outfit::Apron)
+    }
+
+    fn skull_front(&self, bob: i32) -> Skull {
+        let (x0, x1) = self.b.head_x();
+        let top = self.b.head_top() + bob;
+        Skull {
+            x0,
+            x1,
+            top,
+            bottom: top + self.b.hh - 1,
+        }
     }
 
     fn front(&self, f: &mut Frame, s: &Stance) {
         let b = self.b;
         let (x0, x1) = b.torso_x();
+        self.shield(f, Facing::Front, (x0, x1), b.torso_top() + s.bob);
         self.tail_front(f, s.bob);
         self.hair_behind(f, s.bob);
         self.legs(f, s, false);
@@ -467,6 +629,7 @@ impl Person {
             self.crate_arms(f, (x0 - 1, x1 + 1), s.bob, crate_top);
         }
         self.tail_back(f, s.bob);
+        self.shield(f, Facing::Back, (x0, x1), b.torso_top() + s.bob);
         self.head_back(f, s.bob);
         if let Some(held) = s.held
             && !low
@@ -490,7 +653,19 @@ impl Person {
         let (top, waist) = (b.torso_top() + bob, b.leg_top() - 1);
         let mid = 16;
         let mut t = Part::default();
-        let cut = if self.look.folk == Folk::Orc { 2 } else { 1 };
+        let cut = match self.look.looks.toughness {
+            1 => 0,
+            -1 => 3,
+            _ if self.look.folk == Folk::Orc => 2,
+            _ => 1,
+        };
+        if self.skirted() {
+            let hem = (waist + 3).min(SOLE - 2);
+            let mut skirt = Part::default();
+            skirt.rect(x0, x1, waist + 1, hem, c.tunic);
+            skirt.rect(x0 - 1, x1 + 1, hem, hem, c.tunic_dark);
+            skirt.stamp(f, OUTLINE);
+        }
         t.round(x0, x1, top, waist + 1, (cut, 0), c.tunic);
         t.stamp(f, OUTLINE);
         let mut d = Part::default();
@@ -498,24 +673,28 @@ impl Person {
             d.put(x0, y, c.tunic_dark);
             d.put(x1, y, c.tunic_dark);
         }
-        d.rect(x0, x1, waist, waist, BELT);
-        d.rect(x0, x1, waist + 1, waist + 1, TROUSERS);
+        let below = if self.skirted() { c.tunic } else { TROUSERS };
+        d.rect(x0, x1, waist, waist, dim(c.trim, 0.62));
+        d.rect(x0, x1, waist + 1, waist + 1, below);
+        let collar = mix(c.trim, [255; 3], 0.25);
         if back {
             for y in top + 2..waist {
                 d.put(mid, y, c.tunic_dark);
             }
-            d.rect(x0 + 2, x0 + 3, top + 1, top + 1, c.tunic_light);
-            d.rect(x1 - 3, x1 - 2, top + 1, top + 1, c.tunic_light);
+            d.rect(x0 + 2, x1 - 2, top, top + 1, collar);
         } else {
             d.rect(mid - 2, mid - 1, waist, waist, BUCKLE);
             for (x, y) in [(mid - 3, top), (mid - 2, top + 1), (mid - 1, top + 2)] {
-                d.put(x, y, c.tunic_light);
-                d.put(2 * mid - 1 - x, y, c.tunic_light);
+                d.put(x, y, collar);
+                d.put(2 * mid - 1 - x, y, collar);
             }
         }
         d.paint(f);
         if self.adult() {
             self.outfit(f, bob, back);
+        }
+        if !back {
+            self.torso_wound(f, (x0, x1), top, waist);
         }
     }
 
@@ -524,8 +703,9 @@ impl Person {
         let (x0, x1) = b.torso_x();
         let (top, waist) = (b.torso_top() + bob, b.leg_top() - 1);
         let mid = 16;
+        let worn = self.outfit_worn();
         let mut d = Part::default();
-        match self.look.outfit {
+        match worn {
             Outfit::Tunic => {}
             Outfit::Apron => {
                 let (hide, edge): (Rgb, Rgb) = ([200, 160, 104], [107, 72, 46]);
@@ -549,7 +729,7 @@ impl Person {
                 }
             }
             Outfit::Coat => {
-                let (light, seam): (Rgb, Rgb) = ([191, 118, 111], [80, 39, 62]);
+                let (light, seam) = (mix(c.trim, [255; 3], 0.2), c.tunic_dark);
                 let mut skirt = Part::default();
                 let hem = (waist + 3).min(SOLE - 1);
                 skirt.rect(x0, x1, waist + 1, hem, c.tunic);
@@ -572,11 +752,11 @@ impl Person {
                 d.rect(x0, x1, hem, hem, light);
             }
             Outfit::Leather | Outfit::Mail | Outfit::Plate => {
-                let (dark, mid_c, light) = armour_colours(self.look.outfit);
+                let (dark, mid_c, light) = self.armour();
                 for y in top..waist {
                     for x in x0..=x1 {
                         let rim = x == x0 || x == x1 || y == waist - 1;
-                        let shine = match self.look.outfit {
+                        let shine = match worn {
                             Outfit::Leather => (x == x0 + 2 || x == x1 - 2) && y % 2 == 0,
                             Outfit::Mail => (x + 2 * y) % 4 == 0,
                             Outfit::Plate => y == top || (y == top + 3 && !back),
@@ -596,7 +776,7 @@ impl Person {
                         );
                     }
                 }
-                if self.look.outfit == Outfit::Plate {
+                if worn == Outfit::Plate {
                     let mut p = Part::default();
                     p.rect(x0 - 2, x0 + 1, top, top + 1, mid_c);
                     p.rect(x1 - 1, x1 + 2, top, top + 1, mid_c);
@@ -620,10 +800,17 @@ impl Person {
         } else {
             (x1 + 1, x1 + b.aw)
         };
-        let top = b.torso_top() + bob + 1;
+        // Shoulders squared, or let hang.
+        let top = b.torso_top() + bob + 1 + b.stoop.clamp(-1, 1);
         let hand = (b.torso_top() + bob + b.th + swing - 1).min(SOLE - 1);
         let mut a = Part::default();
         a.round(ax0, ax1, top, hand, (1, 0), c.tunic);
+        if self.look.looks.strength > 0 {
+            // The upper arm swells past the wrist.
+            let out = if side == 0 { ax0 - 1 } else { ax1 + 1 };
+            a.rect(out, out, top + 1, (top + 4).min(hand - 2), c.tunic);
+            a.rect(ax0, ax1, top, top, c.tunic);
+        }
         for y in top + 2..hand - 1 {
             a.put(if side == 0 { ax1 } else { ax0 }, y, c.tunic_dark);
         }
@@ -635,6 +822,9 @@ impl Person {
             a.rect(ax0, ax1, top + 3, top + 3, light);
             a.rect(ax0, ax1, hand - 2, hand - 2, dark);
         }
+        if side == 0 {
+            self.limb_wound(&mut a, BodyPart::Arm, (ax0, ax1), top + 2);
+        }
         a.stamp(f, OUTLINE);
     }
 
@@ -642,8 +832,9 @@ impl Person {
         let b = self.b;
         let (x0, x1) = b.torso_x();
         let gap = if b.tw >= 10 { 2 } else { 1 };
-        let lw = (b.tw - gap) / 2;
-        let boot = if b.lh <= 3 { 1 } else { 2 };
+        let tough = i32::from(self.look.looks.toughness);
+        let lw = ((b.tw - gap) / 2 + tough.min(0)).max(2);
+        let boot = if b.lh <= 3 { 1 } else { 2 + tough.max(0) };
         for (side, (dx, lift)) in s.legs.iter().copied().enumerate() {
             let (a, z) = if side == 0 {
                 (x0 + dx, x0 + lw - 1 + dx)
@@ -661,28 +852,12 @@ impl Person {
                 _ => (a, z),
             };
             l.rect(ba, bz, sole - boot + 1, sole, BOOTS);
+            self.greaves(&mut l, (a, z), top + 1, sole);
+            if side == 1 {
+                self.limb_wound(&mut l, BodyPart::Leg, (a, z), top + 2);
+            }
             l.stamp(f, OUTLINE);
         }
-    }
-
-    /// Long hair that hangs behind the shoulders, seen from the front.
-    fn hair_behind(&self, f: &mut Frame, bob: i32) {
-        if !self.female() || matches!(self.look.folk, Folk::Goblin | Folk::Orc) {
-            return;
-        }
-        let b = self.b;
-        let (x0, x1) = b.head_x();
-        let top = b.head_top() + bob;
-        let mut h = Part::default();
-        h.round(
-            x0 - 1,
-            x1 + 1,
-            top + b.hh / 2,
-            top + b.hh + 3,
-            (0, 2),
-            dim(self.c.hair, 0.8),
-        );
-        h.stamp(f, OUTLINE);
     }
 
     fn eye_row(&self) -> i32 {
@@ -701,7 +876,16 @@ impl Person {
             let mut e = Part::default();
             match self.look.folk {
                 Folk::Elf | Folk::HalfElf => {
-                    let len = if self.look.folk == Folk::Elf { 5 } else { 3 };
+                    // An ear given for a child is a healed stump.
+                    let gone = self.look.looks.ears_lost > u8::from(right);
+                    let len = match self.look.folk {
+                        _ if gone => 0,
+                        Folk::Elf => 5,
+                        _ => 3,
+                    };
+                    if gone {
+                        e.put(out(1), ey + 1, c.skin_dark);
+                    }
                     for k in 0..=len {
                         let y = ey + 1 - k * 4 / 5;
                         e.put(out(k), y, c.skin);
@@ -796,6 +980,11 @@ impl Person {
             Folk::BoarWildblood => (3, 2),
             _ => (3, 3),
         };
+        let low = match self.look.looks.face {
+            Face::Square => 1,
+            Face::Round => low,
+            Face::Long => low + 1,
+        };
         let mut h = Part::default();
         h.round(x0, x1, top, bottom, (high, low), c.skin);
         for x in x0 + low + 1..x1 - low {
@@ -813,53 +1002,11 @@ impl Person {
         self.ears(f, s.bob, false);
         self.skull(f, s.bob);
 
-        let mut h = Part::default();
-        match self.look.folk {
-            Folk::Goblin => {
-                // Bare but for a tuft, or two bunches.
-                h.rect(15, 16, top - 1, top + 1, c.hair);
-                h.put(17, top - 1, c.hair);
-                if self.female() {
-                    h.rect(x0 + 1, x0 + 2, top, top + 2, c.hair);
-                    h.rect(x1 - 2, x1 - 1, top, top + 2, c.hair);
-                }
-            }
-            Folk::Orc => {
-                // A topknot on a shaved head.
-                h.rect(14, 17, top - 1, top + 1, c.hair);
-                h.rect(15, 16, top - 2, top - 2, c.hair);
-                if self.female() {
-                    h.rect(x0, x0 + 1, top + 3, bottom + 1, c.hair);
-                    h.rect(x1 - 1, x1, top + 3, bottom + 1, c.hair);
-                }
-                h.rect(x0 + 3, x1 - 3, top, top, c.hair);
-            }
-            _ => {
-                h.round(x0, x1, top, top + 3, (3, 0), c.hair);
-                let (down, wide) = if self.female() {
-                    (bottom + 1, 2)
-                } else {
-                    (ey, 1)
-                };
-                for (a, z) in [(x0, x0 + wide), (x1 - wide, x1)] {
-                    h.rect(a, z, top + 3, down, c.hair);
-                }
-                // A fringe off centre.
-                h.rect(x0 + 2, x0 + b.hw / 2 - 1, top + 4, top + 4, c.hair);
-                for x in [x0 + 4, x0 + 5, x1 - 5] {
-                    h.put(x, top + 1, c.hair_light);
-                }
-                h.put(x0 + 3, top + 2, c.hair_light);
-            }
-        }
-        if matches!(self.look.folk, Folk::Goblin | Folk::Orc) {
-            h.stamp(f, OUTLINE);
-        } else {
-            h.paint(f);
-        }
+        let k = self.skull_front(s.bob);
+        self.hair_front(f, k, ey);
 
         let mut face = Part::default();
-        let inset = if b.hw >= 15 { 3 } else { 2 };
+        let inset = if b.hw >= 11 { 3 } else { 2 };
         for x in [x0 + inset, x1 - inset] {
             if s.shut {
                 face.rect(x, x + 1, ey + 1, ey + 1, EYE);
@@ -891,6 +1038,17 @@ impl Person {
             Folk::BoarWildblood => {}
             _ => face.rect(15, 16, ey + 2, ey + 2, c.skin_dark),
         }
+        if self.look.looks.toughness < 0 && !s.shut {
+            // Hollow under the eyes.
+            for x in [x0 + inset, x1 - inset] {
+                face.rect(x - 1, x + 1, ey + 2, ey + 2, c.skin_dark);
+            }
+        }
+        if self.marked(FaceMark::HeavyBrows) {
+            let c = dim(c.hair, 0.7);
+            face.rect(x0 + inset - 1, x0 + inset + 1, ey - 1, ey - 1, c);
+            face.rect(x1 - inset - 1, x1 - inset + 1, ey - 1, ey - 1, c);
+        }
         face.paint(f);
 
         if self.look.folk == Folk::BoarWildblood {
@@ -907,125 +1065,30 @@ impl Person {
                 t.paint(f);
             }
         }
-        if self.bearded() {
-            let dark = dim(c.hair, 0.75);
-            let mut beard = Part::default();
-            let start = ey + 3;
-            if self.female() {
-                for (a, z) in [(x0, x0 + 2), (x1 - 2, x1)] {
-                    beard.rect(a, z, start, bottom + 3, c.hair);
-                    beard.rect(a + 1, a + 1, bottom + 4, bottom + 5, c.hair);
-                }
-            } else {
-                beard.round(x0 - 1, x1 + 1, start, bottom + 5, (0, 5), c.hair);
-                for x in (x0 + 1..x1).step_by(3) {
-                    beard.rect(x, x, start + 2, bottom + 2, dark);
-                }
-            }
-            beard.stamp(f, OUTLINE);
-            let mut lip = Part::default();
-            lip.rect(13, 18, start, start, c.hair_light);
-            lip.rect(15, 16, start + 1, start + 1, [120, 60, 60]);
-            lip.paint(f);
-        } else if self.female() && !matches!(self.look.folk, Folk::Goblin | Folk::Orc) {
-            // A braid over the shoulder, tied with a yellow band.
-            let mut braid = Part::default();
-            for y in bottom - 1..=bottom + 6 {
-                let x = x1 - 1 - (y - bottom + 1).min(2) / 2;
-                let band = y == bottom + 5;
-                braid.put(x, y, if band { [215, 178, 92] } else { c.hair });
-                braid.put(x + 1, y, if y % 2 == 0 { c.hair_light } else { c.hair });
-            }
-            braid.stamp(f, OUTLINE);
+        self.beard(f, Facing::Front, k, ey);
+        if self.marked(FaceMark::Birthmark) {
+            self.birthmark(f, x0 + inset, ey + 2);
         }
-        if self.adult() && self.look.outfit == Outfit::Plate {
-            self.helmet(f, s.bob, false);
-        }
+        self.hair_over(f, k);
+        self.head_wound(f, Facing::Front, k, ey);
+        self.helmet(f, Facing::Front, k);
     }
 
-    fn helmet(&self, f: &mut Frame, bob: i32, back: bool) {
-        let b = self.b;
-        let (x0, x1) = b.head_x();
-        let top = b.head_top() + bob;
-        let (dark, mid, light) = armour_colours(Outfit::Plate);
-        let mut h = Part::default();
-        let low = if back { top + 6 } else { top + 4 };
-        h.round(x0, x1, top, low, (3, 0), mid);
-        h.rect(x0, x1, low, low, dark);
-        h.rect(15, 16, top, low - 1, light);
-        h.stamp(f, OUTLINE);
+    fn birthmark(&self, f: &mut Frame, x: i32, y: i32) {
+        let mut m = Part::default();
+        m.rect(x - 1, x + 1, y, y, mix(self.c.skin, [110, 30, 50], 0.62));
+        m.paint(f);
     }
 
     fn head_back(&self, f: &mut Frame, bob: i32) {
-        let (b, c) = (self.b, self.c);
-        let (x0, x1) = b.head_x();
-        let top = b.head_top() + bob;
-        let bottom = top + b.hh - 1;
+        let k = self.skull_front(bob);
         let ey = self.eye_row() + bob;
-        if self.bearded() {
-            // The beard's edges show past the jaw.
-            let mut beard = Part::default();
-            beard.rect(x0 - 1, x0, ey + 2, bottom + 2, c.hair);
-            beard.rect(x1, x1 + 1, ey + 2, bottom + 2, c.hair);
-            beard.stamp(f, OUTLINE);
-        }
+        self.beard(f, Facing::Back, k, ey);
         self.ears(f, bob, true);
         self.skull(f, bob);
-        let mut h = Part::default();
-        match self.look.folk {
-            Folk::Goblin => {
-                h.rect(15, 16, top - 1, top + 3, c.hair);
-                h.put(17, top - 1, c.hair);
-                if self.female() {
-                    h.rect(x0 + 1, x0 + 2, top, top + 3, c.hair);
-                    h.rect(x1 - 2, x1 - 1, top, top + 3, c.hair);
-                }
-                h.stamp(f, OUTLINE);
-                let mut nape = Part::default();
-                nape.rect(15, 16, top + 5, bottom - 1, c.skin_dark);
-                nape.paint(f);
-            }
-            Folk::Orc => {
-                let tail = if self.female() { bottom + 4 } else { ey };
-                h.rect(14, 17, top - 1, top + 2, c.hair);
-                h.rect(15, 16, top - 2, tail, c.hair);
-                h.stamp(f, OUTLINE);
-                let mut nape = Part::default();
-                nape.rect(x0 + 3, x0 + 4, bottom - 2, bottom - 2, c.skin_dark);
-                nape.rect(x1 - 4, x1 - 3, bottom - 2, bottom - 2, c.skin_dark);
-                nape.paint(f);
-            }
-            _ => {
-                let down = if self.female() {
-                    bottom - 1
-                } else {
-                    bottom - 2
-                };
-                h.round(x0, x1, top, down, (3, 1), c.hair);
-                for x in [x0 + 4, x0 + 5, x1 - 5] {
-                    h.put(x, top + 1, c.hair_light);
-                }
-                for y in top + 2..down - 1 {
-                    h.put(15 + (y - top) / 4, y, dim(c.hair, 0.72));
-                }
-                h.paint(f);
-                if self.female() {
-                    let mut braid = Part::default();
-                    for y in bottom - 1..=bottom + 6 {
-                        let (a, z) = if y > bottom + 4 { (15, 16) } else { (14, 17) };
-                        for x in a..=z {
-                            let knot = (x + y) % 3 == 0;
-                            braid.put(x, y, if knot { c.hair_light } else { c.hair });
-                        }
-                    }
-                    braid.rect(15, 16, bottom + 5, bottom + 5, [215, 178, 92]);
-                    braid.stamp(f, OUTLINE);
-                }
-            }
-        }
-        if self.adult() && self.look.outfit == Outfit::Plate {
-            self.helmet(f, bob, true);
-        }
+        self.hair_back(f, k, ey);
+        self.head_wound(f, Facing::Back, k, ey);
+        self.helmet(f, Facing::Back, k);
     }
 
     /// The tail's tip shows past the hip.
@@ -1262,8 +1325,9 @@ impl Person {
             a.stamp(f, OUTLINE);
         }
         // The far leg first, darker.
-        let lw = (deep * 3 / 5).max(3);
-        let boot = if b.lh <= 3 { 1 } else { 2 };
+        let tough = i32::from(self.look.looks.toughness);
+        let lw = (deep * 3 / 5 + tough.min(0)).max(3);
+        let boot = if b.lh <= 3 { 1 } else { 2 + tough.max(0) };
         for (leg, trousers, boots) in [
             (0, dim(TROUSERS, 0.72), dim(BOOTS, 0.72)),
             (1, TROUSERS, BOOTS),
@@ -1286,22 +1350,46 @@ impl Person {
                 }
                 // The foot points where they face.
                 l.rect(at + dx, at + lw + 1 + dx, sole - boot + 1, sole, boots);
+                if dx == 0 {
+                    self.greaves(&mut l, (at, at + lw - 1), waist + 1, sole);
+                }
+            }
+            if leg == 1 {
+                self.limb_wound(&mut l, BodyPart::Leg, (at, at + lw - 1), waist + 2);
             }
             l.stamp(f, OUTLINE);
         }
+        if self.skirted() && !s.sit {
+            let hem = (waist + 3).min(SOLE - 2);
+            let mut skirt = Part::default();
+            skirt.rect(x0, x1, waist + 1, hem, c.tunic);
+            skirt.rect(x0 - 1, x1 + 1, hem, hem, c.tunic_dark);
+            skirt.stamp(f, OUTLINE);
+        }
         let mut t = Part::default();
         let chest = i32::from(matches!(self.look.folk, Folk::Orc | Folk::Dwarf));
-        t.round(x0, x1 + chest, top, waist + 1, (2, 0), c.tunic);
+        let cut = 2 - tough;
+        t.round(x0, x1 + chest, top, waist + 1, (cut, 0), c.tunic);
+        for y in top + 1..=waist {
+            let front = x1 + chest + b.paunch(y, top, waist);
+            t.rect(x1, front, y, y, c.tunic);
+        }
         t.stamp(f, OUTLINE);
         let mut d = Part::default();
-        d.rect(x0, x1 + chest, waist, waist, BELT);
-        d.rect(x0, x1 + chest, waist + 1, waist + 1, TROUSERS);
+        let below = if self.skirted() { c.tunic } else { TROUSERS };
+        let girdle = x1 + chest + b.paunch(waist, top, waist);
+        d.rect(x0, girdle, waist, waist, dim(c.trim, 0.62));
+        d.rect(x0, x1 + chest, waist + 1, waist + 1, below);
         d.rect(x0, x0, top + 2, waist - 1, c.tunic_dark);
-        d.rect(x1, x1, top + 1, top + 2, c.tunic_light);
+        let collar = mix(c.trim, [255; 3], 0.25);
+        d.rect(x0 + 2, x1, top, top, collar);
+        d.rect(x1, x1, top + 1, top + 2, collar);
         d.paint(f);
         if self.adult() {
             self.outfit_side(f, x0, x1 + chest, top, waist);
         }
+        self.torso_wound(f, (x0, x1 + chest), top, waist);
+        self.shield(f, Facing::Side, (x0, x1), top);
         if s.crate_load {
             let ctop = top + b.th / 2 - 1;
             let bottom = (ctop + 5).min(SOLE - 1);
@@ -1331,9 +1419,12 @@ impl Person {
         } else if !s.crate_load {
             let hand = hanging(s.arms[1]);
             let mut a = Part::default();
-            let thick = b.aw.clamp(2, 3);
+            let thick = b.aw.clamp(1, 5);
             a.line(shoulder, hand, thick, c.tunic);
             a.rect(hand.0, hand.0 + thick - 1, hand.1, hand.1 + 1, c.skin);
+            let y = (shoulder.1 + hand.1) / 2 - 1;
+            let x = (shoulder.0 + hand.0) / 2;
+            self.limb_wound(&mut a, BodyPart::Arm, (x, x + thick - 1), y);
             a.stamp(f, c.tunic_dark);
         }
         if s.sit {
@@ -1348,12 +1439,17 @@ impl Person {
 
     fn outfit_side(&self, f: &mut Frame, x0: i32, x1: i32, top: i32, waist: i32) {
         let c = self.c;
+        let worn = self.outfit_worn();
+        let edge = mix(c.trim, [255; 3], 0.2);
+        let front = |y: i32| x1 + self.b.paunch(y.min(waist), top, waist);
         let mut d = Part::default();
-        match self.look.outfit {
+        match worn {
             Outfit::Tunic => {}
             Outfit::Apron => {
                 let mut a = Part::default();
-                a.rect(x1, x1 + 1, top + 2, waist + 2, [200, 160, 104]);
+                for y in top + 2..=waist + 2 {
+                    a.rect(front(y), front(y) + 1, y, y, [200, 160, 104]);
+                }
                 a.stamp(f, OUTLINE);
                 d.rect(x0, x1, waist - 1, waist - 1, [107, 72, 46]);
             }
@@ -1362,18 +1458,22 @@ impl Person {
                 let hem = (waist + 3).min(SOLE - 1);
                 skirt.rect(x0 - 1, x1, waist + 1, hem, c.tunic);
                 skirt.stamp(f, OUTLINE);
-                d.rect(x0 - 1, x1, hem, hem, [191, 118, 111]);
-                d.rect(x1, x1, top, hem, [191, 118, 111]);
+                d.rect(x0 - 1, x1, hem, hem, edge);
+                for y in top..=hem {
+                    d.put(if y > waist { x1 } else { front(y) }, y, edge);
+                }
             }
             Outfit::Leather | Outfit::Mail | Outfit::Plate => {
-                let (dark, mid, light) = armour_colours(self.look.outfit);
-                d.rect(x0, x1, top + 1, waist - 1, mid);
+                let (dark, mid, light) = self.armour();
+                for y in top + 1..waist {
+                    d.rect(x0, front(y), y, y, mid);
+                }
                 d.rect(x0, x0, top + 1, waist - 1, dark);
-                d.rect(x0, x1, waist - 1, waist - 1, dark);
-                match self.look.outfit {
+                d.rect(x0, front(waist - 1), waist - 1, waist - 1, dark);
+                match worn {
                     Outfit::Mail => {
                         for y in top + 1..waist - 1 {
-                            for x in x0..=x1 {
+                            for x in x0..=front(y) {
                                 if (x + 2 * y) % 4 == 0 {
                                     d.put(x, y, light);
                                 }
@@ -1424,16 +1524,16 @@ impl Person {
         let bottom = top + b.hh - 1;
         let ey = self.eye_row() + s.bob;
         let folk = self.look.folk;
-        let hairy = !matches!(folk, Folk::Goblin | Folk::Orc);
-
-        if self.female() && hairy {
-            let mut long = Part::default();
-            long.round(x0 - 1, x0 + 3, top + 3, bottom + 5, (0, 2), c.hair);
-            long.stamp(f, OUTLINE);
-        }
+        let k = Skull {
+            x0,
+            x1,
+            top,
+            bottom,
+        };
+        self.hair_side_behind(f, k, ey);
         // The far antler or ear, behind the skull.
         if folk == Folk::HareWildblood {
-            self.crown_side(f, x0 + w / 2 + 2, top, ANTLER, true);
+            self.crown_side(f, x0 + w / 2 + 2, top, true);
         }
 
         let mut h = Part::default();
@@ -1441,6 +1541,11 @@ impl Person {
             Folk::Orc => 1,
             Folk::Elf | Folk::HalfElf => 3,
             _ => 2,
+        };
+        let chin = match self.look.looks.face {
+            Face::Square => 1,
+            Face::Round => chin,
+            Face::Long => chin + 1,
         };
         h.round(x0, x1, top, bottom, (3, chin), c.skin);
         // The profile: nose, snout or jaw standing out in front.
@@ -1457,34 +1562,11 @@ impl Person {
         }
         h.stamp(f, OUTLINE);
 
-        let mut hair = Part::default();
-        match folk {
-            Folk::Goblin => {
-                hair.rect(x0 + 1, x0 + 3, top - 1, top + 1, c.hair);
-                if self.female() {
-                    hair.rect(x0 - 1, x0, top + 1, top + 5, c.hair);
-                }
-                hair.stamp(f, OUTLINE);
-            }
-            Folk::Orc => {
-                let down = if self.female() { bottom + 3 } else { top + 2 };
-                hair.rect(x0 + 1, x0 + 4, top - 1, top + 1, c.hair);
-                hair.rect(x0 + 1, x0 + 2, top - 2, top - 2, c.hair);
-                hair.rect(x0 - 1, x0, top, down, c.hair);
-                hair.stamp(f, OUTLINE);
-                let mut brow = Part::default();
-                brow.rect(x1 - 4, x1, ey - 1, ey - 1, c.skin_dark);
-                brow.paint(f);
-            }
-            _ => {
-                hair.round(x0, x1 - 1, top, top + 3, (3, 0), c.hair);
-                let down = if self.female() { bottom } else { bottom - 3 };
-                hair.round(x0, x0 + w * 2 / 5, top + 3, down, (0, 2), c.hair);
-                hair.rect(x1 - 3, x1 - 1, top + 4, top + 4, c.hair);
-                hair.put(x0 + 4, top + 1, c.hair_light);
-                hair.put(x0 + 5, top + 1, c.hair_light);
-                hair.paint(f);
-            }
+        self.hair_side(f, k);
+        if folk == Folk::Orc {
+            let mut brow = Part::default();
+            brow.rect(x1 - 4, x1, ey - 1, ey - 1, c.skin_dark);
+            brow.paint(f);
         }
 
         let mut face = Part::default();
@@ -1505,6 +1587,9 @@ impl Person {
         if folk == Folk::Goblin && !s.shut {
             face.rect(x1 - 3, x1 - 3, ey, ey + 1, IVORY);
         }
+        if self.marked(FaceMark::HeavyBrows) {
+            face.rect(x1 - 3, x1 - 1, ey - 1, ey - 1, dim(c.hair, 0.7));
+        }
         face.paint(f);
         if self.adult() && matches!(folk, Folk::Orc | Folk::BoarWildblood) {
             let mut t = Part::default();
@@ -1518,7 +1603,11 @@ impl Person {
         match folk {
             Folk::Elf | Folk::HalfElf => {
                 // Thin past the root, so it reads as an ear and not a wing.
-                let len = if folk == Folk::Elf { 6 } else { 4 };
+                let len = match folk {
+                    _ if self.look.looks.ears_lost > 0 => 1,
+                    Folk::Elf => 6,
+                    _ => 4,
+                };
                 for k in 0..=len {
                     let y = ey + 1 - k * 4 / 5;
                     ear.put(ex - k, y, c.skin);
@@ -1554,66 +1643,15 @@ impl Person {
                 ear.paint(f);
             }
         }
-        self.crown_side(f, x0 + w / 2 - 2, top, ANTLER, false);
+        self.crown_side(f, x0 + w / 2 - 2, top, false);
 
-        if self.bearded() {
-            let mut beard = Part::default();
-            let start = ey + 3;
-            let long = if self.female() { 3 } else { 6 };
-            beard.round(x1 - 5, x1 + 3, start, bottom + long, (0, 4), c.hair);
-            beard.rect(x1 - 7, x1 - 5, ey + 2, bottom, c.hair);
-            beard.stamp(f, OUTLINE);
-            let mut lip = Part::default();
-            lip.rect(x1 - 2, x1 + 2, start, start, c.hair_light);
-            lip.paint(f);
+        self.beard(f, Facing::Side, k, ey);
+        if self.marked(FaceMark::Birthmark) {
+            self.birthmark(f, x1 - 3, ey + 2);
         }
-        if self.adult() && self.look.outfit == Outfit::Plate {
-            let (dark, mid, light) = armour_colours(Outfit::Plate);
-            let mut helm = Part::default();
-            helm.round(x0, x1, top, top + 4, (3, 0), mid);
-            helm.rect(x0, x0 + 3, top + 5, top + 6, mid);
-            helm.rect(x0, x1, top + 4, top + 4, dark);
-            helm.rect(x0 + 3, x1 - 2, top, top, light);
-            helm.stamp(f, OUTLINE);
-        }
-    }
-
-    /// An antler or a hare's ear seen side on, rooted at `x`.
-    fn crown_side(&self, f: &mut Frame, x: i32, top: i32, antler: Rgb, far: bool) {
-        let c = self.c;
-        let mut p = Part::default();
-        match self.look.folk {
-            Folk::StagWildblood => {
-                for (dx, dy) in [
-                    (0, 0),
-                    (0, -1),
-                    (-1, -1),
-                    (-1, -2),
-                    (-2, -2),
-                    (-2, -3),
-                    (-3, -3),
-                    (-3, -4),
-                    (1, -2),
-                    (1, -3),
-                    (2, -3),
-                ] {
-                    p.put(x + dx, top + dy, antler);
-                }
-            }
-            Folk::HareWildblood => {
-                let colour = if far { c.skin_dark } else { c.skin };
-                // Laid back a little.
-                for y in top - 4..=top + 1 {
-                    let lean = (top + 1 - y) / 2;
-                    p.rect(x - lean - 1, x - lean + 1, y, y, colour);
-                }
-                if !far {
-                    p.rect(x - 2, x - 2, top - 2, top - 1, PINK);
-                }
-            }
-            _ => return,
-        }
-        p.stamp(f, OUTLINE);
+        self.hair_side_over(f, k, ey);
+        self.head_wound(f, Facing::Side, k, ey);
+        self.helmet(f, Facing::Side, k);
     }
 }
 

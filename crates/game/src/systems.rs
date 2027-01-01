@@ -137,23 +137,89 @@ impl Looks {
     }
 }
 
-pub(crate) fn raider_look(folk: sim::Folk, sex: sim::Sex) -> CitizenLook {
+/// The worst wound on each part, as it shows.
+fn hurts(body: &sim::Body) -> [render::Hurt; 4] {
+    let mut out = [(render::Hurt::None, 0); 4];
+    for i in body.injuries() {
+        let at = &mut out[i.part as usize];
+        // An open wound shows before a dressed one.
+        let weight = i.severity + if i.treated { 0 } else { 100 };
+        if weight >= at.1 {
+            let hurt = match i.wound {
+                _ if i.treated => render::Hurt::Dressed,
+                sim::Wound::Cut => render::Hurt::Cut,
+                sim::Wound::Break => render::Hurt::Break,
+                sim::Wound::Burn => render::Hurt::Burn,
+            };
+            *at = (hurt, weight);
+        }
+    }
+    out.map(|(hurt, _)| hurt)
+}
+
+fn kit(worn: impl Iterator<Item = (ItemKind, sim::MaterialId)>) -> render::Kit {
+    let mut kit = render::Kit::default();
+    for (kind, material) in worn {
+        let at = match kind {
+            ItemKind::Helm => &mut kit.helm,
+            ItemKind::Mail => &mut kit.mail,
+            ItemKind::Greaves => &mut kit.greaves,
+            ItemKind::Shield => &mut kit.shield,
+            _ => continue,
+        };
+        *at = Some(material);
+    }
+    kit
+}
+
+pub(crate) fn raider_look(world: &World, raider: &sim::Raider, looks: sim::Looks) -> CitizenLook {
+    let p = world.people().get(raider.person);
     CitizenLook {
-        folk,
-        ..CitizenLook::colony(LifeStage::Adult, sex, Outfit::Mail)
+        folk: p.folk,
+        looks,
+        kit: kit(raider.gear.iter().map(|g| (g.kind, g.material))),
+        hurts: hurts(&raider.body),
+        ..CitizenLook::colony(LifeStage::Adult, p.sex, Outfit::Leather)
     }
 }
 
-pub(crate) fn citizen_look(world: &World, id: CitizenId, citizen: &sim::Citizen) -> CitizenLook {
+/// `looks` are theirs by [`sim::Looks::of`], which the callers that run
+/// each frame keep.
+pub(crate) fn citizen_look(
+    world: &World,
+    id: CitizenId,
+    citizen: &sim::Citizen,
+    looks: sim::Looks,
+) -> CitizenLook {
     let person = citizen.person.map(|id| world.people().get(id));
     let sex = person.map_or(sim::Sex::Male, |p| p.sex);
     let folk = person.map_or(sim::Folk::Men, |p| p.folk);
-    let outfit = Outfit::CIVILIAN
-        [citizen.person.unwrap_or(citizen.arrived) as usize % Outfit::CIVILIAN.len()];
+    let outfit = match looks.dress {
+        sim::Dress::Tunic => Outfit::Tunic,
+        sim::Dress::Apron => Outfit::Apron,
+        sim::Dress::Coat => Outfit::Coat,
+    };
     CitizenLook {
         folk,
+        looks,
+        kit: kit(citizen.arms.worn.iter().map(|w| (w.kind, w.material))),
+        hurts: hurts(&citizen.body),
         ..CitizenLook::colony(world.stage_of(id), sex, outfit)
     }
+}
+
+/// How a citizen looks, worked out afresh.
+#[cfg(test)]
+pub(crate) fn citizen_look_now(
+    world: &World,
+    id: CitizenId,
+    citizen: &sim::Citizen,
+) -> CitizenLook {
+    let looks = citizen
+        .person
+        .map(|p| sim::Looks::of(world.people(), p))
+        .unwrap_or_default();
+    citizen_look(world, id, citizen, looks)
 }
 
 pub(crate) fn export_citizen_sprites(
@@ -1233,7 +1299,7 @@ pub(crate) fn sync_citizens(
         let Some(c) = world.citizens().get(id.0) else {
             continue;
         };
-        let mut look = citizen_look(world, id.0, c);
+        let mut look = citizen_look(world, id.0, c, looks.people.looks(world, c.person));
         let (at, way, z) = pose(id.0, c.pos.z, look.stage, *glide);
         let (facing, mirrored) = people_art::shown(way, view.iso, view.rot);
         look.facing = facing;
@@ -1270,7 +1336,7 @@ pub(crate) fn sync_citizens(
     }
     for (id, c) in world.citizens().iter() {
         if !glides.contains_key(&id) {
-            let mut look = citizen_look(world, id, c);
+            let mut look = citizen_look(world, id, c, looks.people.looks(world, c.person));
             let glide = newcomer(id, c.pos);
             let (at, way, z) = pose(id, c.pos.z, look.stage, glide);
             let (facing, mirrored) = people_art::shown(way, view.iso, view.rot);
@@ -1435,9 +1501,9 @@ pub(crate) fn sync_raiders(
     let depth = Depth::new(size);
     let at_depth = |at: Vec2, who| at.extend(depth.of(at.y, who));
     let layout = looks.layouts.raider.clone();
-    let mut strip_of = |person, way| {
-        let p = world.people().get(person);
-        let mut look = raider_look(p.folk, p.sex);
+    let mut strip_of = |raider: &sim::Raider, way| {
+        let theirs = looks.people.looks(world, Some(raider.person));
+        let mut look = raider_look(world, raider, theirs);
         let (facing, mirrored) = people_art::shown(way, view.iso, view.rot);
         look.facing = facing;
         (looks.people.raider(look, &mut images), mirrored)
@@ -1464,7 +1530,7 @@ pub(crate) fn sync_raiders(
             p.z,
             side(&sprite),
         );
-        let (image, mirrored) = strip_of(raider.person, glide.way);
+        let (image, mirrored) = strip_of(raider, glide.way);
         if sprite.image != image {
             sprite.image = image;
         }
@@ -1493,7 +1559,7 @@ pub(crate) fn sync_raiders(
             if let Some(way) = anim::raider_toward(world, p) {
                 glide.way = way;
             }
-            let (image, mirrored) = strip_of(raider.person, glide.way);
+            let (image, mirrored) = strip_of(raider, glide.way);
             let mut sprite = creature(image, 0.9);
             sprite.flip_x = mirrored;
             let index = anim::raider_index(

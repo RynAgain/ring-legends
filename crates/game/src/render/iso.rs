@@ -1664,7 +1664,7 @@ pub mod dump {
         let mut out = Vec::new();
         let side = art.sprite_px();
         for (id, c) in world.citizens().iter() {
-            let look = systems::citizen_look(world, id, c);
+            let look = systems::citizen_look_now(world, id, c);
             out.push(Unit {
                 pos: c.pos,
                 rgba: art.citizen(look),

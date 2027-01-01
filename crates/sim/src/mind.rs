@@ -169,6 +169,11 @@ impl Luck {
     }
 }
 
+/// 1 or -1 for a value far enough above or below the middle to be told.
+fn gap(value: i32) -> i8 {
+    i8::from(value >= MIDDLE + WORD_GAP) - i8::from(value <= MIDDLE - WORD_GAP)
+}
+
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
 )]
@@ -264,6 +269,12 @@ impl Mind {
         }
     }
 
+    /// 1 or -1 when [`Mind::words`] tells of a high or a low `attribute`,
+    /// otherwise 0.
+    pub fn stands_out(&self, attribute: Attribute) -> i8 {
+        gap(self.attribute(attribute))
+    }
+
     /// The goods they like.
     pub fn likes(&self) -> impl Iterator<Item = MaterialId> + '_ {
         self.likes
@@ -286,14 +297,10 @@ impl Mind {
     /// to anger", one line each for body, temper and tastes ("likes brew and
     /// pears"). Empty when nothing stands out.
     pub fn words(&self) -> String {
-        let pick = |value: i32, (low, high): (&'static str, &'static str)| {
-            if value >= MIDDLE + WORD_GAP {
-                Some(high)
-            } else if value <= MIDDLE - WORD_GAP {
-                Some(low)
-            } else {
-                None
-            }
+        let pick = |value: i32, (low, high): (&'static str, &'static str)| match gap(value) {
+            1 => Some(high),
+            -1 => Some(low),
+            _ => None,
         };
         let body = Attribute::ALL
             .iter()

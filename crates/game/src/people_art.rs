@@ -4,10 +4,13 @@
 use crate::render::{self, Art, CitizenLook, Facing};
 use crate::systems::sprite_strip;
 use bevy::prelude::*;
+use sim::{Looks, PersonId, World};
 use std::collections::HashMap;
 
-/// The most strips kept: a fort of a few hundred seen from every side.
-const LIMIT: usize = 1024;
+/// The most strips kept. No two people look alike, so a fort of 200 with
+/// guests and a raid wants some 800 seen from every side. Three quarters of
+/// this outlast a clearing, and have to hold all of those.
+const LIMIT: usize = 1280;
 
 pub(crate) struct PeopleArt {
     art: Box<dyn Art>,
@@ -16,6 +19,9 @@ pub(crate) struct PeopleArt {
     strips: HashMap<(bool, CitizenLook), (Handle<Image>, u64)>,
     asked: u64,
     limit: usize,
+    /// How each person looks, and the world those were worked out in.
+    looks: HashMap<PersonId, Looks>,
+    world: (u64, i32, usize),
 }
 
 impl PeopleArt {
@@ -25,7 +31,27 @@ impl PeopleArt {
             strips: HashMap::new(),
             asked: 0,
             limit: LIMIT,
+            looks: HashMap::new(),
+            world: default(),
         }
+    }
+
+    /// How `person` looks. What can change it is a year going by, or a
+    /// birth: an elf gives an ear for a child.
+    pub(crate) fn looks(&mut self, world: &World, person: Option<PersonId>) -> Looks {
+        let Some(id) = person else {
+            return Looks::default();
+        };
+        let people = world.people();
+        let now = (people.seed, people.year, people.len());
+        if self.world != now {
+            self.world = now;
+            self.looks.clear();
+        }
+        *self
+            .looks
+            .entry(id)
+            .or_insert_with(|| Looks::of(people, id))
     }
 
     pub(crate) fn citizen(
@@ -50,6 +76,7 @@ impl PeopleArt {
         look: CitizenLook,
         images: &mut Assets<Image>,
     ) -> Handle<Image> {
+        let look = look.seen();
         self.asked += 1;
         if let Some((strip, asked)) = self.strips.get_mut(&(raider, look)) {
             *asked = self.asked;
@@ -189,5 +216,71 @@ mod tests {
         }
         assert!(people.held(&images).0 <= 4);
         assert_eq!(people.citizen(first, &mut images), strip, "still held");
+    }
+
+    /// A full fort, guests and a raid, each of them seen from every side.
+    #[test]
+    fn a_full_fort_a_raid_and_guests_are_drawn_once_each() {
+        let people = sim::Register::every_folk_for_tests(7);
+        let mut living = (0..people.len() as PersonId)
+            .rev()
+            .filter(|&id| people.get(id).gone.is_none())
+            .step_by(4);
+        let mut looks = |n: usize, outfit| -> Vec<CitizenLook> {
+            let all: Vec<_> = living
+                .by_ref()
+                .take(n)
+                .flat_map(|id| {
+                    let p = people.get(id);
+                    let looks = Looks::of(&people, id);
+                    Facing::ALL.map(|facing| CitizenLook {
+                        folk: p.folk,
+                        looks,
+                        facing,
+                        ..CitizenLook::colony(
+                            match outfit {
+                                Outfit::Leather => LifeStage::Adult,
+                                _ => p.stage(people.year),
+                            },
+                            p.sex,
+                            outfit,
+                        )
+                    })
+                })
+                .collect();
+            assert_eq!(all.len(), n * 3);
+            all
+        };
+        let mut images = Assets::<Image>::default();
+        let small = looks(80, Outfit::Tunic);
+        let fort = looks(212, Outfit::Tunic);
+        let raid = looks(40, Outfit::Leather);
+
+        let mut people = PeopleArt::new(Box::new(render::Baked::new()));
+        for &look in &small {
+            people.citizen(look, &mut images);
+        }
+        println!("80 people: {:?}", people.held(&images));
+        let mut people = PeopleArt::new(Box::new(render::Baked::new()));
+        for &look in &fort[..600] {
+            people.citizen(look, &mut images);
+        }
+        println!("200 people: {:?}", people.held(&images));
+        let mut all = |people: &mut PeopleArt| -> Vec<_> {
+            let citizens: Vec<_> = (fort.iter())
+                .map(|&look| people.citizen(look, &mut images))
+                .collect();
+            let raiders = raid.iter().map(|&look| people.raider(look, &mut images));
+            citizens.into_iter().chain(raiders).collect()
+        };
+        let first = all(&mut people);
+        let needed = people.strips.len();
+        // Wounds, armour and old age leave strips nobody wears any more.
+        assert!(needed <= LIMIT * 3 / 4, "{needed}");
+        assert!(all(&mut people) == first, "one was drawn again");
+        println!(
+            "with 12 guests and a raid of 40: {:?}",
+            people.held(&images)
+        );
     }
 }

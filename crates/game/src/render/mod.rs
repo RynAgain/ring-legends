@@ -70,7 +70,6 @@ pub enum Outfit {
 }
 
 impl Outfit {
-    pub const CIVILIAN: [Self; 3] = [Self::Tunic, Self::Apron, Self::Coat];
     pub const ALL: [Self; 6] = [
         Self::Tunic,
         Self::Apron,
@@ -81,6 +80,27 @@ impl Outfit {
     ];
 }
 
+/// A wound as it shows on a figure.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Hurt {
+    #[default]
+    None,
+    Cut,
+    Break,
+    Burn,
+    /// Treated, and bandaged.
+    Dressed,
+}
+
+/// Armour put on over the clothes, by what each piece is made of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Kit {
+    pub helm: Option<MaterialId>,
+    pub mail: Option<MaterialId>,
+    pub greaves: Option<MaterialId>,
+    pub shield: Option<MaterialId>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CitizenLook {
     pub stage: LifeStage,
@@ -88,6 +108,10 @@ pub struct CitizenLook {
     pub sex: Sex,
     pub outfit: Outfit,
     pub facing: Facing,
+    pub looks: sim::Looks,
+    pub kit: Kit,
+    /// By [`sim::BodyPart`].
+    pub hurts: [Hurt; 4],
 }
 
 /// The side of a person that is drawn. A side view faces the right of the
@@ -123,7 +147,50 @@ impl CitizenLook {
             outfit,
             folk: Folk::Men,
             facing: Facing::Front,
+            looks: sim::Looks::default(),
+            kit: Kit::default(),
+            hurts: [Hurt::None; 4],
         }
+    }
+
+    /// This look without what its small drawing cannot show, so that people
+    /// who are drawn alike share one drawing.
+    pub fn seen(mut self) -> Self {
+        use sim::{FaceMark, HairStyle};
+        let plain = sim::Looks::default();
+        let helmed = self.kit.helm.is_some() || self.outfit == Outfit::Plate;
+        let grown = self.stage >= LifeStage::Adult;
+        if grown {
+            self.stage = LifeStage::Adult;
+        }
+        let l = &mut self.looks;
+        (l.eyes, l.nose, l.dress) = (plain.eyes, plain.nose, plain.dress);
+        if l.grey >= 2 {
+            l.hair = plain.hair;
+        }
+        let shows = |mark| {
+            let drawn = matches!(mark, FaceMark::HeavyBrows | FaceMark::Birthmark);
+            (drawn && l.marks.contains(&Some(mark))).then_some(mark)
+        };
+        l.marks = [shows(FaceMark::HeavyBrows), shows(FaceMark::Birthmark)];
+        if helmed && grown {
+            l.style = match l.style {
+                HairStyle::Topknot | HairStyle::Crest | HairStyle::Tuft => HairStyle::Bald,
+                HairStyle::Bun | HairStyle::Tousled => HairStyle::Short,
+                style => style,
+            };
+        }
+        if self.stage == LifeStage::Baby {
+            self.looks = sim::Looks {
+                hair: l.hair,
+                grey: l.grey,
+                skin: l.skin,
+                cloth: l.cloth,
+                ..plain
+            };
+            (self.kit, self.hurts) = (Kit::default(), [Hurt::None; 4]);
+        }
+        self
     }
 
     #[cfg(test)]
@@ -131,13 +198,12 @@ impl CitizenLook {
         Folk::ALL.into_iter().flat_map(|folk| {
             Self::STAGES.into_iter().flat_map(move |stage| {
                 Self::SEXES.into_iter().flat_map(move |sex| {
-                    Outfit::CIVILIAN.into_iter().map(move |outfit| Self {
-                        stage,
-                        folk,
-                        sex,
-                        outfit,
-                        facing: Facing::Front,
-                    })
+                    [Outfit::Tunic, Outfit::Apron, Outfit::Coat]
+                        .into_iter()
+                        .map(move |outfit| Self {
+                            folk,
+                            ..Self::colony(stage, sex, outfit)
+                        })
                 })
             })
         })
@@ -159,11 +225,8 @@ pub fn citizen_sheet(art: &impl Art) -> (usize, usize, Vec<u8>) {
     {
         for (col, outfit) in Outfit::ALL.into_iter().enumerate() {
             let image = art.citizen(CitizenLook {
-                stage: LifeStage::Adult,
                 folk,
-                sex,
-                outfit,
-                facing: Facing::Front,
+                ..CitizenLook::colony(LifeStage::Adult, sex, outfit)
             });
             for (y, pixels) in image.chunks_exact(side * 4).enumerate() {
                 let start = ((row * side + y) * width + col * side) * 4;

@@ -16,6 +16,7 @@ mod history;
 mod known;
 mod lesser;
 mod ley;
+mod looks;
 mod lore;
 mod magic;
 mod map;
@@ -75,6 +76,7 @@ pub use history::{
 pub use known::Known;
 pub use lesser::Element;
 pub use ley::{Alignment, LeyNode, alignment, corruption_word, ley_word};
+pub use looks::{Beard, Dress, Dye, Eyes, Face, FaceMark, Hair, HairStyle, Looks, Nose};
 pub use lore::{
     Arrival, Artifact, Cause, Feat, Goal, GoalKind, Grudge, Holder, Library, Lore, Ruin, War, Work,
 };

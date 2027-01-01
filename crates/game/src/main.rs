@@ -2202,7 +2202,7 @@ mod tests {
 
         let mut view = test_view();
         view.z = p.z;
-        let look = citizen_look(&sim.world, baby, sim.world.citizens().get(baby).unwrap());
+        let look = citizen_look_now(&sim.world, baby, sim.world.citizens().get(baby).unwrap());
         let mut app = App::new();
         app.insert_resource(Looks {
             people: people_art::PeopleArt::new(Box::new(render::Baked::new())),
@@ -2702,7 +2702,7 @@ mod tests {
                 }
             };
             for (id, c) in world.citizens().iter() {
-                stamp(c.pos, &art.citizen(citizen_look(world, id, c)));
+                stamp(c.pos, &art.citizen(citizen_look_now(world, id, c)));
             }
             for (_, a) in world.animals().iter() {
                 stamp(a.pos, &art.animal(a.species, a.tame()));
