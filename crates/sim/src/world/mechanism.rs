@@ -31,6 +31,8 @@ use crate::{
 /// Damage a fired trap does, out of the [`super::HEALTH`] of whoever is on
 /// it. A raider hit this hard is hurt enough to run.
 pub const TRAP_DAMAGE: u8 = 6;
+/// Points a closing piston wall does to each part of a monster.
+const CRUSH_PER_PART: u8 = 4;
 /// Ticks a fired trap takes to reset.
 pub const TRAP_RESET: u64 = 300;
 /// Ticks between tries to move a bridge that is waiting to rise.
@@ -987,6 +989,12 @@ impl World {
             under[k] = self.map.get(q);
             self.close_tile(q, Tile::new(material::BLOCK, Shape::Wall), landing);
         }
+        for m in self.monsters.list.iter_mut() {
+            if zone.contains(&m.pos) {
+                m.pos = landing;
+                m.path.clear();
+            }
+        }
         self.set_piston(p, |pi| {
             pi.extended = true;
             pi.under = under;
@@ -1067,13 +1075,24 @@ impl World {
     }
 
     /// Crushes the monsters on a tile; they are buried on their next turn.
+    /// The wall takes the whole body, so no one part's limit stops it.
     fn crush_monsters(&mut self, q: Pos) -> u16 {
-        let mut hit = 0;
+        let mut hit = Vec::new();
         for m in self.monsters.list.iter_mut().filter(|m| m.pos == q) {
-            m.body.hurt_part(BodyPart::Torso, Wound::Break, m.size);
-            hit += 1;
+            for part in [
+                BodyPart::Head,
+                BodyPart::Torso,
+                BodyPart::Arm,
+                BodyPart::Leg,
+            ] {
+                m.body.hurt_beast(part, Wound::Break, CRUSH_PER_PART);
+            }
+            hit.push(m.name.clone());
         }
-        hit
+        for name in &hit {
+            self.log_combat(format!("A moving wall crushes {name}"));
+        }
+        hit.len() as u16
     }
 
     /// A trap breaks and cuts a leg of every monster on the tile.
@@ -1378,7 +1397,7 @@ impl World {
 mod tests {
     use super::*;
     use crate::world::fight::tests::{M, Z, scene};
-    use crate::{Command, HEALTH};
+    use crate::{BeastKind, Command, HEALTH, Stuff};
 
     fn raider_pos(w: &World) -> Pos {
         w.raiders.iter().next().expect("a raider").1.pos
@@ -1879,6 +1898,42 @@ mod tests {
                 .any(|e| matches!(e, Event::RaiderSlain { .. }))
         );
         assert_eq!(w.check_invariants(), Ok(()));
+    }
+
+    #[test]
+    fn a_piston_kills_a_small_beast_and_a_great_demon_on_the_third_crush() {
+        for (demon, crushes) in [(false, 1), (true, 3)] {
+            let (mut w, at) = yard();
+            let spot = at.offset(2, 0, 0);
+            if demon {
+                w.place_true_demon(Stuff::Iron, spot);
+            } else {
+                w.place_megabeast(BeastKind::Roc, spot);
+            }
+            let mut done = 0;
+            while !w.monsters.list[0].dead() {
+                let piston = Piston {
+                    want_extended: true,
+                    reach: PISTON_REACH,
+                    ..Piston::default()
+                };
+                let Some(&Mech::Piston(pi)) = w.mechs.get(&at) else {
+                    panic!("a piston");
+                };
+                if pi.extended {
+                    w.retract_piston(at, pi);
+                }
+                w.mechs.insert(at, Mech::Piston(piston));
+                w.monsters.list[0].pos = spot;
+                w.settle_piston(at);
+                let m = &w.monsters.list[0];
+                assert!(w.map.walkable(m.pos), "not left inside the wall");
+                done += 1;
+                assert!(done <= 3, "harm {}", m.body.harm());
+            }
+            assert_eq!(done, crushes, "demon {demon}");
+            assert!(w.combat_log().iter().any(|l| l.contains("moving wall")));
+        }
     }
 
     #[test]
