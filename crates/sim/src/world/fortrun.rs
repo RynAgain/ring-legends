@@ -826,7 +826,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Map, Rng, YEAR_TICKS};
+    use crate::{Map, Rng};
 
     #[test]
     fn a_spot_with_a_tree_under_a_wall_loses_to_one_without() {
@@ -909,9 +909,8 @@ mod tests {
     }
 
     #[test]
-    fn a_month_is_a_twelfth_of_a_year_and_a_phase_gets_three() {
-        let month = YEAR_TICKS / 12;
-        assert_eq!((MONTH_TICKS, TIMEOUT), (month, month + month + month));
+    fn a_phase_gets_three_of_the_planners_months_however_long_a_year_is() {
+        assert_eq!((MONTH_TICKS, TIMEOUT), (1_666, 4_998));
     }
 
     #[test]

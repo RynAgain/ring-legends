@@ -180,7 +180,7 @@ pub(super) fn choose(
     }
 }
 
-#[allow(clippy::type_complexity)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn show(
     sim: Res<Sim>,
     view: Res<View>,

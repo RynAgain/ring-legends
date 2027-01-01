@@ -825,11 +825,11 @@ mod tests {
         assert_eq!(plan.founders.len(), START_CITIZENS as usize);
         assert_eq!(
             plan.spent(),
-            150 + 150 + 2 * 20 * 2 + 2 * 2 * 20 + 5 * 5 * 2
+            150 + 150 + 2 * 20 * 2 + 2 * 2 * 20 + 6 * 5 * 2
         );
         plan.founders = (0..10).collect();
-        assert_eq!(plan.spent(), 300 + 510);
-        assert_eq!(plan.left(), BUDGET - 810);
+        assert_eq!(plan.spent(), 300 + 520);
+        assert_eq!(plan.left(), BUDGET - 820);
     }
 
     #[test]
@@ -942,7 +942,7 @@ mod tests {
         assert_eq!(f.drawing.faction, f.realms[0]);
         assert_eq!(
             f.plan.spent(),
-            150 + 150 + 2 * 20 * 2 + 2 * 2 * 20 + 5 * 5 * 2
+            150 + 150 + 2 * 20 * 2 + 2 * 2 * 20 + 6 * 5 * 2
         );
         assert_eq!(f.plan.problem(), None);
     }
@@ -984,7 +984,7 @@ mod tests {
         }
         assert_eq!(f.plan.founders.len(), MAX_FOUNDERS);
         assert_eq!(f.status, "No more than 12 founders");
-        assert_eq!(f.plan.spent(), 500 + 150 + 150 + 80 + 80 + 50);
+        assert_eq!(f.plan.spent(), 500 + 150 + 150 + 80 + 80 + 60);
         f.apply(&atlas, Pick::FewerFounders);
         assert_eq!(f.plan.founders.len(), 11);
     }
