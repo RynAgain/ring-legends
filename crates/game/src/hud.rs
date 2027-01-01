@@ -1904,11 +1904,8 @@ fn wealth_marks() -> Vec<(u64, String)> {
         sim::FAME_WEALTH,
         "fame: word of the colony goes out".to_string(),
     )];
-    for k in 1..sim::WAVES_MAX as u64 {
-        marks.push((
-            k * sim::WAVE_WEALTH,
-            format!("migrant waves of {} families a town", k + 1),
-        ));
+    for stage in &sim::STAGES[1..] {
+        marks.push((stage.wealth, format!("wealth for a {}", stage.name)));
     }
     for k in 1..=4 {
         marks.push((k * sim::RAID_WEALTH, format!("raid draw x{}", k + 1)));

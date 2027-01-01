@@ -62,7 +62,7 @@ pub struct RankStage {
     pub people: usize,
     /// Places this stage adds to those that must work.
     pub places: &'static [Place],
-    /// Families a season who ask to join. Not read yet.
+    /// Families a season who ask to join.
     pub newcomers: u8,
 }
 

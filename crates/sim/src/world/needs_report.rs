@@ -262,7 +262,7 @@ impl World {
                 .iter()
                 .filter(|&(id, _)| self.stage_of(id) != LifeStage::Baby)
                 .count(),
-            expected_migrants: self.wave_size() * FAMILY,
+            expected_migrants: usize::from(self.rank.stage().newcomers) * FAMILY,
         };
         for (_, z) in self.zones.iter() {
             match z.kind {

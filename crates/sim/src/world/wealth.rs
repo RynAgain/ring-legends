@@ -8,16 +8,8 @@ use crate::{Furniture, MaterialId, Quality, material as m};
 
 /// Wealth records kept: this season and the four before it.
 const LOG_LEN: usize = 5;
-/// A colony worth less than this counts as worth this when growth is
-/// reckoned, so a bare camp is not swamped by a little gain.
-const GROWTH_FLOOR: u64 = 200;
-/// Wealth that earns one more family per town each season.
+/// A step of wealth, that raids and the storyteller count in.
 pub const WAVE_WEALTH: u64 = 3000;
-/// Most families one town sends in a season.
-pub const WAVES_MAX: usize = 3;
-/// Bounds on the factor wealth growth puts on the migrant odds.
-pub const WEALTH_FACTOR_MIN: f32 = 0.5;
-pub const WEALTH_FACTOR_MAX: f32 = 3.0;
 /// Units of material an item is worth, before its quality.
 const ITEM_UNITS: u64 = 10;
 const BED_VALUE: u64 = 10;
@@ -188,24 +180,6 @@ impl World {
         if self.wealth_log.len() > LOG_LEN {
             self.wealth_log.remove(0);
         }
-    }
-
-    /// Wealth now over wealth a year ago (or at founding, before the
-    /// colony has a year), clamped. The log holds a record a season, so
-    /// its oldest record is a year old.
-    pub fn wealth_factor(&self) -> f32 {
-        let (Some(&then), Some(&now)) = (self.wealth_log.first(), self.wealth_log.last()) else {
-            return 1.0;
-        };
-        let growth = now as f32 / then.max(GROWTH_FLOOR) as f32;
-        growth.clamp(WEALTH_FACTOR_MIN, WEALTH_FACTOR_MAX)
-    }
-
-    /// Families a town may send this season: one, and one more for each
-    /// [`WAVE_WEALTH`] the colony holds, up to [`WAVES_MAX`].
-    pub fn wave_size(&self) -> usize {
-        let more = self.wealth_log.last().map_or(0, |&w| w / WAVE_WEALTH);
-        (1 + more as usize).min(WAVES_MAX)
     }
 }
 

@@ -16,9 +16,6 @@ const MIGRANT_SALT: u64 = 0x510e_527f_ade6_82d1;
 const DEFECTION_SALT: u64 = 0x2d18_5954_a0bd_a71f;
 /// Seasonal chance per town, with crowded towns up to twice as likely.
 const DEFECTION_CHANCE: f32 = 0.06;
-/// Seasonal odds that a full town sends migrants; a town half full sends
-/// half as often.
-pub const MIGRANT_CHANCE: f32 = 0.25;
 /// Ticks between warming one more route.
 pub(super) const ROUTE_WARM_PERIOD: u64 = 8;
 /// A faction must stand at least this well with the colony to send them.
@@ -51,14 +48,13 @@ impl World {
         };
     }
 
-    /// Each town whose faction is friendly may send families, a wave of
-    /// them when the colony is rich.
+    /// Each season the stage sets how many families the colony draws, each
+    /// from a friendly town: a fuller town and an ally more likely.
     pub(super) fn send_migrants(&mut self) {
         if self.lost || self.citizens.is_empty() || self.under_raid() {
             return;
         }
-        let factor = self.wealth_factor();
-        let mut rng = Rng::mixed(self.tick ^ MIGRANT_SALT);
+        let mut towns = Vec::new();
         for t in 0..self.world_map.settlements.len() as SettlementId {
             let town = &self.world_map.settlements[usize::from(t)];
             let standing = self.world_map.standing[usize::from(town.faction)];
@@ -72,24 +68,36 @@ impl World {
             let Some(route) = self.world_map.route((town.x, town.y), self.world_map.site) else {
                 continue;
             };
-            let boost = self.world_map.migration_boost(town.faction);
             if route.len() < 2 {
                 continue;
             }
-            for _ in 0..self.wave_size() {
-                let odds = (MIGRANT_CHANCE * full.min(1.0) * factor * boost).min(1.0);
-                if !rng.chance(odds) {
-                    continue;
-                }
-                let adults = self.people.adults_at(Home::Town(t));
-                if adults.is_empty() {
-                    break;
-                }
-                let pick = adults[rng.range_i32(0, adults.len() as i32) as usize];
-                let mut members = self.people.family(pick);
-                members.truncate(MIGRANT_MAX);
-                self.set_out(Purpose::Migrants, members, t, route.clone());
+            let boost = self.world_map.migration_boost(town.faction);
+            let weight = ((full.min(1.0) * boost * 1000.0) as i32).max(1);
+            towns.push((t, weight, route));
+        }
+        let mut rng = Rng::mixed(self.tick ^ MIGRANT_SALT);
+        let mut left = self.rank.stage().newcomers;
+        while left > 0 {
+            towns.retain(|&(t, ..)| !self.people.adults_at(Home::Town(t)).is_empty());
+            let total: i32 = towns.iter().map(|&(_, w, _)| w).sum();
+            if total == 0 {
+                break;
             }
+            let mut roll = rng.range_i32(0, total);
+            let (t, _, route) = towns
+                .iter()
+                .find(|&&(_, w, _)| {
+                    roll -= w;
+                    roll < 0
+                })
+                .expect("a roll under the total")
+                .clone();
+            let adults = self.people.adults_at(Home::Town(t));
+            let pick = adults[rng.range_i32(0, adults.len() as i32) as usize];
+            let mut members = self.people.family(pick);
+            members.truncate(MIGRANT_MAX);
+            self.set_out(Purpose::Migrants, members, t, route);
+            left -= 1;
         }
     }
 
@@ -537,6 +545,27 @@ mod tests {
 
     fn upper(x: i32, y: i32) -> Pos {
         Pos::new(x, y, testkit::Z + 1)
+    }
+
+    #[test]
+    fn each_stage_sends_its_number_of_families() {
+        let (_, mut w) = world();
+        testkit::citizen(&mut w, 0, 0);
+        let realms: Vec<_> = (w.world_map.settlements.iter())
+            .map(|t| t.faction)
+            .collect();
+        for realm in realms {
+            w.world_map.standing[usize::from(realm)] = MIGRANT_STANDING;
+        }
+        assert_eq!(crate::STAGES.map(|s| s.newcomers), [1, 1, 2, 2, 3]);
+        for stage in &crate::STAGES {
+            w.rank = stage.rank;
+            w.world_map.parties.clear();
+            w.send_migrants();
+            let sent = w.world_map.parties.len();
+            assert_eq!(sent, usize::from(stage.newcomers), "{}", stage.name);
+            w.tick += SEASON_TICKS;
+        }
     }
 
     #[test]

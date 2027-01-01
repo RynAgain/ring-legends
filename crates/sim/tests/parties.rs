@@ -1,7 +1,7 @@
 use sim::{
     ATLAS_SIZES, Atlas, CHUNK, Command, Event, Home, ItemKind, MIGRANT_GOODWILL, MIGRANT_MAX,
-    MIGRANT_STANDING, Map, Party, Pos, Purpose, Rng, SEASON_TICKS, Shape, Tile, WAVE_WEALTH,
-    WAVES_MAX, WEALTH_FACTOR_MAX, World, WorldMap, material, unit_value,
+    MIGRANT_STANDING, Map, Party, Pos, Purpose, Rng, SEASON_TICKS, Shape, Tile, World, WorldMap,
+    material, unit_value,
 };
 
 const SURFACE: i32 = 10;
@@ -634,61 +634,6 @@ fn unit_values_rise_from_food_to_metal_to_gems() {
     assert!(unit_value(material::BLOCK) < unit_value(material::METAL));
     assert!(unit_value(material::METAL) < unit_value(material::GOLD));
     assert!(unit_value(material::GOLD) < unit_value(material::DIAMOND));
-}
-
-/// Migrant parties set out in six years from a colony that got
-/// `gift` metal after its first season.
-fn parties_sent(a: &Atlas, gift: u16) -> usize {
-    let mut world = colony(open_map(), a, 60);
-    let mut sent = 0;
-    for tick in 0..SEASON_TICKS * 24 {
-        if tick == SEASON_TICKS + 1 && gift > 0 {
-            world.submit(Command::AddGoods {
-                at: Pos::new(CHUNK / 2 + 3, CHUNK / 2, SURFACE),
-                material: material::METAL,
-                amount: gift,
-            });
-        }
-        world.step();
-        sent += world
-            .events()
-            .iter()
-            .filter(|e| matches!(e, Event::PartySetOut { .. }))
-            .count();
-    }
-    sent
-}
-
-#[test]
-fn a_colony_that_grew_rich_draws_more_migrants_than_a_poor_one() {
-    for seed in [3, 4, 5] {
-        let a = Atlas::generate(seed, ATLAS_SIZES[0]);
-        let (poor, rich) = (parties_sent(&a, 0), parties_sent(&a, 6000));
-        assert!(rich > poor, "seed {seed}: rich {rich}, poor {poor}");
-    }
-}
-
-#[test]
-fn wealth_growth_scales_the_odds_between_the_bounds_and_wealth_sizes_the_wave() {
-    let a = atlas();
-    let mut world = colony(open_map(), &a, 60);
-    assert_eq!(world.wave_size(), 1);
-    assert_eq!(world.wealth_factor(), 1.0);
-    for _ in 0..SEASON_TICKS + 1 {
-        world.step();
-    }
-    world.submit(Command::AddGoods {
-        at: Pos::new(CHUNK / 2 + 3, CHUNK / 2, SURFACE),
-        material: material::GOLD,
-        amount: 20000,
-    });
-    for _ in 0..SEASON_TICKS * 2 {
-        world.step();
-    }
-    assert!(world.wealth() > WAVE_WEALTH * WAVES_MAX as u64);
-    assert_eq!(world.wealth_factor(), WEALTH_FACTOR_MAX);
-    assert_eq!(world.wave_size(), WAVES_MAX);
-    assert!(world.wealth_log().len() >= 2);
 }
 
 #[test]

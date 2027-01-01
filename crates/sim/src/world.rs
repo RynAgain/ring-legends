@@ -138,12 +138,10 @@ pub use trade::{
     goods_value,
 };
 pub use traps::{PRISON_DAYS, Prisoner, STONE_DAMAGE, WEAPON_HITS, WEAPON_USES};
-pub use travel::{MIGRANT_CHANCE, MIGRANT_GOODWILL, MIGRANT_MAX, MIGRANT_STANDING};
+pub use travel::{MIGRANT_GOODWILL, MIGRANT_MAX, MIGRANT_STANDING};
 pub use treaties::{CARAVAN_GOODWILL, CARAVAN_LOAD, ENVOY_GOODWILL, EnvoyOrder};
 pub use visitors::{BookOffer, JOIN_ONE_IN, Stay, VISIT_DAYS};
-pub use wealth::{
-    WAVE_WEALTH, WAVES_MAX, WEALTH_FACTOR_MAX, WEALTH_FACTOR_MIN, WealthSource, unit_value,
-};
+pub use wealth::{WAVE_WEALTH, WealthSource, unit_value};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
