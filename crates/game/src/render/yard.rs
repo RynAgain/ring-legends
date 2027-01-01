@@ -34,7 +34,7 @@ pub fn bench_at(i: usize) -> Pos {
     at(3 + 5 * x, 3 + 5 * y)
 }
 
-pub const MACHINES: [Furniture; 25] = [
+pub const MACHINES: [Furniture; 26] = [
     Furniture::Axle,
     Furniture::Gear,
     Furniture::WaterWheel,
@@ -60,6 +60,7 @@ pub const MACHINES: [Furniture; 25] = [
     Furniture::Well,
     Furniture::ArmorStand,
     Furniture::Coffin,
+    Furniture::Statue,
 ];
 
 /// What furnishes the hall.

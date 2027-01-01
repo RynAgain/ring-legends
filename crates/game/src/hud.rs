@@ -899,7 +899,15 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
         bench.and_then(|at| world.workshops().get(&at)),
     ) {
         (Some(&Furniture::Bed), _) => s += ", bed",
-        (Some(&piece @ (Furniture::Chair | Furniture::Table | Furniture::Coffin)), _) => {
+        (
+            Some(
+                &piece @ (Furniture::Chair
+                | Furniture::Table
+                | Furniture::Coffin
+                | Furniture::Statue),
+            ),
+            _,
+        ) => {
             let made = world
                 .placed_items()
                 .get(&p)

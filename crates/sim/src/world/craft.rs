@@ -241,6 +241,11 @@ impl Recipe {
     }
 }
 
+/// Stone and bars one statue takes, and the ticks to carve or cast it.
+const STATUE_STONE: u16 = 3;
+const STATUE_BARS: u16 = 3;
+const STATUE_TICKS: u32 = 200;
+
 const STONECUTTER: &[Recipe] = &[
     Recipe::bulk(material::STONE, 2, 60, material::BLOCK, 2),
     Recipe::item(material::STONE, 1, 80, ItemKind::Chair),
@@ -248,6 +253,12 @@ const STONECUTTER: &[Recipe] = &[
     Recipe::item(material::STONE, 3, 100, ItemKind::Bed),
     Recipe::item(material::STONE, 1, 80, ItemKind::Mechanism),
     Recipe::item(material::STONE, 3, 100, ItemKind::Coffin),
+    Recipe::item(
+        material::STONE,
+        STATUE_STONE,
+        STATUE_TICKS,
+        ItemKind::Statue,
+    ),
 ];
 const SMELTER: &[Recipe] = &[
     Recipe::bulk(material::ORE, 2, 80, material::METAL, 1),
@@ -321,15 +332,23 @@ const fn with_metals(list: &[Recipe]) -> usize {
 }
 
 /// [`FORGE_BASE`], then each of its metal recipes again for each of
-/// [`METALS`], then [`FORGE_LATER`], [`FORGE_LAST`], [`FORGE_COINS`] and
-/// [`FORGE_BOX`] the same way. Saves keep a recipe's place in this list: a
-/// new forge recipe or metal goes after all that are here.
+/// [`METALS`], then [`FORGE_LATER`], [`FORGE_LAST`], [`FORGE_COINS`],
+/// [`FORGE_BOX`] and [`FORGE_STATUES`] the same way. Saves keep a recipe's
+/// place in this list: a new forge recipe or metal goes after all that are
+/// here.
 const fn forge_recipes<const N: usize>() -> [Recipe; N] {
     let mut out = [FORGE_BASE[0]; N];
     let mut at = 0;
     let mut part = 0;
-    while part < 5 {
-        let list = [FORGE_BASE, FORGE_LATER, FORGE_LAST, FORGE_COINS, FORGE_BOX][part];
+    while part < 6 {
+        let list = [
+            FORGE_BASE,
+            FORGE_LATER,
+            FORGE_LAST,
+            FORGE_COINS,
+            FORGE_BOX,
+            FORGE_STATUES,
+        ][part];
         let mut i = 0;
         while i < list.len() {
             out[at] = list[i];
@@ -363,6 +382,7 @@ const FORGE: &[Recipe] = &forge_recipes::<
             + with_metals(FORGE_LAST)
             + with_metals(FORGE_COINS)
             + with_metals(FORGE_BOX)
+            + with_metals(FORGE_STATUES)
     },
 >();
 
@@ -385,6 +405,23 @@ const FORGE_COINS: &[Recipe] = &[
 ];
 
 const FORGE_BOX: &[Recipe] = &[Recipe::item(material::METAL, 2, 100, ItemKind::Box)];
+
+const FORGE_STATUES: &[Recipe] = &[
+    Recipe::item(material::METAL, STATUE_BARS, STATUE_TICKS, ItemKind::Statue),
+    Recipe::item(
+        material::SILVER,
+        STATUE_BARS,
+        STATUE_TICKS,
+        ItemKind::Statue,
+    ),
+    Recipe::item(material::GOLD, STATUE_BARS, STATUE_TICKS, ItemKind::Statue),
+    Recipe::item(
+        material::SYLUVEL,
+        STATUE_BARS,
+        STATUE_TICKS,
+        ItemKind::Statue,
+    ),
+];
 
 const FORGE_BASE: &[Recipe] = &[
     Recipe::item(material::METAL, 1, 90, ItemKind::Pick),
@@ -3036,6 +3073,61 @@ mod tests {
     use super::super::testkit::{self, Z};
     use super::*;
     use crate::Piece;
+
+    #[test]
+    fn a_statue_is_of_stone_or_of_any_metal_and_planned_from_the_item() {
+        let statue = |r: &&Recipe| r.product == Product::Item(ItemKind::Statue);
+        let of = |k: WorkshopKind| k.recipes().iter().filter(statue).collect::<Vec<_>>();
+        assert_eq!(
+            WorkshopKind::ALL
+                .into_iter()
+                .filter(|&k| !of(k).is_empty())
+                .collect::<Vec<_>>(),
+            [
+                WorkshopKind::Stonecutter,
+                WorkshopKind::Forge,
+                WorkshopKind::TripHammer
+            ]
+        );
+        let stone = WorkshopKind::Stonecutter.recipes();
+        assert!(statue(&stone.last().unwrap()), "after all saved ones");
+        let metals: Vec<_> = of(WorkshopKind::Forge).iter().map(|r| r.input).collect();
+        for m in METALS.iter().copied().chain([
+            material::METAL,
+            material::SILVER,
+            material::GOLD,
+            material::SYLUVEL,
+        ]) {
+            assert!(metals.contains(&m), "{m}");
+        }
+        let forge = WorkshopKind::Forge.recipes();
+        let first = forge.iter().position(|r| statue(&r)).unwrap();
+        assert!(
+            forge[first..].iter().all(|r| statue(&r)),
+            "after all saved ones"
+        );
+        let piece = Piece::Furniture(Furniture::Statue);
+        assert_eq!(piece.item(), Some(ItemKind::Statue));
+        assert!(piece.cost().is_empty());
+    }
+
+    #[test]
+    fn a_statue_is_worth_its_material_and_the_skill_of_its_maker() {
+        let value = |m, level| {
+            let mut w = testkit::hall();
+            let mut sum = 0;
+            for t in 0..40 {
+                w.tick = t;
+                let id = w.make_item(at(3, 3), ItemKind::Statue, m, level, None);
+                let i = w.items.remove(id).unwrap();
+                sum += super::super::wealth::item_value(i.material, i.quality);
+            }
+            sum
+        };
+        assert!(value(material::SYLUVEL, 0) > value(material::GOLD, 0));
+        assert!(value(material::GOLD, 0) > value(material::STONE, 0));
+        assert!(value(material::STONE, 10) > value(material::STONE, 0));
+    }
 
     fn at(x: i32, y: i32) -> Pos {
         Pos::new(x, y, Z)

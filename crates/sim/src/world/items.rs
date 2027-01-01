@@ -76,13 +76,15 @@ pub enum ItemKind {
     Hammer,
     /// Holds one of the dead in a tomb.
     Coffin,
-    /// Lets a stockpile tile hold more; see [`super::stores`]. Saves keep a
-    /// kind's place in this list: a new one goes last.
+    /// Lets a stockpile tile hold more; see [`super::stores`].
     Box,
+    /// Shows a person, a beast or a deed. Saves keep a kind's place in this
+    /// list: a new one goes last.
+    Statue,
 }
 
 impl ItemKind {
-    pub const ALL: [ItemKind; 29] = [
+    pub const ALL: [ItemKind; 30] = [
         ItemKind::Chair,
         ItemKind::Table,
         ItemKind::Bed,
@@ -112,6 +114,7 @@ impl ItemKind {
         ItemKind::Hammer,
         ItemKind::Coffin,
         ItemKind::Box,
+        ItemKind::Statue,
     ];
 
     pub fn name(self) -> &'static str {
@@ -145,6 +148,7 @@ impl ItemKind {
             ItemKind::Hammer => "war hammer",
             ItemKind::Coffin => "coffin",
             ItemKind::Box => "box",
+            ItemKind::Statue => "statue",
         }
     }
 

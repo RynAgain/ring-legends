@@ -85,6 +85,8 @@ pub enum Furniture {
     /// Set up from a coffin item. In a tomb it is taken before a bare
     /// tile. Saves keep a piece's place in this list: a new one goes last.
     Coffin,
+    /// Set up from a statue item.
+    Statue,
 }
 
 /// Tiles the smallest warehouse covers.
@@ -150,6 +152,7 @@ impl Furniture {
             Furniture::MotorTrack => 142,
             Furniture::TrackStop => 143,
             Furniture::Coffin => 144,
+            Furniture::Statue => 145,
         }
     }
 }

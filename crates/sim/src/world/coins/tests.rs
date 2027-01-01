@@ -97,10 +97,11 @@ fn an_order_waits_for_its_own_metal() {
 }
 
 #[test]
-fn the_coin_recipes_stand_behind_all_but_the_boxes() {
+fn the_coin_recipes_stand_behind_all_but_boxes_and_statues() {
     let recipes = WorkshopKind::Forge.recipes();
     let mut last: Vec<Product> = recipes.iter().map(|r| r.product).collect();
-    while last.last() == Some(&Product::Item(ItemKind::Box)) {
+    let newer = [ItemKind::Box, ItemKind::Statue].map(Product::Item);
+    while last.last().is_some_and(|p| newer.contains(p)) {
         last.pop();
     }
     let last = last.split_off(last.len() - 4);

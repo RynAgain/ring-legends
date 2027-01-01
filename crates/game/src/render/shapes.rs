@@ -216,6 +216,10 @@ pub enum Stuff {
     Wet,
     /// The dark inside of one, through a slot.
     Hollow,
+    /// The stone or metal a statue is of, and its deep and its worn places.
+    Carved,
+    CarvedDark,
+    CarvedLight,
 }
 
 /// A box: its near and far corners, in units from the north west corner of
@@ -295,16 +299,21 @@ impl Stuff {
 
     /// Coloured by what the piece was built from.
     pub fn dyed(self) -> bool {
-        matches!(
-            self,
-            Stuff::Wood
-                | Stuff::DarkWood
-                | Stuff::Staves
-                | Stuff::Load
-                | Stuff::Pole
-                | Stuff::PoleEnd
-                | Stuff::Wet
-        )
+        self.carved()
+            || matches!(
+                self,
+                Stuff::Wood
+                    | Stuff::DarkWood
+                    | Stuff::Staves
+                    | Stuff::Load
+                    | Stuff::Pole
+                    | Stuff::PoleEnd
+                    | Stuff::Wet
+            )
+    }
+
+    fn carved(self) -> bool {
+        matches!(self, Stuff::Carved | Stuff::CarvedDark | Stuff::CarvedLight)
     }
 
     /// Its texture has an up and a down.
@@ -462,6 +471,9 @@ impl Stuff {
                 goods_color(made),
                 if (u / 3 + v) % 6 == 0 { 1.25 } else { 1.0 },
             ),
+            Stuff::Carved => fine(goods_color(made), 0.04),
+            Stuff::CarvedDark => fine(scale(goods_color(made), 0.66), 0.04),
+            Stuff::CarvedLight => fine(scale(goods_color(made), 1.16), 0.03),
         }
     }
 }
@@ -1113,6 +1125,16 @@ fn shut_coffin(k: &mut Kit) {
     );
 }
 
+fn statue(k: &mut Kit) {
+    use Stuff::*;
+    k.cube(CarvedDark, (6.0, 26.0), (8.0, 26.0), (0.0, 2.0))
+        .cube(Carved, (8.0, 24.0), (10.0, 24.0), (2.0, 7.0))
+        .drum(Carved, (16.0, 17.0), 5.5, (7.0, 14.0))
+        .cube(Carved, (10.0, 22.0), (14.0, 20.0), (14.0, 22.0))
+        .cube(CarvedDark, (13.0, 19.0), (20.0, 22.0), (15.0, 17.5))
+        .drum(CarvedLight, (16.0, 17.0), 3.6, (22.5, 29.0));
+}
+
 fn grave(k: &mut Kit) {
     use Stuff::*;
     for (half, y, high) in [
@@ -1182,6 +1204,7 @@ fn furnishing(k: &mut Kit, piece: Furniture) -> Option<()> {
                 .cube(Wood, (1.0, 31.0), (13.0, 20.0), (27.5, 30.0));
         }
         Furniture::Coffin => open_coffin(k),
+        Furniture::Statue => statue(k),
         Furniture::CompostBin => {
             k.cube(Leather, (5.0, 27.0), (5.0, 27.0), (0.0, 9.0))
                 .drum(Green, (12.0, 12.0), 5.0, (9.0, 12.0))

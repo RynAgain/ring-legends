@@ -1399,6 +1399,7 @@ fn piece_word(piece: sim::Furniture) -> &'static str {
         sim::Furniture::Chair => "chair",
         sim::Furniture::Table => "table",
         sim::Furniture::Coffin => "coffin",
+        sim::Furniture::Statue => "statue",
         _ => "fixture",
     }
 }

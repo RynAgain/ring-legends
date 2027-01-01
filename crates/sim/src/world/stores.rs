@@ -80,6 +80,7 @@ impl StoreBin {
                 | ItemKind::BallistaBolt
                 | ItemKind::Box
                 | ItemKind::Coffin
+                | ItemKind::Statue
         );
         (!big).then_some(StoreBin::Box)
     }

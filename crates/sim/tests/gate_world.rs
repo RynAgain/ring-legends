@@ -406,6 +406,7 @@ fn every_furniture_code_is_unique() {
         Furniture::Cistern,
         Furniture::Bellows,
         Furniture::Coffin,
+        Furniture::Statue,
     ];
     for kind in [
         WorkshopKind::Stonecutter,
