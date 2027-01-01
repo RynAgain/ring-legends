@@ -68,7 +68,7 @@ pub(crate) fn site_page_rows(world: &World, view: &View, page: hud::SitePage) ->
         hud::SitePage::Engine(at) => engine_page(world, view, at),
         hud::SitePage::Power(at) => power_page(world, at),
         hud::SitePage::Bedroom(zone) => bedroom_page(world, zone),
-        hud::SitePage::Library(zone) => library_page(world, zone),
+        hud::SitePage::Library(_) => Vec::new(),
         hud::SitePage::Zone(zone) => zone_page(world, zone),
         hud::SitePage::Warehouse(zone) => warehouse_page(world, view, zone),
         hud::SitePage::Farm(at) => farm_page(world, at),
@@ -76,7 +76,10 @@ pub(crate) fn site_page_rows(world: &World, view: &View, page: hud::SitePage) ->
         hud::SitePage::Book(book) => book_page(world, book),
         hud::SitePage::Beast(great, witness) => beast_page(world, great, witness),
     };
-    let mut rows: Vec<_> = lines.into_iter().map(one).collect();
+    let mut rows: Vec<_> = match page {
+        hud::SitePage::Library(zone) => library_rows(world, zone),
+        _ => lines.into_iter().map(one).collect(),
+    };
     if let Some(at) = page.zone().and_then(|id| store_in(world, view, id)) {
         rows.extend(bin_rows(world, at));
     }
@@ -199,7 +202,11 @@ pub(crate) fn drawn_page(world: &World, view: &View, page: hud::SitePage) -> Pag
                 .next()
                 .and_then(|r| r.into_iter().next())
                 .map_or_else(String::new, |c| c.1);
-            (title, rows.map(block_of).collect())
+            let blocks = match page {
+                hud::SitePage::Library(_) => library_blocks(rows),
+                _ => rows.map(block_of).collect(),
+            };
+            (title, blocks)
         }
     };
     if title.is_empty() {
@@ -1500,8 +1507,37 @@ fn bedroom_page(world: &World, zone: sim::ZoneId) -> Vec<PanelLine> {
     lines
 }
 
-/// A library's value and its books, each a row that opens the book.
-fn library_page(world: &World, zone: sim::ZoneId) -> Vec<PanelLine> {
+/// The books' rows drawn as one table, the words around them as they are.
+fn library_blocks(rows: impl Iterator<Item = PanelRow>) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    let mut table = Vec::new();
+    for row in rows {
+        if matches!(row.as_slice(), [(Some(Action::OpenBook(_)), _), _, _]) {
+            table.push(widgets::row(widgets::cells(row)));
+            continue;
+        }
+        if !table.is_empty() {
+            blocks.push(widgets::table(&BOOK_COLS, std::mem::take(&mut table)));
+        }
+        blocks.push(match row.as_slice() {
+            [(None, head)] if LIBRARY_HEADS.contains(&head.as_str()) => {
+                Block::Section(head.clone())
+            }
+            _ => block_of(row),
+        });
+    }
+    if !table.is_empty() {
+        blocks.push(widgets::table(&BOOK_COLS, table));
+    }
+    blocks
+}
+
+const BOOK_COLS: [(&str, f32); 3] = [("Book", 228.0), ("State", 84.0), ("Worth", 48.0)];
+const LIBRARY_HEADS: [&str; 2] = ["Learned from books", "Lost books"];
+
+/// A library's value and its books with what each adds, the worthiest
+/// first. A book's row opens it. Its state is why nobody reads it.
+fn library_rows(world: &World, zone: sim::ZoneId) -> Vec<PanelRow> {
     let Some(room) = world
         .zones()
         .get(zone)
@@ -1514,20 +1550,22 @@ fn library_page(world: &World, zone: sim::ZoneId) -> Vec<PanelLine> {
         (None, format!("Value: {}", world.library_value(zone))),
         value_line(world, room),
     ];
-    let mut books: Vec<sim::BookId> = room
-        .area
-        .positions()
-        .flat_map(|p| world.items_at(p).iter().copied())
-        .filter_map(|id| world.items().get(id)?.book)
-        .collect();
-    books.sort_unstable();
-    for id in books {
-        let mut text = hud::book_text(world, id);
-        let language = world.people().lore.books[id as usize].language;
-        if !world.anyone_reads(language) {
-            text += &format!(" (no reader knows {})", language.name());
-        }
-        lines.push((Some(Action::OpenBook(id)), text));
+    let mut rows: Vec<PanelRow> = lines.drain(..).map(one).collect();
+    for (item, worth) in world.library_books(zone) {
+        let Some(id) = world.items().get(item).and_then(|i| i.book) else {
+            continue;
+        };
+        let book = &world.people().lore.books[id as usize];
+        let state = match world.wetness(id) {
+            Some(wet) => wet.word(),
+            None if !world.anyone_reads(book.language) => "no reader",
+            None => "",
+        };
+        rows.push(vec![
+            (Some(Action::OpenBook(id)), book.title.clone()),
+            (None, state.to_string()),
+            (None, worth.to_string()),
+        ]);
     }
     let learned = world.learned_from_books();
     if !learned.is_empty() {
@@ -1549,7 +1587,8 @@ fn library_page(world: &World, zone: sim::ZoneId) -> Vec<PanelLine> {
             lines.push((Some(Action::OpenBook(id)), text));
         }
     }
-    lines
+    rows.extend(lines.into_iter().map(one));
+    rows
 }
 
 /// A great monster's page: its name for the title, then the description.
@@ -1589,9 +1628,15 @@ fn book_page(world: &World, id: sim::BookId) -> Vec<PanelLine> {
     };
     let names = legends::names_of_world(world);
     let mut lines = vec![
+        (None, "Book".to_string()),
         (None, hud::book_text(world, id)),
         (None, format!("Language: {}", book.language.name())),
     ];
+    if let Some((item, i)) = world.items().iter().find(|(_, i)| i.book == Some(id)) {
+        let quality = crate::names::quality_name(i.quality);
+        lines.push((None, format!("Quality: {quality}")));
+        lines.push((None, format!("Worth: {}", world.book_worth(item))));
+    }
     if world.read_books().contains(&id) {
         lines.push((None, "Read by the colony".to_string()));
     }

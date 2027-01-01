@@ -2116,6 +2116,7 @@ pub(crate) fn wealth_hover(world: &World) -> String {
             sim::WealthSource::Beds => "beds".to_string(),
             sim::WealthSource::Workshops => "workshops".to_string(),
             sim::WealthSource::Wells => "wells".to_string(),
+            sim::WealthSource::Books => "books".to_string(),
         };
         lines.push(format!("  {name} {value}"));
     }
@@ -2425,6 +2426,66 @@ mod tests {
         w.apply_pending();
         assert_eq!(super::item_text(&w, id), format!("{dry}, drying"));
         assert_eq!(look(&w), WET_BOOK);
+    }
+
+    #[test]
+    fn a_library_page_lists_its_books_by_what_each_adds() {
+        let mut w = pond();
+        let p = Pos::new(6, 0, 5);
+        w.submit(Command::SetZone {
+            area: Area::single(p),
+            zone: Some(sim::ZoneKind::Library),
+        });
+        w.apply_pending();
+        for (title, words) in [
+            ("Songs", Vec::new()),
+            ("Sparks", vec![sim::Knowledge::Arcane(0)]),
+        ] {
+            let (medium, folk) = (sim::Medium::Codex, sim::Folk::Men);
+            w.write_book(p, title.into(), None, medium, folk, words);
+        }
+        let (zone, _) = w.zone_at(p).unwrap();
+        let books = w.library_books(zone);
+        let worth: Vec<String> = books.iter().map(|b| b.1.to_string()).collect();
+        assert!(books[0].1 > books[1].1);
+        let page = crate::pages::drawn_page(
+            &w,
+            &crate::tests::test_view(),
+            super::SitePage::Library(zone),
+        );
+        let table = page.blocks.iter().find_map(|b| match b {
+            crate::ui::page::Block::Table(_, rows) => Some(rows),
+            _ => None,
+        });
+        let shown: Vec<_> = table
+            .expect("a table")
+            .iter()
+            .map(|r| {
+                (
+                    r.cells[0].action,
+                    r.cells[0].label.clone(),
+                    r.cells[1].label.clone(),
+                    r.cells[2].label.clone(),
+                )
+            })
+            .collect();
+        let row = |id, title: &str, worth: &String| {
+            (
+                Some(crate::Action::OpenBook(id)),
+                title.to_string(),
+                "no reader".to_string(),
+                worth.clone(),
+            )
+        };
+        assert_eq!(
+            shown,
+            [row(1, "Sparks", &worth[0]), row(0, "Songs", &worth[1])]
+        );
+        let value = books[0].1 + books[1].1;
+        assert!(
+            page.flatten()
+                .contains(&vec![(None, format!("Value: {value}"))])
+        );
     }
 
     #[test]

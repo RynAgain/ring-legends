@@ -98,15 +98,18 @@ pub enum WealthSource {
     Beds,
     Workshops,
     Wells,
+    Books,
 }
 
 impl World {
-    /// What the item is worth to the colony.
+    /// What the item is worth to the colony, a book by
+    /// [`World::book_worth`].
     pub fn item_worth(&self, item: super::ItemId) -> u64 {
         let gem = self
             .gem_in(item)
             .map_or(0, |g| unit_value(g) * super::jewels::SET_PERCENT / 100);
-        self.items.get(item).map_or(0, |i| worth_of(i) + gem)
+        let book = u64::from(self.book_worth(item));
+        self.items.get(item).map_or(0, |i| worth_of(i) + gem + book)
     }
 
     /// What wealth is made of, the largest first, ones worth nothing left
@@ -131,6 +134,8 @@ impl World {
         for (id, i) in self.items.iter() {
             let source = if self.in_vault(i.at) {
                 WealthSource::Vault
+            } else if i.book.is_some() {
+                WealthSource::Books
             } else {
                 WealthSource::Items
             };

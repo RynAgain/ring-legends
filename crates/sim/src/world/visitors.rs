@@ -380,19 +380,20 @@ impl World {
             self.bring_artifact(spot, artifact, how);
             return;
         }
-        if let Some(from) = offer.copy_of
-            && self.copy_book(spot, from, None, u8::MAX).is_some()
-        {
-            return;
-        }
-        self.write_book(
-            spot,
-            offer.title,
-            offer.author,
-            offer.medium,
-            offer.language,
-            offer.contents,
-        );
+        let copy = offer
+            .copy_of
+            .and_then(|from| self.copy_book(spot, from, None, u8::MAX));
+        let item = copy.unwrap_or_else(|| {
+            self.write_book(
+                spot,
+                offer.title,
+                offer.author,
+                offer.medium,
+                offer.language,
+                offer.contents,
+            )
+        });
+        self.grade_wide_book(item);
     }
 
     /// Turning guests away costs no standing with their town.

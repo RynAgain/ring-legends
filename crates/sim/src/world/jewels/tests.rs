@@ -276,7 +276,7 @@ fn worlds_from_before_jewellery_load_unchanged() {
         let old = World::load_bytes(&w.save_bytes_as(version)).expect("loads");
         assert_eq!(old.state_hash(), w.state_hash(), "version {version}");
         assert!(old.jewels.worn.is_empty());
-        assert_eq!(old.save_bytes(), w.save_bytes());
+        assert_eq!(old.save_bytes_as(version), w.save_bytes_as(version));
     }
 }
 

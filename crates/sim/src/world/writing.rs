@@ -458,17 +458,18 @@ impl World {
             .get(cid)
             .map_or(0, |c| c.skills.level(Labors::WRITING));
         let shelf = self.shelf_for(craft.shop);
-        match order.kind {
-            WriteKind::Copy(original) => {
-                self.copy_book(shelf, original, person, skill);
-            }
+        let made = match order.kind {
+            WriteKind::Copy(original) => self.copy_book(shelf, original, person, skill),
             WriteKind::Translate(original, to) => {
-                self.translate_book(shelf, original, to, title, person, skill);
+                self.translate_book(shelf, original, to, title, person, skill)
             }
             _ => {
                 let language = person.map_or(Folk::Men, |p| self.people.get(p).folk.speech());
-                self.write_book(shelf, title, person, order.medium, language, words);
+                Some(self.write_book(shelf, title, person, order.medium, language, words))
             }
+        };
+        if let Some(item) = made {
+            self.grade_book(item, skill, person);
         }
     }
 

@@ -4,10 +4,11 @@
 //! library, reads one book and comes away knowing what it told. Reading
 //! does not use the book up.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::mood::ThoughtKind;
-use super::{CitizenId, ItemKind, World, ZoneId, ZoneKind};
+use super::{CitizenId, ItemId, ItemKind, World, ZoneId, ZoneKind};
 use crate::atlas::hash;
 use crate::{
     BookId, DAY_TICKS, Folk, Happened, Known, Labors, LifeStage, Names, Pos, Subject, YEAR_TICKS,
@@ -22,7 +23,11 @@ pub const LEARN_BESIDE: usize = 3;
 /// Ticks spent reading one book.
 pub const READ_TICKS: u16 = 600;
 /// A library's value stops growing here.
-pub const LIBRARY_CAP: u32 = 100;
+pub const LIBRARY_CAP: u32 = 20_000;
+/// Library values from which reading there cheers by a step more. Each is
+/// two to four times the last, so a great library never runs away with
+/// the mood.
+const READ_STEPS: [u32; 4] = [150, 600, 1800, 4500];
 /// Mixed into the tick to pick who is sent and what is read.
 const READ_SALT: u64 = 0x3c6e_f372_fe94_f82b;
 
@@ -40,6 +45,11 @@ const RUIN_REACH: u32 = 1;
 const RUIN_BOOKS: usize = 3;
 /// Where the loose books of a ruin lie, from the start.
 const RUIN_SPOT: (i32, i32) = (9, -7);
+
+/// How much a book read in a library of this value cheers.
+pub(super) fn read_cheer(value: u32) -> i8 {
+    1 + READ_STEPS.iter().filter(|&&s| value >= s).count() as i8
+}
 
 impl World {
     /// If the site lies on or beside the ground of a ruined town, some of
@@ -74,7 +84,8 @@ impl World {
         for (i, book) in books.into_iter().enumerate() {
             let (x, y) = (start.x + RUIN_SPOT.0 + i as i32, start.y + RUIN_SPOT.1);
             if let Some(at) = self.map.top(x, y) {
-                self.book_item(at, book);
+                let item = self.book_item(at, book);
+                self.grade_wide_book(item);
             }
         }
     }
@@ -158,45 +169,34 @@ impl World {
         }
     }
 
-    /// The books lying on the tiles of one library zone, with their
-    /// quality as a number from 1.
-    pub(super) fn zone_books(&self, zone: ZoneId) -> Vec<(BookId, u32)> {
+    /// The books lying on the tiles of one zone.
+    pub(super) fn zone_books(&self, zone: ZoneId) -> Vec<(ItemId, BookId)> {
         let Some(z) = self.zones.get(zone) else {
             return Vec::new();
         };
         z.area
             .positions()
             .flat_map(|p| self.items_at(p).iter().copied())
-            .filter_map(|id| self.items.get(id))
-            .filter(|i| i.kind == ItemKind::Book)
-            .filter_map(|i| Some((i.book?, i.quality as u32 + 1)))
+            .filter_map(|id| Some((id, self.items.get(id)?.book?)))
             .collect()
     }
 
-    /// 2 when no other living book tells the same things the same way, else
-    /// 1. A copy with slips tells it differently.
-    fn book_rarity(&self, book: BookId) -> u32 {
-        let books = &self.people.lore.books;
-        let Some(this) = books.get(book as usize) else {
-            return 1;
-        };
-        let copied = books.iter().enumerate().any(|(i, b)| {
-            i != book as usize
-                && !b.destroyed
-                && b.contents == this.contents
-                && b.drift == this.drift
-        });
-        if copied { 1 } else { 2 }
+    /// The books of a library with what each adds to it, the one worth most
+    /// first.
+    pub fn library_books(&self, zone: ZoneId) -> Vec<(ItemId, u32)> {
+        let mut books: Vec<(ItemId, u32)> = self
+            .zone_books(zone)
+            .into_iter()
+            .map(|(id, _)| (id, self.book_worth(id)))
+            .collect();
+        books.sort_by_key(|&(id, worth)| (Reverse(worth), id));
+        books
     }
 
-    /// How much a library is worth: each book's quality times its
-    /// rarity, summed and capped.
+    /// How much a library is worth: what its books are, up to a limit.
     pub fn library_value(&self, zone: ZoneId) -> u32 {
-        let sum: u32 = self
-            .zone_books(zone)
-            .iter()
-            .map(|&(b, q)| q * self.book_rarity(b))
-            .sum();
+        let books = self.zone_books(zone);
+        let sum: u32 = books.iter().map(|&(id, _)| self.book_worth(id)).sum();
         sum.min(LIBRARY_CAP)
     }
 
@@ -213,7 +213,7 @@ impl World {
             .iter()
             .filter(|(_, z)| matches!(z.kind, ZoneKind::Library | ZoneKind::Guildhall))
             .flat_map(|(id, _)| self.zone_books(id))
-            .map(|(b, _)| b)
+            .map(|(_, b)| b)
             .collect();
         ids.sort_unstable();
         ids.dedup();
@@ -394,8 +394,7 @@ impl World {
         c.read_last = now;
         let value = self.value_at(reading.at);
         let c = self.citizens.get_mut(cid).expect("live");
-        c.feelings
-            .think(ThoughtKind::Read(1 + (value / 25) as i8), now);
+        c.feelings.think(ThoughtKind::Read(read_cheer(value)), now);
         let c = self.citizens.get_mut(cid).expect("live");
         if !c.had_read.contains(&reading.book) {
             c.had_read.push(reading.book);

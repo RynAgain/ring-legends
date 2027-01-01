@@ -75,6 +75,7 @@ impl World {
         self.people.lore.lost.push((book, reason));
         self.book_state.soaked.remove(&book);
         self.chronicle(Happened::BookLost { book, reason });
+        self.note_books();
         let found = self
             .items
             .iter()

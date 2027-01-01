@@ -62,6 +62,8 @@ pub(super) struct BookState {
     /// Whether the books of the wide world have a quality of their own. A
     /// world from before they did keeps them plain.
     pub(super) graded: bool,
+    #[serde(skip)]
+    pub(super) notes: super::book_worth::BookNotes,
 }
 
 impl BookState {

@@ -997,6 +997,7 @@ impl World {
             taught_level: 0,
         });
         self.chronicle(Happened::BookWritten { book: id, author });
+        self.note_books();
         self.book_item(at, id)
     }
 
@@ -1054,6 +1055,7 @@ impl World {
             original,
             copyist,
         });
+        self.note_books();
         Some(self.book_item(at, id))
     }
 

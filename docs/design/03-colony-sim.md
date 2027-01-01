@@ -45,7 +45,7 @@ Status: in. `World::lost`, `Event::ColonyLost` at the last death and `Command::S
 - A statue is made of 3 stone at the stonecutter or 3 bars of any metal at the forge, and set up from the Build menu. Nobody is blocked by one. Taking it down gives the same statue back.
 - Each shows a person in one of six poses, a beast, or a person against a beast, with one line about the deed. It is taken from the records the colony knows the way an engraving is, half the time from the years since the founding. It is chosen once, by the seed, and stays with the item (`World.statues`).
 - A statue gives its room 3 points, 1 to 8 for its material and 2 for each step of quality. That beauty is felt 2 tiles around it. Its price counts as wealth like any item's.
-- One word says what a room is worth, by the one room value for every kind of room: plain, fine from 12, grand from 60, splendid from 150. It stands on the pages of rooms, bedrooms, offices, libraries and warehouses. Nobles and the ruler ask for rooms, never for a value.
+- One word says what a room is worth, by the one room value for every kind of room: plain, fine from 12, grand from 60, splendid from 150. It stands on the pages of rooms, bedrooms, offices, libraries and warehouses. Books add a twenty-fifth of their worth to the room they stand in (see 04). Nobles and the ruler ask for rooms, never for a value.
 - A citizen who is in a fine room that is not their own bedroom, or passes fine statues or engravings outside one, is glad of it: 1 mood for a day, 2 in a grand or splendid place. Each citizen looks on one day in 3. It never pushes another thought out, and a jail or a pasture gives none.
 - The auto fort makes no statues.
 

@@ -18,6 +18,7 @@ mod blows;
 mod body;
 mod bonds;
 mod bones;
+mod book_worth;
 mod books;
 mod build;
 mod burrow;
@@ -1163,6 +1164,7 @@ impl World {
         self.reach = Reach::new(&self.map);
         self.water = water::Water::default();
         self.rebuild_bearers();
+        self.note_books();
         // A loaded world reads its supply now, as the saved one had read
         // it a few ticks ago, so machines do not stand still after a load.
         self.read_power(true);
@@ -1176,6 +1178,7 @@ impl World {
     /// Gives the colony its copy of the register, before anyone arrives.
     pub fn set_people(&mut self, people: Register) {
         self.people = people;
+        self.note_books();
     }
 
     /// Gives the colony its map of the world and its place on it.
@@ -1254,6 +1257,7 @@ impl World {
 
     pub fn step(&mut self) {
         self.events.clear();
+        self.note_books();
         self.run_fort_plan();
         self.apply_pending();
         self.announce_fire();

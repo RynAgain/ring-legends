@@ -276,6 +276,9 @@ fn site_pages(sim: &mut Sim) -> Vec<(String, hud::SitePage)> {
             on: true,
         });
         sim.world.apply_pending();
+        if kind == ZoneKind::Library {
+            stock_library(sim, min);
+        }
         if let Some((id, _)) = sim.world.zone_at(min) {
             pages.push((
                 format!("{kind:?}"),
@@ -302,6 +305,21 @@ fn site_pages(sim: &mut Sim) -> Vec<(String, hud::SitePage)> {
         SitePage::Beast(crate::beastlore::Great::Lore(0), None),
     ));
     pages
+}
+
+/// More books than a page shows, some with long names.
+fn stock_library(sim: &mut Sim, at: Pos) {
+    for i in 0..40 {
+        let title = ["Songs", "A Short Account of the Long Winter at Hollow Ford"];
+        sim.world.write_book(
+            at,
+            title[i % 2].to_string(),
+            None,
+            sim::Medium::Codex,
+            [sim::Folk::Men, sim::Folk::Orc][i / 2 % 2],
+            vec![sim::Knowledge::Lore(0)],
+        );
+    }
 }
 
 /// Every drawn view of the inspector: each citizen tab, each tab of a

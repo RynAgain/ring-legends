@@ -50,9 +50,37 @@ Keepers of The One (see 05) write often and unpredictably: rare arcane books, hi
 
 ## Libraries
 
-A building type with shelves, reading seats and an optional scriptorium. Library value (count x quality x rarity) attracts visiting scholars, who can bring books, trade copies or stay.
+A building type with shelves, reading seats and an optional scriptorium. Scholars come to a tavern from friendly towns and bring books to give or sell; how many come does not hang on the library's value.
 
 Haulers carry loose books (on the ground, a bench, a stockpile or a library floor) to a bookcase in a Library zone with room, on any level they can reach. A bookcase holds 10, books on their way counted. With no library shelf free, a bookcase elsewhere takes them, then a stockpile, and they move on once a library shelf is free. A shelved book or one lying in a library never goes to a stockpile. A guild book left in a guildhall stays there.
+
+### What a book is worth
+
+Built (#228). One rule, `World::book_worth`, used wherever a book counts.
+
+- **Quality.** A new book gets the roll other made things get, by the writer's skill; a copy or a translation by the scribe's. Books from worldgen, ruins, visitors and a guild's start are rolled at writing skill 5, in worlds begun since; older worlds keep theirs plain.
+- **Worth** starts from quality: 10, 15, 22, 32, 50. Then percents are added together: a spell +200, history +50, a map +25, an empty book -50; a named writer +25, a famous one (a ruler, a Keeper, a guild master, a demon's slayer) +100; 1 for each year of age up to 100; +50 when no other living book tells the same.
+- In a bookcase it counts in full, elsewhere for half.
+
+It counts once in each of three sums:
+
+- The **library's value**, up to 20,000. Reading there cheers by 1, and by one more from 150, 600, 1,800 and 4,500.
+- The **room value**: a twenty-fifth of the books' worth. Room value is no part of the fort's wealth.
+- The **fort's wealth**, as "books", or with the vault when a book lies in one.
+
+Good history books by a writer with a name, each the only one, all in bookcases. Reading is the steps of cheer per book read; the last column is the share of a Village (6,000), a Town (14,000), a City (30,000) and a Capital (60,000).
+
+| Books | Worth | Reading | Room value | Of a Village, Town, City, Capital |
+|---|---|---|---|---|
+| 5 | 165 | 2 | 7 | 3%, 1%, 1%, 0% |
+| 20 | 660 | 3 | 28 | 11%, 5%, 2%, 1% |
+| 60 | 1,980 | 4 | 85 | 33%, 14%, 7%, 3% |
+| 100 | 3,300 | 4 | 142 | 55%, 24%, 11%, 6% |
+| 150 | 4,950 | 5 | 213 | 83%, 35%, 17%, 8% |
+
+Beside other goods: one good iron thing is worth 140 and one masterwork of iron 350, one good gold thing 800 and one masterwork of gold 2,000. Those same books are worth 22 each when plain, 33 good, 49 fine, 72 superior and 112 as masterworks.
+
+The library page lists the books with what each adds, the worthiest first.
 
 ### Wet books
 

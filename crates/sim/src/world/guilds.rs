@@ -267,6 +267,7 @@ impl World {
             language,
             vec![crate::Knowledge::Lore(slot)],
         );
+        self.grade_wide_book(item);
         if let Some(book) = self.items.get(item).and_then(|i| i.book) {
             self.people.lore.books[book as usize].taught_level = level;
         }

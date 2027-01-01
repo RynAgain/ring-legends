@@ -139,7 +139,12 @@ impl World {
         let at = self.citizens.get(cid).expect("checked").pos;
         let language = self.people.get(person).folk.speech();
         let shelf = self.shelf_for(at);
-        self.write_book(shelf, title, Some(person), medium, language, contents);
+        let skill = self
+            .citizens
+            .get(cid)
+            .map_or(0, |c| c.skills.level(crate::Labors::WRITING));
+        let item = self.write_book(shelf, title, Some(person), medium, language, contents);
+        self.grade_book(item, skill, Some(person));
     }
 
     /// The spells the Keeper knows of one school they have mastered.

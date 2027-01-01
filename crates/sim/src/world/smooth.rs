@@ -108,7 +108,8 @@ impl World {
     /// cut for each engraved one, a point for each chair, table or
     /// bookcase, and more for fine things: each built floor, door, chair
     /// and table counts by what it is made of, each statue by that and by
-    /// its cut, and a gem set in any piece.
+    /// its cut, a gem set in any piece, and the books there by a share of
+    /// what they are worth.
     pub fn room_value(&self, zone: &Zone) -> u32 {
         let tiles: u32 = self
             .room_box(zone)
@@ -146,7 +147,14 @@ impl World {
             .positions()
             .filter(|&p| self.gem_at(p).is_some())
             .count() as u32;
-        tiles + floors + pieces + gems * super::jewels::ROOM_GEM
+        let books: u32 = zone
+            .area
+            .positions()
+            .flat_map(|p| self.items_at(p))
+            .map(|&i| self.book_worth(i))
+            .sum();
+        let books = books / super::book_worth::ROOM_SHARE;
+        tiles + floors + pieces + gems * super::jewels::ROOM_GEM + books
     }
 
     /// What the door or hatch at `p` is made of, when one stands there.

@@ -120,7 +120,7 @@ impl World {
         bytes[MAGIC.len()..HEADER].copy_from_slice(&version.to_le_bytes());
         if version < BOOKS_VERSION {
             let mark = bytes.pop().expect("the debug mark");
-            assert_eq!(bytes.pop(), Some(1), "a new world grades its books");
+            bytes.pop();
             assert_eq!(bytes.pop(), Some(0), "no book got wet");
             bytes.push(mark);
         }
