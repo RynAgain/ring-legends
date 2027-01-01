@@ -9,7 +9,7 @@ use crate::{Atlas, World};
 pub(crate) const MAGIC: &[u8; 4] = b"RLSV";
 /// Bump whenever a saved type changes shape, so old saves are refused
 /// instead of misread.
-pub const SAVE_VERSION: u32 = 86;
+pub const SAVE_VERSION: u32 = 87;
 /// The oldest save still read; its labor experience counts on the old
 /// curve.
 pub(crate) const OLD_CURVE_VERSION: u32 = 74;
@@ -30,6 +30,8 @@ const LINE_KINDS_VERSION: u32 = 84;
 const PICKS_VERSION: u32 = 85;
 /// The first version that saves the automatic judge and offence records.
 const JUDGE_VERSION: u32 = 86;
+/// The first version that saves elections.
+pub(crate) const ELECTION_VERSION: u32 = 87;
 pub(crate) const HEADER: usize = MAGIC.len() + 4;
 const ATLAS_MAGIC: &[u8; 4] = b"RLWD";
 pub const ATLAS_VERSION: u32 = 25;
@@ -72,6 +74,10 @@ impl World {
     pub(crate) fn save_bytes_as(&self, version: u32) -> Vec<u8> {
         let mut bytes = self.save_bytes();
         bytes[MAGIC.len()..HEADER].copy_from_slice(&version.to_le_bytes());
+        if version < ELECTION_VERSION {
+            assert_eq!(bytes.pop(), Some(0), "no votes were cast");
+            assert_eq!(bytes.pop(), Some(0), "no election is set");
+        }
         if version < JUDGE_VERSION {
             assert_eq!(bytes.pop(), Some(0), "nobody has a record");
             bytes.truncate(bytes.len() - 5);
@@ -143,6 +149,10 @@ impl World {
         if version < JUDGE_VERSION {
             // The automatic judge is off, its ladder as shipped, no records.
             body.to_mut().extend_from_slice(&[0, 2, 5, 10, 20, 0]);
+        }
+        if version < ELECTION_VERSION {
+            // No election set, no votes.
+            body.to_mut().extend_from_slice(&[0, 0]);
         }
         let (mut world, rest): (World, _) =
             postcard::take_from_bytes(&body).map_err(|e| LoadError::Corrupt(e.to_string()))?;

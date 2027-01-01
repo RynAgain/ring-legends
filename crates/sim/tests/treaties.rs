@@ -385,6 +385,20 @@ fn a_trade_treaty_brings_a_caravan_each_season_that_leaves_goods_and_goes_home()
         let prev = world.world_map().standing[faction];
         world.step();
         assert_eq!(world.check_invariants(), Ok(()));
+        // An elected broker leaves the post, so another is appointed.
+        let elected = (world.events().iter()).find_map(|e| match *e {
+            Event::LeaderElected { citizen, .. } => Some(citizen),
+            _ => None,
+        });
+        if elected == Some(broker) {
+            let other = (world.citizens().iter().map(|c| c.0))
+                .find(|&c| c != broker)
+                .expect("a second citizen");
+            world.submit(Command::Appoint {
+                post: sim::Post::Broker,
+                citizen: other,
+            });
+        }
         for e in world.events() {
             match *e {
                 Event::PartySetOut {

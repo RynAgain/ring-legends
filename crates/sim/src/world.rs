@@ -30,6 +30,7 @@ mod curses;
 mod digorder;
 mod diplomacy;
 mod director;
+mod election;
 mod engines;
 mod engrave;
 mod faith;
@@ -929,6 +930,8 @@ pub struct World {
     well_picks: BTreeMap<Pos, crate::MaterialId>,
     /// The automatic judge and each offender's record; see [`justice`].
     judge: justice::Judge,
+    /// When the colony next votes for its leader, and the last result.
+    election: election::Election,
 }
 
 impl World {
@@ -989,6 +992,7 @@ impl World {
             orchard: BTreeMap::new(),
             bag: None,
             line_kinds: BTreeMap::new(),
+            election: Default::default(),
             housing: Housing::default(),
             roles: roles::starter_roles(),
             next_role: roles::starter_roles().len() as RoleId,
@@ -1329,6 +1333,9 @@ impl World {
         self.run_background();
         // Deaths on the day pass and in the background fall after the clear above.
         self.clear_lost_posts();
+        if self.tick.is_multiple_of(DAY_TICKS) {
+            self.election_day();
+        }
 
         #[cfg(debug_assertions)]
         if self.tick.is_multiple_of(100)
@@ -3219,6 +3226,7 @@ impl World {
         for holder in self.posts {
             h.write(holder.map_or(u64::MAX, |c| u64::from(c.index())));
         }
+        h.write(fingerprint(&self.election));
         self.hash_justice(&mut h);
         self.hash_prisoners(&mut h);
         self.hash_threats(&mut h);

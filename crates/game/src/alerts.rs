@@ -908,6 +908,22 @@ fn news(world: &World, e: &Event) -> Option<(Kind, String, Option<Pos>)> {
             ),
             None,
         ),
+        Event::LeaderElected {
+            citizen,
+            votes,
+            gave_up,
+        } => {
+            let c = world.citizens().get(citizen);
+            let name = c.map_or("Someone".to_string(), |c| {
+                crate::hud::citizen_name(world, c)
+            });
+            let s = if votes == 1 { "" } else { "s" };
+            let mut text = format!("{name} was elected leader with {votes} vote{s}");
+            if let Some(post) = gave_up {
+                text += &format!(" and is no longer {}", post.name().to_lowercase());
+            }
+            (Kind::Noble, text, c.map(|c| c.pos))
+        }
         Event::RankRose { rank } => (
             Kind::Noble,
             format!("The colony rose to a {}", rank.name().to_lowercase()),

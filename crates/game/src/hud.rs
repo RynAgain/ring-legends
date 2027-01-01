@@ -1555,6 +1555,13 @@ pub(crate) fn room_word(kind: sim::ZoneKind) -> &'static str {
     }
 }
 
+/// When the colony next votes for its leader.
+pub(crate) fn election_line(world: &World) -> Option<String> {
+    let days = world.days_to_election()?;
+    let s = if days == 1 { "" } else { "s" };
+    Some(format!("Next election in {days} day{s}"))
+}
+
 /// What a noble asks, in words.
 pub(crate) fn ask_words(ask: sim::Ask) -> String {
     match ask {

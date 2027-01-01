@@ -1516,6 +1516,12 @@ pub enum Event {
     Released {
         citizen: CitizenId,
     },
+    /// The citizens chose a leader, who gave up `gave_up` for it.
+    LeaderElected {
+        citizen: CitizenId,
+        votes: u16,
+        gave_up: Option<crate::Post>,
+    },
     /// A post's holder died or left, so the post is empty.
     PostEmpty {
         post: crate::Post,

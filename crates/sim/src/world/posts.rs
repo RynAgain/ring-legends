@@ -1,6 +1,7 @@
 //! Colony posts: leader, manager, bookkeeper, broker, sheriff and liaison. Each
-//! has at most one holder, and a citizen holds at most one post. A post
-//! is empty until the player appoints someone; when its holder dies or
+//! has at most one holder, and a citizen holds at most one post. The citizens
+//! elect the leader (see `election.rs`); the other posts are empty until the
+//! player appoints someone; when its holder dies or
 //! leaves it falls empty again and what it unlocks falls back.
 //!
 //! The noble post is not appointed: a noble arrives from the realm once
@@ -68,7 +69,7 @@ impl Post {
 
     /// Whether the player may name someone to the post.
     pub fn appointable(self) -> bool {
-        self != Post::Noble
+        !matches!(self, Post::Leader | Post::Noble)
     }
 
     /// Whether the post wants an Office zone of its own. Without one the
@@ -144,7 +145,8 @@ impl World {
     }
 
     pub(super) fn appoint(&mut self, post: Post, cid: CitizenId) {
-        if !post.appointable() || !self.can_appoint(cid) || self.post_of(cid) == Some(Post::Noble) {
+        let held = self.post_of(cid);
+        if !post.appointable() || !self.can_appoint(cid) || held.is_some_and(|p| !p.appointable()) {
             return;
         }
         for slot in &mut self.posts {

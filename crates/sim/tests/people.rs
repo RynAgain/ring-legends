@@ -796,7 +796,7 @@ fn a_woman_whose_partner_is_off_the_map_does_not_conceive() {
 #[test]
 fn a_post_holder_who_dies_in_the_day_pass_leaves_the_post_empty_that_step() {
     const POSTS: [Post; 5] = [
-        Post::Leader,
+        Post::Liaison,
         Post::Manager,
         Post::Bookkeeper,
         Post::Broker,

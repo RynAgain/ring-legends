@@ -91,7 +91,15 @@ fn trader(a: &Atlas, depot: bool, broker: bool) -> World {
         });
     }
     if broker {
-        let c = w.citizens().iter().next().unwrap().0;
+        // The first election takes the winner off any other post.
+        assert!(until(&mut w, SEASON_TICKS * 3, |e| matches!(
+            e,
+            Event::LeaderElected { .. }
+        )));
+        let leader = w.holder(Post::Leader);
+        let c = (w.citizens().iter().map(|c| c.0))
+            .find(|&c| Some(c) != leader)
+            .unwrap();
         w.submit(Command::Appoint {
             post: Post::Broker,
             citizen: c,
@@ -397,13 +405,13 @@ fn a_noble_walks_in_takes_the_post_and_cannot_be_moved() {
         "the noble walked in, not by petition"
     );
     w.submit(Command::Appoint {
-        post: Post::Leader,
+        post: Post::Manager,
         citizen: noble,
     });
     w.submit(Command::Dismiss { post: Post::Noble });
     w.step();
     assert_eq!(w.noble(), Some(noble));
-    assert_eq!(w.holder(Post::Leader), None);
+    assert_eq!(w.holder(Post::Manager), None);
     let other = w
         .citizens()
         .iter()

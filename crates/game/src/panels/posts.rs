@@ -19,7 +19,11 @@ fn post_row(world: &World, post: Post, current: Post) -> Row {
         .and_then(|id| world.citizens().get(id))
         .map_or("empty".to_string(), |c| hud::citizen_name(world, c));
     if !post.appointable() {
-        let title = world.rank().title();
+        let title = if post == Post::Noble {
+            world.rank().title()
+        } else {
+            post.name()
+        };
         return row(vec![Cell::text(format!("{title}: {who}"))]);
     }
     let mark = if post == current { "> " } else { "" };
@@ -37,12 +41,13 @@ fn post_row(world: &World, post: Post, current: Post) -> Row {
 /// Each post with its holder and a remove button, then the citizens
 /// to appoint to the post picked.
 pub(crate) fn post_page(world: &World, picked: Option<Post>) -> Page {
-    let current = picked.unwrap_or(Post::ALL[0]);
+    let current = picked.unwrap_or(Post::Manager);
     let posts: Vec<Row> = Post::ALL
         .iter()
         .map(|&post| post_row(world, post, current))
         .collect();
     let mut blocks = widgets::frame("Posts (4)", vec![widgets::table(&[("", 330.0)], posts)]);
+    blocks.extend(election_blocks(world));
     blocks.extend(noble_blocks(world));
     blocks.extend(guild_blocks(world));
     blocks.push(Block::Section(format!("Appoint {}", current.name())));
@@ -50,7 +55,9 @@ pub(crate) fn post_page(world: &World, picked: Option<Post>) -> Page {
     let mut all: Vec<_> = world
         .citizens()
         .iter()
-        .filter(|(id, _)| world.can_appoint(*id) && world.post_of(*id) != Some(Post::Noble))
+        .filter(|(id, _)| {
+            world.can_appoint(*id) && world.post_of(*id).is_none_or(Post::appointable)
+        })
         .collect();
     all.sort_by_key(|(_, c)| c.arrived);
     let people: Vec<Row> = all
@@ -71,6 +78,24 @@ pub(crate) fn post_page(world: &World, picked: Option<Post>) -> Page {
 
 pub(crate) fn post_rows(world: &World, picked: Option<Post>) -> Vec<PanelRow> {
     post_page(world, picked).flatten()
+}
+
+/// When the next election is and the votes of the last, each name to click.
+fn election_blocks(world: &World) -> Vec<Block> {
+    let mut blocks: Vec<Block> = hud::election_line(world)
+        .map(|line| Block::Note(line, Tone::Normal))
+        .into_iter()
+        .collect();
+    for &(id, votes) in world.leader_votes() {
+        if let Some(c) = world.citizens().get(id) {
+            let s = if votes == 1 { "" } else { "s" };
+            blocks.push(Block::Line(vec![widgets::link(
+                &format!("{}: {votes} vote{s}", hud::citizen_name(world, c)),
+                Action::SelectCitizen(id),
+            )]));
+        }
+    }
+    blocks
 }
 
 /// The rank, the noble's demand with what failing costs and when, and

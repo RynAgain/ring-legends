@@ -88,17 +88,17 @@ fn appointing_sets_the_holder_and_moves_or_replaces() {
     let mut w = flat(3);
     let c = ids(&w);
     w.submit(Command::Appoint {
-        post: Post::Leader,
+        post: Post::Manager,
         citizen: c[0],
     });
     w.step();
-    assert_eq!(w.holder(Post::Leader), Some(c[0]));
+    assert_eq!(w.holder(Post::Manager), Some(c[0]));
     w.submit(Command::Appoint {
         post: Post::Broker,
         citizen: c[0],
     });
     w.step();
-    assert_eq!(w.holder(Post::Leader), None);
+    assert_eq!(w.holder(Post::Manager), None);
     assert_eq!(w.holder(Post::Broker), Some(c[0]));
     w.submit(Command::Appoint {
         post: Post::Broker,
@@ -173,14 +173,14 @@ fn posts_are_in_the_hash_and_the_save() {
     let c = ids(&w);
     let mut twin = flat(2);
     w.submit(Command::Appoint {
-        post: Post::Leader,
+        post: Post::Manager,
         citizen: c[1],
     });
     w.step();
     twin.step();
     assert_ne!(w.state_hash(), twin.state_hash());
     let loaded = World::load_bytes(&w.save_bytes()).expect("loads");
-    assert_eq!(loaded.holder(Post::Leader), Some(c[1]));
+    assert_eq!(loaded.holder(Post::Manager), Some(c[1]));
     assert_eq!(loaded.state_hash(), w.state_hash());
 }
 

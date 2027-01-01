@@ -6462,6 +6462,48 @@ mod tests {
     }
 
     #[test]
+    fn the_posts_panel_shows_the_elected_leader_with_nothing_to_appoint_or_remove() {
+        let mut sim = new_sim(1, AREA);
+        let view = test_view();
+        while sim.world.holder(Post::Leader).is_none() {
+            sim.world.step();
+        }
+        let leader = sim.world.holder(Post::Leader).unwrap();
+        let lines: Vec<(Option<Action>, String)> = post_rows(&sim.world, view.post)
+            .into_iter()
+            .flatten()
+            .collect();
+        assert!(
+            !lines.iter().any(|(a, _)| matches!(
+                a,
+                Some(
+                    Action::PickPost(Post::Leader)
+                        | Action::Dismiss(Post::Leader)
+                        | Action::Appoint(Post::Leader, _)
+                )
+            )),
+            "the leader is not the player's to pick"
+        );
+        assert!(
+            !lines.iter().any(|(a, _)| matches!(
+                a,
+                Some(Action::Appoint(_, who)) if *who == leader
+            )),
+            "nor moved to another post"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|(_, l)| l.starts_with("Next election in "))
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|(a, l)| *a == Some(Action::SelectCitizen(leader)) && l.contains(" vote"))
+        );
+    }
+
+    #[test]
     fn a_solved_crime_offers_jail_exile_and_pardon_and_each_click_sends_the_sentence() {
         let sim = new_sim(1, AREA);
         let who = sim.world.citizens().iter().next().unwrap().0;
