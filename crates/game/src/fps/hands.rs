@@ -1,6 +1,7 @@
 //! What the citizen's hands can do with what the eye rests on: the left
 //! button does the likeliest thing, the right one lists them all.
 
+use super::orders;
 use super::scene::{Grid, LEVEL};
 use super::slots::load_text;
 use super::view::Session;
@@ -10,6 +11,7 @@ use crate::hud::item_text;
 use crate::names::piece_name;
 use crate::render::material_name;
 use crate::shell_spawn::{PANEL, button_color};
+use crate::tools::Tool;
 use crate::ui::theme;
 use crate::view::View;
 use bevy::picking::hover::Hovered;
@@ -41,36 +43,52 @@ pub(super) struct Offer;
 pub(super) type Held = (Pos, Deed, u64);
 
 #[derive(Component)]
-pub(super) struct Choice(pub(super) Pos, pub(super) Deed);
+pub(super) struct Choice(pub(super) Pos, pub(super) What);
 
-/// The first tile along the eye's line that `useful` says has something to
-/// it. The tile underfoot counts only when the line ends on it.
-pub(super) fn aim(
+/// A thing to do oneself, or an order for whoever gets to it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum What {
+    Do(Deed),
+    Order(Tool),
+}
+
+/// The tiles along the eye's line as far as `reach`, from the eye's own.
+pub(super) fn line(
     grid: &Grid,
     eye: &Eye,
     (yaw, pitch): (f32, f32),
-    useful: impl Fn(Pos) -> bool,
-) -> Option<Pos> {
+    reach: f32,
+) -> impl Iterator<Item = Pos> + use<> {
     let from = Vec3::new(eye.x, eye.height(grid), eye.y);
     let way = Vec3::new(
         -yaw.sin() * pitch.cos(),
         pitch.sin(),
         -yaw.cos() * pitch.cos(),
     );
-    let tile = |v: Vec3| {
-        Pos::new(
+    let mut last = None;
+    (0..=(reach / STEP) as i32).filter_map(move |n| {
+        let v = from + way * (n as f32 * STEP);
+        let now = Pos::new(
             v.x.floor() as i32,
             v.z.floor() as i32,
             (v.y / LEVEL).floor() as i32,
-        )
-    };
+        );
+        (last.replace(now) != Some(now)).then_some(now)
+    })
+}
+
+/// The first tile along the eye's line that `useful` says has something to
+/// it. The tile underfoot counts only when the line ends on it.
+pub(super) fn aim(
+    grid: &Grid,
+    eye: &Eye,
+    way: (f32, f32),
+    useful: impl Fn(Pos) -> bool,
+) -> Option<Pos> {
     let here = eye.tile();
-    let mut last = tile(from);
-    for n in 1..=(ARM / STEP) as i32 {
-        let now = tile(from + way * (n as f32 * STEP));
-        if now == last {
-            continue;
-        }
+    let mut tiles = line(grid, eye, way, ARM);
+    let mut last = tiles.next()?;
+    for now in tiles {
         // Through the floor.
         if now.z < last.z && grid.walkable(last) {
             break;
@@ -187,7 +205,7 @@ fn ring(done: f32) -> BorderGradient {
     .into()
 }
 
-fn label(text: String) -> impl Bundle {
+pub(super) fn label(text: String) -> impl Bundle {
     (
         Text::new(text),
         TextFont {
@@ -245,7 +263,7 @@ pub(super) fn spawn(root: &mut ChildSpawnerCommands) {
     });
 }
 
-fn list(commands: &mut Commands, world: &World, camera: Entity, deeds: &[(Pos, Deed)]) -> Entity {
+fn list(commands: &mut Commands, world: &World, camera: Entity, choices: &[(Pos, What)]) -> Entity {
     commands
         .spawn((
             Node {
@@ -261,7 +279,11 @@ fn list(commands: &mut Commands, world: &World, camera: Entity, deeds: &[(Pos, D
             UiTargetCamera(camera),
         ))
         .with_children(|menu| {
-            for &(at, deed) in deeds {
+            for &(at, what) in choices {
+                let text = match what {
+                    What::Do(deed) => words(world, at, deed),
+                    What::Order(tool) => format!("Order: {}", orders::label(tool)),
+                };
                 menu.spawn((
                     Hovered::default(),
                     Node {
@@ -270,9 +292,9 @@ fn list(commands: &mut Commands, world: &World, camera: Entity, deeds: &[(Pos, D
                         ..default()
                     },
                     BackgroundColor(button_color(false, false)),
-                    Choice(at, deed),
+                    Choice(at, what),
                 ))
-                .with_child(label(words(world, at, deed)));
+                .with_child(label(text));
             }
         })
         .id()
@@ -285,7 +307,7 @@ pub(super) fn hands(
     mut commands: Commands,
     mouse: Res<ButtonInput<MouseButton>>,
     mut sim: ResMut<Sim>,
-    view: Res<View>,
+    mut view: ResMut<View>,
     session: Option<ResMut<Session>>,
     mut choices: Query<(&Hovered, &Choice, &mut BackgroundColor)>,
     mut offers: Query<(&mut Visibility, &Children), (With<Offer>, Without<Dot>)>,
@@ -300,15 +322,16 @@ pub(super) fn hands(
     let clicked = mouse.just_pressed(MouseButton::Left);
     for (hovered, choice, mut color) in &mut choices {
         if clicked && hovered.get() {
-            sim.world.submit(Command::Do {
-                at: choice.0,
-                deed: choice.1,
-            });
+            let at = choice.0;
+            match choice.1 {
+                What::Do(deed) => sim.world.submit(Command::Do { at, deed }),
+                What::Order(tool) => orders::give(&mut view, &mut sim, tool, (at, at)),
+            }
         }
         color.set_if_neq(BackgroundColor(button_color(false, hovered.get())));
     }
     let looking = session.looking() && view.first_person.is_some();
-    if (looking || clicked)
+    if (looking || clicked && !session.spent)
         && let Some(menu) = session.menu.take()
     {
         commands.entity(menu).despawn();
@@ -320,9 +343,11 @@ pub(super) fn hands(
     }
 
     let world = &sim.world;
+    let order = orders::in_hand(&view).filter(|_| looking);
+    let idle = looking && order.is_none() && !session.spent;
     let way = (session.yaw, session.pitch);
     let of_place = |p: Pos, d: Deed| !of_hand(d) && (d != Deed::Sleep || bed(world, p));
-    let target = looking
+    let target = idle
         .then(|| {
             aim(&session.grid, &session.eye, way, |p| {
                 world.first_deed(p).is_some_and(|d| of_place(p, d))
@@ -332,12 +357,14 @@ pub(super) fn hands(
     let under = world.citizens().get(session.who).map(|c| c.pos);
     let first = target.and_then(|at| Some((at, world.first_deed(at)?)));
     let first = first.or_else(|| {
-        let at = under.filter(|_| looking)?;
+        let at = under.filter(|_| idle)?;
         let held = [Deed::EatHeld, Deed::DrinkHeld];
         let deed = world.deeds(at).into_iter().find(|d| held.contains(d))?;
         Some((at, deed))
     });
-    let text = first.map(|(at, deed)| words(world, at, deed));
+    let text = first
+        .map(|(at, deed)| words(world, at, deed))
+        .or_else(|| Some(orders::words(order?, session.swept)));
     for (mut shown, children) in &mut offers {
         shown.set_if_neq(if text.is_some() {
             Visibility::Inherited
@@ -369,7 +396,7 @@ pub(super) fn hands(
             gradient.set_if_neq(ring(done));
         }
     }
-    if !looking {
+    if !idle {
         return;
     }
     if mouse.just_pressed(MouseButton::Right) {
@@ -378,18 +405,25 @@ pub(super) fn hands(
                 world.deeds(p).iter().any(|&d| of_place(p, d))
             })
         });
-        let mut all: Vec<(Pos, Deed)> = target
+        let mut deeds: Vec<(Pos, Deed)> = target
             .into_iter()
             .flat_map(|at| world.deeds(at).into_iter().map(move |d| (at, d)))
             .collect();
         if let Some(under) = under {
             for deed in world.deeds(under) {
                 let word = words(world, under, deed);
-                if !all.iter().any(|&(at, d)| words(world, at, d) == word) {
-                    all.push((under, deed));
+                if !deeds.iter().any(|&(at, d)| words(world, at, d) == word) {
+                    deeds.push((under, deed));
                 }
             }
         }
+        let seen = orders::target(&session.grid, &session.eye, way, Tool::Select);
+        let orders = seen.into_iter().flat_map(|at| {
+            let fitting = orders::fitting(world, at).into_iter();
+            fitting.map(move |tool| (at, What::Order(tool)))
+        });
+        let deeds = deeds.into_iter().map(|(at, d)| (at, What::Do(d)));
+        let all: Vec<(Pos, What)> = deeds.chain(orders).collect();
         if !all.is_empty() {
             session.menu = Some(list(&mut commands, world, session.camera, &all));
         }

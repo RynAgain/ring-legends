@@ -5,6 +5,7 @@ use super::cards::{Backs, Side, facing, frame, side, spot};
 use super::hands::{Held, hands};
 use super::hud::{self, hud};
 use super::mesh::{self, Layer, Quads};
+use super::orders;
 use super::scene::{self, Chunk, Grid, LEVEL};
 use super::slots;
 use super::walk::Eye;
@@ -16,6 +17,7 @@ use crate::shell_spawn::{
     button_row,
 };
 use crate::systems::{citizen_look, level_decor, sim_time, sync_monsters};
+use crate::tools::{Category, Tool};
 use crate::view::View;
 use crate::{SPEEDS, Screen, Sim};
 use bevy::asset::RenderAssetUsages;
@@ -65,6 +67,7 @@ pub(crate) fn plugin(app: &mut App) {
         (
             enter_or_leave,
             slots::choose,
+            orders::orders,
             hands,
             controls,
             refresh,
@@ -74,6 +77,7 @@ pub(crate) fn plugin(app: &mut App) {
             creatures,
             doors,
             light,
+            orders::areas,
             hud,
             slots::show,
         )
@@ -120,6 +124,15 @@ pub(super) struct Session {
     /// The list of things to do, while it is open.
     pub(super) menu: Option<Entity>,
     pub(super) held: Option<Held>,
+    /// The list of orders, asked for with its button.
+    pub(super) asked: bool,
+    /// This frame's click was for the orders, and is for nothing else.
+    pub(super) spent: bool,
+    pub(super) tab: Category,
+    /// The tile looked at with an order in hand.
+    pub(super) aimed: Option<Pos>,
+    /// From the tile the button went down on to the last one looked at.
+    pub(super) swept: Option<(Pos, Pos)>,
     /// Notches the wheel has turned short of the next slot.
     pub(super) wheel: f32,
     /// Pictures for the slots.
@@ -131,7 +144,7 @@ pub(super) struct Session {
     pub(super) shown: bool,
     picture: Handle<Image>,
     /// One for each [`Layer`].
-    pub(super) materials: [Handle<StandardMaterial>; 3],
+    pub(super) materials: [Handle<StandardMaterial>; 4],
     card: Handle<Mesh>,
     /// Creatures' materials, asked for anew each frame.
     cards: HashMap<CardKey, Handle<StandardMaterial>>,
@@ -154,7 +167,7 @@ pub(super) struct Session {
 type CardKey = (AssetId<Image>, URect, bool, [u8; 4]);
 
 #[derive(Component)]
-struct Scenery;
+pub(super) struct Scenery;
 
 /// A still card, which only has to turn.
 #[derive(Component)]
@@ -244,11 +257,13 @@ fn enter_or_leave(
             view.painted = None;
             view.editing = None;
             view.status = None;
+            view.tool = Tool::Select;
             sim.world.submit(Command::Play { citizen: Some(id) });
             let session = start(&mut commands, &sim, id, &mut stores);
             commands.insert_resource(session);
         }
         (None, Some(session)) => {
+            view.tool = Tool::Select;
             sim.world.submit(Command::Play { citizen: None });
             leave(&mut commands, session, &fort, &scenery, &mut cursor);
         }
@@ -362,6 +377,7 @@ fn start(commands: &mut Commands, sim: &Sim, who: CitizenId, stores: &mut Stores
         material(AlphaMode::Mask(0.5)),
         material(AlphaMode::Mask(0.5)),
         material(AlphaMode::Blend),
+        material(AlphaMode::Blend),
     ];
     let camera = commands
         .spawn((
@@ -404,6 +420,7 @@ fn start(commands: &mut Commands, sim: &Sim, who: CitizenId, stores: &mut Stores
         &[
             (Action::FirstPerson, "Back to fort (Esc)"),
             (Action::PlayAuto, "Auto (R)"),
+            (Action::PlayOrders, "Orders (B)"),
             (Action::TogglePause, "Pause (Space)"),
             (Action::Speed(0), "1"),
             (Action::Speed(1), "2"),
@@ -411,6 +428,7 @@ fn start(commands: &mut Commands, sim: &Sim, who: CitizenId, stores: &mut Stores
         ],
     );
     commands.entity(bar).insert(UiTargetCamera(camera));
+    orders::spawn(commands, &mut stores.meshes, &mut stores.materials);
     Session {
         who,
         era: sim.era,
@@ -427,6 +445,11 @@ fn start(commands: &mut Commands, sim: &Sim, who: CitizenId, stores: &mut Stores
         hud: hud::spawn(commands, camera),
         menu: None,
         held: None,
+        asked: false,
+        spent: false,
+        tab: Category::Dig,
+        aimed: None,
+        swept: None,
         wheel: 0.0,
         icons: HashMap::new(),
         art: Box::new(Baked::new()),
@@ -499,17 +522,22 @@ fn controls(
             Action::TogglePause => sim.paused,
             Action::Speed(i) => sim.speed == i,
             Action::PlayAuto => session.auto,
+            Action::PlayOrders => view.tool != Tool::Select,
             _ => false,
         };
         *color = BackgroundColor(button_color(active, hovered));
     }
     if back && session.menu.is_some() {
         session.free = false;
+    } else if back && view.tool != Tool::Select {
+        view.tool = Tool::Select;
     } else if back {
         view.first_person = None;
     } else if clicked == Some(Action::PlayAuto) || keys.just_pressed(KeyCode::KeyR) {
         let auto = !session.auto;
         session.set_auto(&mut sim, auto);
+    } else if clicked == Some(Action::PlayOrders) {
+        session.asked = true;
     } else if let Some(action) = clicked {
         dispatch(&mut view, &mut sim, action);
     }
@@ -520,10 +548,11 @@ fn controls(
         if mouse.just_pressed(MouseButton::Left) {
             session.set_auto(&mut sim, false);
         }
-    } else if mouse.just_pressed(MouseButton::Left) && !on_bar {
+    } else if mouse.just_pressed(MouseButton::Left) && !on_bar && !session.spent {
         session.free = false;
     }
-    if looking && mouse.just_pressed(MouseButton::Right) || windows.iter().any(|w| !w.focused) {
+    let listed = looking && mouse.just_pressed(MouseButton::Right) && !session.spent;
+    if listed || windows.iter().any(|w| !w.focused) {
         session.free = true;
     }
     point(
@@ -796,11 +825,12 @@ fn draw(mut commands: Commands, session: Option<ResMut<Session>>, mut stores: St
             }
             let mesh = stores.meshes.add(bevy_mesh(quads));
             let material = session.materials[layer].clone();
-            drawn.push(
-                commands
-                    .spawn((Mesh3d(mesh), MeshMaterial3d(material), Scenery))
-                    .id(),
-            );
+            let drawn_as = (Mesh3d(mesh), MeshMaterial3d(material), Scenery);
+            let mut entity = commands.spawn(drawn_as);
+            if layer == Layer::Areas as usize {
+                entity.insert((orders::Areas, Visibility::Hidden));
+            }
+            drawn.push(entity.id());
         }
         let side = UVec2::splat(SIDE as u32);
         for card in built.cards {

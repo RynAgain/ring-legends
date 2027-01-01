@@ -55,9 +55,13 @@ impl Cell {
     }
 }
 
-/// The parts of a level's decoration that are things standing there.
+/// The parts of a level's decoration that first person shows.
 fn things(d: Decor) -> Decor {
     Decor {
+        mark: d.mark,
+        stockpile: d.stockpile,
+        gather: d.gather,
+        zone: d.zone,
         piece: d.piece,
         site: d.site,
         plant: d.plant,
@@ -144,6 +148,8 @@ impl Grid {
             for x in 0..sx {
                 let column = (y * sx + x) as usize;
                 let Some(tile) = map.get(Pos::new(x, y, z)).filter(|t| t.revealed()) else {
+                    // An order may be given for rock nobody has seen.
+                    cells[column].things.mark = decor.get(column).and_then(|d| d.mark);
                     continue;
                 };
                 let kind = match tile.shape() {

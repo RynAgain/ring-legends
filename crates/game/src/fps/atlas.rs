@@ -1,11 +1,13 @@
 //! One picture holding every texture the fort needs, painted by the same
 //! art as the fort view.
 
-use crate::render::{Art, Decor, Goods, ItemLook, MechLook, PlantLook, PlotLook, Rgb, TreeLook};
+use crate::render::{
+    Art, Decor, Goods, ItemLook, Mark, MechLook, PlantLook, PlotLook, Rgb, TreeLook,
+};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{Image, ImageSampler};
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use sim::{Furniture, Map, MaterialId, Piece, Pos, Shape, Tile, material};
+use sim::{Furniture, Map, MaterialId, Piece, Pos, Shape, Tile, ZoneKind, material};
 use std::collections::HashMap;
 
 /// Pixels per texture edge.
@@ -28,13 +30,24 @@ pub enum Tex {
     Magma,
     /// The shape of a thing alone, clear around it.
     Piece(Furniture),
-    Site(Piece),
+    /// Laid thinly over what is there.
+    Over(Over),
     Tree(TreeLook),
     Plant(PlantLook),
     Goods(Goods),
     Item(ItemLook),
     Plot(PlotLook),
     Mech(MechLook),
+}
+
+/// Plans and areas, which the floor or wall shows through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Over {
+    Mark(Mark),
+    Site(Piece),
+    Stockpile,
+    Gather,
+    Zone(ZoneKind),
 }
 
 /// Which slot each texture has, given out as they are first asked for.
@@ -138,6 +151,35 @@ fn cut_out(art: &dyn Art, decor: Decor) -> Vec<[u8; 4]> {
         .collect()
 }
 
+/// What `decor` lays over a floor, as clear as it is there: how much of two
+/// different floors still shows gives how thick it is.
+fn lifted(art: &dyn Art, decor: Decor) -> Vec<[u8; 4]> {
+    let over = |m, decor| painted(art, Shape::Floor, m, false, decor);
+    let none = Decor::default();
+    let bare = [material::SOIL, material::BLOCK].map(|m| over(m, none));
+    let laid = [material::SOIL, material::BLOCK].map(|m| over(m, decor));
+    let apart = |a: Rgb, b: Rgb| -> f32 {
+        a.iter()
+            .zip(b)
+            .map(|(&a, b)| f32::from(a.abs_diff(b)))
+            .sum()
+    };
+    (0..PX * PX)
+        .map(|i| {
+            if bare[0][i] == laid[0][i] && bare[1][i] == laid[1][i] {
+                return [0; 4];
+            }
+            let before = apart(bare[0][i], bare[1][i]).max(1.0);
+            let clear = (apart(laid[0][i], laid[1][i]) / before).min(0.95);
+            let own = |c: usize| {
+                let under = f32::from(bare[1][i][c]) * clear;
+                ((f32::from(laid[1][i][c]) - under) / (1.0 - clear)).clamp(0.0, 255.0) as u8
+            };
+            [own(0), own(1), own(2), ((1.0 - clear) * 255.0) as u8]
+        })
+        .collect()
+}
+
 /// The square of a picture that holds all it shows: its left, top and side.
 fn bounds(pixels: &[[u8; 4]]) -> (usize, usize, usize) {
     let shown = || (0..pixels.len()).filter(|&i| pixels[i][3] > 0);
@@ -201,13 +243,29 @@ fn paint(art: &dyn Art, tex: Tex) -> Vec<[u8; 4]> {
             piece: Some(piece),
             ..none
         }),
-        Tex::Site(site) => flat(
-            Shape::Floor,
-            material::STONE,
-            false,
-            Decor {
-                site: Some(site),
-                ..none
+        Tex::Over(over) => lifted(
+            art,
+            match over {
+                Over::Mark(mark) => Decor {
+                    mark: Some(mark),
+                    ..none
+                },
+                Over::Site(site) => Decor {
+                    site: Some(site),
+                    ..none
+                },
+                Over::Stockpile => Decor {
+                    stockpile: true,
+                    ..none
+                },
+                Over::Gather => Decor {
+                    gather: true,
+                    ..none
+                },
+                Over::Zone(kind) => Decor {
+                    zone: Some(kind),
+                    ..none
+                },
             },
         ),
         Tex::Tree(tree) => with(Decor {

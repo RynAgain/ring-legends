@@ -6,6 +6,7 @@ mod cards;
 mod hands;
 mod hud;
 mod mesh;
+mod orders;
 mod scene;
 mod slots;
 mod view;

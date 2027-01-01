@@ -1,8 +1,9 @@
 use super::atlas::Atlas;
 use super::cards::{Side, facing, side, turn_round};
-use super::hands::{Choice, Offer, Ring, aim};
+use super::hands::{Choice, Offer, Ring, What, aim};
 use super::hud::{Gauge, News, gauges};
 use super::mesh::{self, ChunkMesh};
+use super::orders::{Pick, target};
 use super::scene::LEVEL;
 use super::scene::{Grid, Kind};
 use super::slots::{Count, Slot};
@@ -883,7 +884,12 @@ fn the_eye_rests_on_the_first_useful_thing_in_reach() {
 
 fn choices(app: &mut App) -> Vec<(Entity, sim::Deed)> {
     let mut all = app.world_mut().query::<(Entity, &Choice)>();
-    all.iter(app.world()).map(|(e, c)| (e, c.1)).collect()
+    all.iter(app.world())
+        .filter_map(|(e, c)| match c.1 {
+            What::Do(deed) => Some((e, deed)),
+            What::Order(_) => None,
+        })
+        .collect()
 }
 
 /// Someone with `amount` pears at their feet, looking down at them.
@@ -1195,4 +1201,169 @@ fn work_is_named_for_what_it_is_done_to() {
     world.submit(Command::PlaceFurniture { area, furniture });
     world.apply_pending();
     assert_eq!(words(world, floor, down), "Take down table");
+}
+
+#[test]
+fn an_order_goes_on_the_wall_or_on_the_tile_before_it() {
+    use crate::tools::Tool;
+    use sim::{DigKind, Furniture, Piece};
+    let mut map = passage();
+    set(&mut map, 3, 1, Z, Shape::Open);
+    set(&mut map, 3, 1, Z - 1, Shape::Floor);
+    let grid = grid(&map);
+    let east = -std::f32::consts::FRAC_PI_2;
+    let p = |x: i32, y: i32| Pos::new(x, y, Z);
+    let seen = |yaw, pitch, tool| target(&grid, &at(3, 2), (yaw, pitch), tool);
+    let (mine, wall) = (Tool::Dig(DigKind::Floor), Tool::Build(Piece::Wall));
+    let bed = Tool::Build(Piece::Furniture(Furniture::Bed));
+    assert_eq!(seen(east, 0.0, mine), Some(p(7, 2)));
+    assert_eq!(seen(east, 0.0, bed), Some(p(6, 2)));
+    assert_eq!(seen(east, -1.4, mine), Some(p(3, 2)), "the floor");
+    assert_eq!(seen(east, -0.4, bed), Some(p(5, 2)));
+    // North is a gap: a wall or floor goes over it, a bed down in it.
+    assert_eq!(seen(0.0, -1.0, wall), Some(p(3, 1)));
+    assert_eq!(seen(0.0, -1.0, bed), Some(Pos::new(3, 1, Z - 1)));
+}
+
+#[test]
+fn marks_show_on_rock_nobody_has_seen_and_zones_lie_apart() {
+    use crate::render::Mark;
+    let map = passage();
+    let plain = built(&grid(&map));
+    let marked = Grid::build(&map, |z| {
+        let mut decor = vec![Decor::default(); 32 * 32];
+        if z == Z {
+            decor[32 + 4].mark = Some(Mark {
+                kind: sim::DigKind::Floor,
+                priority: sim::Priority::default(),
+                blueprint: false,
+                unreachable: false,
+            });
+            decor[2 * 32 + 4].stockpile = true;
+        }
+        decor
+    });
+    let marked = built(&marked);
+    let more = |layer: mesh::Layer| {
+        let of = |m: &ChunkMesh| m.layers[layer as usize].triangles();
+        of(&marked) - of(&plain)
+    };
+    assert_eq!(more(mesh::Layer::Liquid), 2, "the one side that shows");
+    assert_eq!(more(mesh::Layer::Areas), 2);
+    assert_eq!(more(mesh::Layer::Indoor) + more(mesh::Layer::Outdoor), 0);
+}
+
+/// Clicks the button of the orders list that `pick` is on.
+fn pick_order(app: &mut App, pick: Pick) {
+    let mut all = app.world_mut().query::<(Entity, &Pick)>();
+    let found = all.iter(app.world()).find(|(_, p)| **p == pick);
+    let button = found.expect("listed").0;
+    app.world_mut().entity_mut(button).insert(Hovered(true));
+    click(app, MouseButton::Left);
+}
+
+fn listed(app: &mut App) -> usize {
+    let mut all = app.world_mut().query::<&Pick>();
+    all.iter(app.world()).count()
+}
+
+#[test]
+fn an_order_is_picked_swept_and_put_away() {
+    use crate::tools::{Category, Tool};
+    let (mut app, floor) = with_a_pick();
+    app.world_mut().resource_mut::<Session>().pitch = -0.75;
+    let piled = |app: &App, p: Pos| {
+        let sim = app.world().resource::<Sim>();
+        sim.world.stockpile().contains(&p)
+    };
+    tap(&mut app, KeyCode::KeyB);
+    assert!(listed(&mut app) > 0);
+    pick_order(&mut app, Pick::Tab(Category::Zones));
+    assert!(!app.world().resource::<Session>().looking(), "still open");
+    pick_order(&mut app, Pick::Order(Tool::Stockpile(true)));
+    assert_eq!(listed(&mut app), 0);
+    assert!(app.world().resource::<Session>().looking());
+    assert!(
+        at_work(&app).is_none() && !piled(&app, floor),
+        "only picked"
+    );
+    assert_eq!(offer(&mut app).as_deref(), Some("Stockpile"));
+
+    // From the tile beside back to the one underfoot.
+    let under = body(&app);
+    left(&mut app, true);
+    app.world_mut().resource_mut::<Session>().pitch = -1.4;
+    app.update();
+    let size = if under.x == floor.x { "1 x 2" } else { "2 x 1" };
+    assert_eq!(offer(&mut app), Some(format!("Stockpile, {size}")));
+    assert!(!piled(&app, floor));
+    left(&mut app, false);
+    frame(&mut app);
+    assert!(piled(&app, floor) && piled(&app, under));
+
+    click(&mut app, MouseButton::Right);
+    assert!(app.world().resource::<Session>().looking());
+    assert!(choices(&mut app).is_empty());
+    assert_ne!(offer(&mut app).as_deref(), Some("Stockpile"));
+
+    // Escape puts an order away before it leaves.
+    app.world_mut().resource_mut::<View>().tool = Tool::Cancel;
+    app.update();
+    tap(&mut app, KeyCode::Escape);
+    assert!(inside(&app));
+    assert_eq!(app.world().resource::<View>().tool, Tool::Select);
+}
+
+#[test]
+fn the_orders_button_opens_the_list() {
+    let (mut app, _) = with_a_pick();
+    let mut buttons = app.world_mut().query::<(Entity, &UiButton)>();
+    let found = buttons.iter(app.world());
+    let button = found.filter(|(_, b)| b.0 == Action::PlayOrders).last();
+    let button = button.expect("on the bar").0;
+    app.world_mut().resource_mut::<Session>().free = true;
+    app.world_mut().entity_mut(button).insert(Hovered(true));
+    click(&mut app, MouseButton::Left);
+    app.update();
+    assert!(listed(&mut app) > 0);
+    tap(&mut app, KeyCode::KeyB);
+    app.update();
+    assert_eq!(listed(&mut app), 0);
+}
+
+#[test]
+fn the_list_on_a_floor_gives_orders_for_it() {
+    use crate::tools::Tool;
+    let (mut app, floor) = with_a_pick();
+    app.world_mut().resource_mut::<Session>().pitch = -0.75;
+    let orders = |app: &mut App| -> Vec<(Entity, Pos, Tool)> {
+        let mut all = app.world_mut().query::<(Entity, &Choice)>();
+        all.iter(app.world())
+            .filter_map(|(e, c)| match c.1 {
+                What::Order(tool) => Some((e, c.0, tool)),
+                What::Do(_) => None,
+            })
+            .collect()
+    };
+    let channel = Tool::Dig(sim::DigKind::Channel);
+    click(&mut app, MouseButton::Right);
+    let found = orders(&mut app);
+    let wanted = found.iter().find(|o| (o.1, o.2) == (floor, channel));
+    let button = wanted.expect("a floor can be channelled").0;
+    app.world_mut().entity_mut(button).insert(Hovered(true));
+    click(&mut app, MouseButton::Left);
+    frame(&mut app);
+    let marked = |app: &App| {
+        let sim = app.world().resource::<Sim>();
+        sim.world.map().get(floor).expect("inside").designated()
+    };
+    assert!(marked(&app));
+    assert_eq!(app.world().resource::<View>().tool, Tool::Select);
+
+    click(&mut app, MouseButton::Right);
+    let found = orders(&mut app);
+    assert_eq!(
+        found.iter().map(|o| o.2).collect::<Vec<_>>(),
+        [Tool::Cancel]
+    );
 }

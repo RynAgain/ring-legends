@@ -716,3 +716,58 @@ fn picture_of_the_words_over_it() {
     }
     walk.picture(at, middle(front), -0.9, "work.png");
 }
+
+#[test]
+#[ignore = "draws with the GPU"]
+fn pictures_of_orders() {
+    use crate::tools::{Category, Tool};
+    let mut walk = Walk::new(true);
+    walk.hour(sim::DAY_TICKS / 2);
+    walk.enter();
+    let who = walk.session().who;
+    let at = walk.sim().world.citizens().get(who).expect("live").pos;
+    let grid = walk.session().grid.clone();
+    let way = WAYS
+        .into_iter()
+        .max_by_key(|&w| run(&grid, at, w))
+        .expect("four ways");
+    let n = run(&grid, at, way);
+    let tile =
+        |n: i32, aside: i32| at.offset(way.0 * n + way.1 * aside, way.1 * n + way.0 * aside, 0);
+    let give = |walk: &mut Walk, command| {
+        let mut sim = walk.app.world_mut().resource_mut::<crate::Sim>();
+        sim.world.submit(command);
+        sim.world.apply_pending();
+    };
+    let end = sim::Area::new(tile(n + 1, -1), tile(n + 1, 1));
+    let order = |kind| sim::DigOrder::new(kind);
+    let dig = Command::Designate {
+        area: end,
+        order: order(DigKind::Floor),
+    };
+    give(&mut walk, dig);
+    let area = sim::Area::single(tile(2, 0));
+    let order = order(DigKind::Channel);
+    give(&mut walk, Command::Designate { area, order });
+    let area = sim::Area::new(tile(3, -1), tile(3, 1));
+    give(&mut walk, Command::SetStockpile { area, on: true });
+    let area = sim::Area::single(tile(4, 0));
+    let material = None;
+    give(&mut walk, Command::PlanWall { area, material });
+    walk.picture(at, ahead(at, way, n), -0.25, "marks.png");
+    walk.app
+        .world_mut()
+        .resource_mut::<crate::view::View>()
+        .tool = Tool::Stockpile(true);
+    walk.picture(at, ahead(at, way, n), -0.5, "sweep.png");
+    walk.app
+        .world_mut()
+        .resource_mut::<crate::view::View>()
+        .tool = Tool::Select;
+    for tab in [Category::Build, Category::Dig] {
+        walk.session().tab = tab;
+        walk.session().asked = true;
+        walk.picture(at, ahead(at, way, n), -0.25, &format!("orders-{tab:?}.png"));
+        walk.session().free = false;
+    }
+}

@@ -2042,6 +2042,7 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
         | Action::FortReset
         | Action::FirstPerson
         | Action::PlayAuto
+        | Action::PlayOrders
         | Action::Link(_) => return None,
     })
 }

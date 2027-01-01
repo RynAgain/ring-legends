@@ -1,8 +1,9 @@
 //! The blocks of one chunk as triangles. Faces nothing can see are left
 //! out, and light is painted into the corners.
 
-use super::atlas::{Atlas, Tex, uv};
+use super::atlas::{Atlas, Over, Tex, uv};
 use super::scene::{Cell, Grid, Kind, LEVEL};
+use crate::render::Decor;
 use bevy::math::Vec3;
 use sim::{CHUNK, Furniture, MaterialId, MechKind, Pos, TreePart, material};
 
@@ -12,7 +13,10 @@ pub enum Layer {
     /// Lit by the sky, so it darkens at night.
     Outdoor,
     Indoor,
+    /// Water, and plans laid over what is there.
     Liquid,
+    /// Zones and stockpiles, shown while an order is in hand.
+    Areas,
 }
 
 #[derive(Default, Debug, PartialEq)]
@@ -41,7 +45,7 @@ pub struct Card {
 
 #[derive(Default, Debug, PartialEq)]
 pub struct ChunkMesh {
-    pub layers: [Quads; 3],
+    pub layers: [Quads; 4],
     pub cards: Vec<Card>,
     /// Doors, which move and so are drawn on their own.
     pub doors: Vec<Pos>,
@@ -59,6 +63,10 @@ struct Builder<'a> {
 
 /// How bright a face under a roof is, next to one under the sky.
 const ROOFED: f32 = 0.55;
+/// How far plans are drawn off what they lie on.
+const LIFT: f32 = 0.02;
+/// Plans are as easy to read at night and under a roof.
+const PLAIN: [f32; 4] = [1.0; 4];
 
 impl Builder<'_> {
     fn quad(&mut self, layer: Layer, tex: Tex, face: Face, tint: [f32; 4]) {
@@ -244,6 +252,7 @@ impl Builder<'_> {
             Tex::Wall(cell.material, variant)
         };
         let dim = if cell.kind == Kind::Hidden { 0.6 } else { 1.0 };
+        let mark = cell.things.mark.map(|m| Tex::Over(Over::Mark(m)));
         let (x, y, z) = (p.x as f32, p.z as f32 * LEVEL, p.y as f32);
         let sides = [(0, -1), (1, 0), (0, 1), (-1, 0)];
         for (i, (dx, dy)) in sides.into_iter().enumerate() {
@@ -256,10 +265,18 @@ impl Builder<'_> {
             shown[i] = true;
             let top = [x + 1.0, y + LEVEL, z + 1.0];
             self.sides(layer, tex, [x, y, z], top, tint, 0.75, shown);
+            if let Some(mark) = mark {
+                let low = [x - LIFT, y, z - LIFT];
+                let high = [x + 1.0 + LIFT, y + LEVEL, z + 1.0 + LIFT];
+                self.sides(Layer::Liquid, mark, low, high, PLAIN, 1.0, shown);
+            }
         }
         if self.open_to(p.up()) && self.grid.cell(p.up()).kind != Kind::Floor {
             let (layer, tint) = self.light(p.up(), dim);
             self.flat(layer, tex, p, y + LEVEL, true, tint);
+            if let Some(mark) = mark {
+                self.flat(Layer::Liquid, mark, p, y + LEVEL + LIFT, true, PLAIN);
+            }
         }
         if self.open_to(p.down()) {
             let (layer, tint) = self.light(p.down(), dim * 0.75);
@@ -271,8 +288,6 @@ impl Builder<'_> {
         let cell = self.grid.cell(p);
         if let Some(plot) = cell.things.plot {
             Tex::Plot(plot)
-        } else if let Some(site) = cell.things.site {
-            Tex::Site(site)
         } else if m == material::SOIL && cell.sky {
             Tex::Ground(m)
         } else {
@@ -395,6 +410,31 @@ impl Builder<'_> {
         let y = p.z as f32 * LEVEL + depth;
         self.flat(Layer::Liquid, tex, p, y, true, tint);
         self.flat(Layer::Liquid, tex, p, y, false, tint);
+    }
+
+    /// Orders and areas on a tile that is not solid, lying on what is there.
+    fn plans(&mut self, p: Pos, things: Decor) {
+        let floor = p.z as f32 * LEVEL + LIFT;
+        let mark = things.mark.map(Over::Mark);
+        let top = things.piece.map_or(0.0, |piece| measure(piece).1);
+        let plans = [
+            (mark, Layer::Liquid, floor + top),
+            (things.site.map(Over::Site), Layer::Liquid, floor),
+            (
+                things.stockpile.then_some(Over::Stockpile),
+                Layer::Areas,
+                floor,
+            ),
+            (things.gather.then_some(Over::Gather), Layer::Areas, floor),
+            (things.zone.map(Over::Zone), Layer::Areas, floor),
+        ];
+        for (over, layer, y) in plans {
+            let Some(over) = over else { continue };
+            self.flat(layer, Tex::Over(over), p, y, true, PLAIN);
+            if self.grid.cell(p).kind == Kind::Open {
+                self.flat(layer, Tex::Over(over), p, y, false, PLAIN);
+            }
+        }
     }
 
     fn things(&mut self, p: Pos, cell: Cell) {
@@ -524,6 +564,7 @@ pub fn build(grid: &Grid, atlas: &mut Atlas, (cx, cy, cz): (i32, i32, i32)) -> C
                         b.liquid(p, Tex::Magma, deep(cell.things.magma), 1.0);
                     }
                     b.things(p, cell);
+                    b.plans(p, cell.things);
                 }
             }
         }

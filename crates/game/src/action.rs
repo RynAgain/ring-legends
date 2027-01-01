@@ -248,6 +248,8 @@ pub(crate) enum Action {
     FirstPerson,
     /// The citizen played in first person lives on their own again, or not.
     PlayAuto,
+    /// Opens the list of orders to give in first person.
+    PlayOrders,
     /// Opens a hub on the tab it was last on; closes it when it is open.
     Hub(Hub),
     /// A top bar chip: opens its panel.
