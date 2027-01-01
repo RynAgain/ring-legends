@@ -2,11 +2,9 @@
 //! is raised, and a level for those who could fight. Civilians drop work
 //! outside the shelter and walk to it; work inside it carries on. With
 //! auto on, a raid seen coming raises it and it lifts a day after the
-//! band has left. An alert raised by auto also works the gates: once
-//! every held civilian is inside the shelter, or [`GATE_GRACE`] ticks
-//! after it was raised, each lever linked to an open hatch is queued for
-//! a pull so the hatch shuts, and when auto lifts the alert they are
-//! pulled again so the hatches open. Until squads exist, `Ready` holds able adults in place
+//! band has left. An alert raised by auto also works the gates: the
+//! levers linked to hatches are queued for a pull as `gate` decides, and
+//! when auto lifts the alert they are pulled again so the hatches open. Until squads exist, `Ready` holds able adults in place
 //! without fleeing and `Fight` has them stand and fight even outnumbered.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,17 +16,13 @@ use super::squads::MAX_MEMBERS;
 use super::{Burrow, BurrowId, Citizen, CitizenId, World};
 use crate::{DAY_TICKS, Happened, Labors, LifeStage, Pos, Priority};
 
-/// Ticks after an auto alert is raised that its gates shut even with
-/// civilians still outside, so one who cannot get in does not keep the
-/// way open for the raid.
+/// Ticks after an auto alert is raised that go in [`Alert::gate_at`],
+/// which saves keep though nothing reads it now.
 pub const GATE_GRACE: u64 = 300;
 
 /// Armed squad members it takes for auto to set Fight against a raid or
 /// a giant.
 const LESSER_GUARD: usize = 3;
-
-/// Tiles from the shelter at which a great monster shuts the gate.
-const BEAST_CLOSE: i32 = 14;
 
 #[derive(
     Debug,
@@ -161,7 +155,7 @@ impl World {
             return;
         }
         if self.alert.by_auto {
-            self.work_hatches(false);
+            self.work_hatches(false, false);
         }
         self.alert.raised = false;
         self.alert.by_auto = false;
@@ -251,17 +245,16 @@ impl World {
             return;
         };
         self.hold_civilians();
-        let outside = self.held_outside(shelter);
-        let all_in = outside.is_empty();
-        for id in outside {
+        for id in self.held_outside(shelter) {
             self.send_to_shelter(id, shelter);
         }
-        let late = self.alert.gate_at.is_some_and(|t| self.tick >= t) && self.under_raid()
-            || self.beast_close(shelter);
         if self.alert.by_auto {
-            let shut =
-                !self.alert.held.is_empty() && (all_in || late) && !self.held_in_need(shelter);
-            self.work_hatches(shut);
+            let still = self.held_outside(shelter);
+            let shut = self.gate_wanted_shut(shelter, &still);
+            // Opening for anyone but one in need is the auto fort's own
+            // doing, never a player's lever.
+            let own_only = !shut && !self.held_in_need(shelter);
+            self.work_hatches(shut, own_only);
         }
     }
 
@@ -287,17 +280,6 @@ impl World {
         }
     }
 
-    /// Whether a great monster is within [`BEAST_CLOSE`] tiles of the
-    /// shelter: near enough to be at the gate before the held are in.
-    fn beast_close(&self, shelter: BurrowId) -> bool {
-        let tiles = &self.burrows[&shelter].tiles;
-        self.monsters.list.iter().filter(|m| m.great()).any(|m| {
-            tiles
-                .iter()
-                .any(|t| (t.x - m.pos.x).abs().max((t.y - m.pos.y).abs()) <= BEAST_CLOSE)
-        })
-    }
-
     /// The need at which a shut way opens for someone.
     pub(super) fn opening_stage(&self) -> Stage {
         if self.monsters.great_here() {
@@ -310,7 +292,7 @@ impl World {
     /// Whether one held, or anyone else still on a level of the shelter, is
     /// pressed for food or drink the shelter does not have: the way out
     /// stays open for them.
-    fn held_in_need(&self, shelter: BurrowId) -> bool {
+    pub(super) fn held_in_need(&self, shelter: BurrowId) -> bool {
         let tiles = &self.burrows[&shelter].tiles;
         let levels: BTreeSet<i32> = tiles.iter().map(|p| p.z).collect();
         let from = self.opening_stage();
@@ -338,13 +320,14 @@ impl World {
     }
 
     /// Queues a pull of each lever linked to a hatch that is not yet as
-    /// wanted, shut or open. A lever already waiting for a pull is left.
-    fn work_hatches(&mut self, shut: bool) {
+    /// wanted, shut or open. A lever already waiting for a pull is left, and
+    /// with `own_only` a lever on ground the player gave orders for.
+    fn work_hatches(&mut self, shut: bool, own_only: bool) {
         let levers: Vec<Pos> = self
             .mechs
             .iter()
             .filter_map(|(&p, m)| match m {
-                Mech::Lever(l) if !l.queued => Some((p, l)),
+                Mech::Lever(l) if !l.queued && !(own_only && self.is_manual(p)) => Some((p, l)),
                 _ => None,
             })
             .filter(|(_, l)| {
@@ -722,68 +705,214 @@ mod tests {
         assert!(!shut(&w, stair), "no one inside opened it");
     }
 
-    /// A gated room with its lever off the shelter, and a megabeast `far` tiles
-    /// beyond the shelter's east edge, walled in so it stays put.
-    fn beast_at_the_gate(far: i32, split: bool) -> (World, Pos, BurrowId) {
-        let (mut w, stair, burrow) = gated_with(split);
-        let lever = Pos::new(1, 1, Z);
-        w.submit(Command::PaintBurrow {
-            burrow,
-            area: Area::single(lever),
-            on: false,
-        });
-        if split {
-            w.submit(Command::PaintBurrow {
-                burrow,
-                area: Area::single(Pos::new(7, 4, Z)),
-                on: false,
-            });
+    /// A hall two chunks long, a hatch stair in the middle of it whose
+    /// auto alarm gate has its lever and one citizen beside it, and a
+    /// runner `run` tiles west of the stair, outside the shelter.
+    fn hall(run: i32) -> (World, Pos, BurrowId, CitizenId) {
+        let mut map = Map::new(2, 1, 1, Tile::new(material::STONE, Shape::Wall));
+        for x in 0..32 {
+            for y in 0..5 {
+                map.set(Pos::new(x, y, Z), Tile::new(material::STONE, Shape::Floor));
+            }
+        }
+        let stair = Pos::new(HALL_STAIR, 2, Z);
+        map.set(stair, Tile::new(material::STONE, Shape::Stair));
+        map.reveal_from([Pos::new(0, 0, Z)]);
+        let mut w = World::new(map);
+        let lever = Pos::new(HALL_STAIR + 2, 2, Z);
+        for x in [HALL_STAIR + 3, HALL_STAIR - run] {
             w.submit(Command::SpawnCitizen {
-                at: Pos::new(7, 4, Z),
+                at: Pos::new(x, 2, Z),
             });
         }
+        for (p, kind) in [(stair, MechKind::Hatch), (lever, MechKind::Lever)] {
+            w.submit(Command::PlaceMechanism {
+                area: Area::single(p),
+                kind,
+            });
+        }
+        w.submit(Command::LinkSignal {
+            source: lever,
+            target: stair,
+            on: true,
+        });
+        w.submit(Command::AddBurrow);
         w.apply_pending();
-        w.place_beast(Pos::new(7 + far, 4, Z));
+        let burrow = *w.burrows.keys().next().expect("added");
+        w.submit(Command::PaintBurrow {
+            burrow,
+            area: Area::new(Pos::new(HALL_STAIR + 1, 0, Z), Pos::new(31, 4, Z)),
+            on: true,
+        });
+        w.apply_pending();
+        w.forget_hand_areas();
         w.raise_alert(burrow, true);
-        (w, stair, burrow)
+        let runner = w.citizens.iter().nth(1).expect("two").0;
+        (w, stair, burrow, runner)
+    }
+
+    const HALL_STAIR: i32 = 16;
+
+    /// A megabeast `far` tiles west of the hall's stair.
+    fn beast_west(w: &mut World, far: i32) {
+        w.place_beast(Pos::new(HALL_STAIR - far, 2, Z));
+    }
+
+    fn wanted(w: &mut World, burrow: BurrowId) -> bool {
+        let outside = w.held_outside(burrow);
+        w.gate_wanted_shut(burrow, &outside)
     }
 
     #[test]
-    fn a_beast_near_gets_the_gate_shut_by_a_held_citizen_though_the_lever_is_outside() {
-        let (mut w, stair, _) = beast_at_the_gate(BEAST_CLOSE, false);
-        run_until(&mut w, 1500, |w| shut(w, stair));
-        assert!(shut(&w, stair), "no one went out to pull the lever");
+    fn the_gate_waits_for_one_who_can_outrun_the_threat_and_not_for_one_who_cannot() {
+        let (mut w, _, burrow, _) = hall(4);
+        assert!(!wanted(&mut w, burrow), "no hostile on the map");
+        beast_west(&mut w, 12);
+        assert_eq!(w.monsters.list.len(), 1);
+        let (mut near, _, shelter, _) = hall(10);
+        beast_west(&mut near, 11);
+        assert!(wanted(&mut near, shelter), "the beast gets there first");
+        let (mut far, _, shelter, _) = hall(1);
+        beast_west(&mut far, 16);
+        assert!(!wanted(&mut far, shelter), "a step away");
     }
 
     #[test]
-    fn a_beast_far_off_leaves_the_gate_open_for_those_still_out() {
-        let (mut w, stair, _) = beast_at_the_gate(BEAST_CLOSE + 1, true);
-        run_until(&mut w, 400, |w| shut(w, stair));
-        assert!(!shut(&w, stair), "the gate shut on those held outside");
+    fn a_threat_on_the_heels_of_the_gate_shuts_it_on_anyone() {
+        let (mut w, _, burrow, _) = hall(1);
+        beast_west(&mut w, 2);
+        assert!(wanted(&mut w, burrow));
     }
 
     #[test]
-    fn a_beast_near_shuts_the_gate_on_those_still_out() {
-        let (mut w, stair, _) = beast_at_the_gate(BEAST_CLOSE, true);
-        run_until(&mut w, 1500, |w| shut(w, stair));
-        assert!(shut(&w, stair), "the gate stayed open for the beast");
-    }
-
-    #[test]
-    fn a_beast_at_the_gate_waits_for_a_critical_need_before_the_gate_opens() {
-        let (mut w, stair, _) = beast_at_the_gate(BEAST_CLOSE, false);
-        run_until(&mut w, 1500, |w| shut(w, stair));
-        let c = w.citizens.iter().next().expect("someone").0;
-        let need = crate::world::needs::Need::Thirst;
-        w.citizens
-            .get_mut(c)
-            .unwrap()
-            .needs
-            .set(need, need.def().urgent + 1);
-        run_until(&mut w, 300, |w| !shut(w, stair));
+    fn a_raid_not_yet_on_the_map_does_not_shut_out_one_walking_in() {
+        let (mut w, stair, _, _) = hall(10);
+        w.raid = true;
+        run_until(&mut w, 1, |_| false);
+        w.update_alert();
         assert!(
-            shut(&w, stair),
-            "the gate opened on the beast for an urgent need"
+            !w.mechs
+                .values()
+                .any(|m| matches!(m, Mech::Lever(l) if l.queued))
+        );
+        assert!(!shut(&w, stair));
+    }
+
+    #[test]
+    fn one_who_is_not_coming_does_not_hold_the_gate() {
+        for case in ["jailed", "up a tree", "errand outside", "no way", "baby"] {
+            let (mut w, _, burrow, id) = hall(4);
+            assert!(!wanted(&mut w, burrow), "{case}");
+            let at = w.citizens.get(id).unwrap().pos;
+            match case {
+                "jailed" => {
+                    w.citizens.get_mut(id).unwrap().jail = Some(crate::world::Jail {
+                        cell: at,
+                        until: u64::MAX,
+                        crime: 0,
+                    });
+                }
+                "up a tree" => {
+                    w.citizens.get_mut(id).unwrap().perch = Some(crate::world::Perch {
+                        height: 2,
+                        down: false,
+                    });
+                }
+                "errand outside" => {
+                    w.citizens.get_mut(id).unwrap().errand = Some(crate::world::Errand {
+                        need: crate::world::needs::Need::Thirst,
+                        at: Pos::new(0, 0, Z),
+                    });
+                }
+                "no way" => {
+                    for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                        w.map.set(
+                            at.offset(dx, dy, 0),
+                            Tile::new(material::STONE, Shape::Wall),
+                        );
+                    }
+                }
+                _ => {
+                    let mut reg = crate::Register::lineage(3, 6);
+                    let baby = reg.living()[0];
+                    reg.set_age(baby, 0);
+                    w.set_people(reg);
+                    w.citizens.get_mut(id).unwrap().person = Some(baby);
+                }
+            }
+            assert!(wanted(&mut w, burrow), "{case}");
+        }
+    }
+
+    #[test]
+    fn a_beast_walled_off_from_the_gate_shuts_nothing() {
+        let (mut w, _, burrow, _) = hall(4);
+        for y in 0..5 {
+            w.map.set(
+                Pos::new(HALL_STAIR - 6, y, Z),
+                Tile::new(material::STONE, Shape::Wall),
+            );
+        }
+        beast_west(&mut w, 8);
+        assert!(!wanted(&mut w, burrow));
+    }
+
+    #[test]
+    fn the_gate_opens_again_for_the_locked_out_once_and_not_on_a_step_back() {
+        let (mut w, stair, burrow, _) = hall(6);
+        beast_west(&mut w, 7);
+        assert!(wanted(&mut w, burrow), "the beast is on their heels");
+        w.pull_lever(Pos::new(HALL_STAIR + 2, 2, Z));
+        assert!(shut(&w, stair));
+        let mut opened = Vec::new();
+        for far in 8..=12 {
+            w.monsters.list[0].pos = Pos::new(HALL_STAIR - far, 2, Z);
+            opened.push(!wanted(&mut w, burrow));
+        }
+        assert!(!opened[0] && !opened[1], "{opened:?}");
+        assert!(opened.is_sorted(), "{opened:?}");
+    }
+
+    #[test]
+    fn a_players_lever_does_not_readmit_while_the_threat_is_about() {
+        for own in [false, true] {
+            let (mut w, stair, _, _) = hall(2);
+            let lever = Pos::new(HALL_STAIR + 2, 2, Z);
+            if own {
+                w.note_manual(&Command::PlaceMechanism {
+                    area: Area::single(lever),
+                    kind: MechKind::Lever,
+                });
+            }
+            w.pull_lever(lever);
+            w.raid = true;
+            w.update_alert();
+            let queued = matches!(w.mechs.get(&lever), Some(Mech::Lever(l)) if l.queued);
+            assert_eq!(queued, !own);
+            assert!(shut(&w, stair));
+        }
+    }
+
+    #[test]
+    fn a_hand_raised_alert_orders_no_pull() {
+        let (mut w, stair, burrow, _) = hall(1);
+        w.release_alert();
+        w.forget_hand_areas();
+        w.raise_alert(burrow, false);
+        beast_west(&mut w, 2);
+        w.update_alert();
+        assert!(
+            !w.mechs
+                .values()
+                .any(|m| matches!(m, Mech::Lever(l) if l.queued))
+        );
+        w.pull_lever(Pos::new(HALL_STAIR + 2, 2, Z));
+        w.update_alert();
+        assert!(shut(&w, stair));
+        assert!(
+            !w.mechs
+                .values()
+                .any(|m| matches!(m, Mech::Lever(l) if l.queued))
         );
     }
 

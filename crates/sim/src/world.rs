@@ -39,6 +39,7 @@ mod flatten;
 mod floor;
 mod fluid;
 mod fortrun;
+mod gate;
 #[cfg(test)]
 mod gate_m8;
 #[cfg(test)]

@@ -732,17 +732,20 @@ impl World {
 
     /// Every such giant, one entry each.
     pub(super) fn giant_menaces(&self, within: Option<(Pos, i32)>) -> Vec<Species> {
+        self.menacing(within).map(|a| a.species).collect()
+    }
+
+    pub(super) fn menacing(&self, within: Option<(Pos, i32)>) -> impl Iterator<Item = &Animal> {
         self.animals
             .iter()
-            .filter(|(_, a)| a.fights() && !a.tame())
-            .filter(|(_, a)| within.is_none_or(|(at, r)| chebyshev(at, a.pos) <= r))
-            .filter(|(_, a)| {
+            .map(|(_, a)| a)
+            .filter(|a| a.fights() && !a.tame())
+            .filter(move |a| within.is_none_or(|(at, r)| chebyshev(at, a.pos) <= r))
+            .filter(|a| {
                 self.citizens.iter().any(|(_, c)| {
                     (c.pos.z - a.pos.z).abs() <= 2 && chebyshev(c.pos, a.pos) <= NOTICE_RANGE
                 })
             })
-            .map(|(_, a)| a.species)
-            .collect()
     }
 
     /// What a giant does at a look around: report itself near the

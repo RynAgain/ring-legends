@@ -344,6 +344,14 @@ impl AutoFort {
     }
 }
 
+#[cfg(test)]
+impl World {
+    /// Makes what a test placed by hand pass for the auto fort's own.
+    pub(super) fn forget_hand_areas(&mut self) {
+        self.autofort.manual.areas.clear();
+    }
+}
+
 /// The tiles a hand-placed order covers, for the orders that place or
 /// assign something.
 fn hand_area(command: &Command) -> Option<Area> {
