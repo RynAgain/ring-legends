@@ -3299,6 +3299,7 @@ mod tests {
             status: None,
             undo: undo::Undo::default(),
             site_page: None,
+            store_at: None,
             engine_pick: None,
             card_tab: ui::inspector::CardTab::default(),
             shop_tab: ui::inspector::ShopTab::Orders,
@@ -4288,6 +4289,124 @@ mod tests {
             assert_eq!(zone(&sim).1, (start + step) % (sim::WAREHOUSE_TOP + 1));
         }
         assert_eq!(zone(&sim).1, start, "the priorities wrap");
+    }
+
+    #[test]
+    fn a_store_page_is_reached_by_clicking_and_says_how_many_boxes_it_wants() {
+        let z = 10;
+        let mut sim = Sim::running(World::new(Map::layered(1, 1, 1, z, &mut Rng::new(1))));
+        let mut view = test_view();
+        let min = Pos::new(6, 4, z);
+        sim.world.submit(Command::SetStockpile {
+            area: Area::new(min, min.offset(1, 0, 0)),
+            on: true,
+        });
+        sim.world.apply_pending();
+        view.hover = Some(min);
+        view.act(Action::Pick(Tool::Select));
+        assert_eq!(view.click_site(&sim.world), None);
+        assert_eq!(view.site_page, Some(hud::SitePage::Store(min)));
+        let words = |sim: &Sim, view: &View| {
+            let lines = side_lines(sim, view);
+            lines.into_iter().map(|l| l.1).collect::<Vec<_>>().join("|")
+        };
+        assert!(
+            words(&sim, &view)
+                .starts_with("Stockpile|Holds 0 of 80|Boxes: none|-|+|Barrels: none|-|+"),
+            "{}",
+            words(&sim, &view)
+        );
+        let mut press = |sim: &mut Sim, bin, more| {
+            let action = Action::Store(min, bin, more);
+            view.act(action);
+            if let Some(command) = view.world_command(action, &sim.world) {
+                sim.world.submit(command);
+                sim.world.apply_pending();
+            }
+            words(sim, &view)
+        };
+        use sim::StoreBin::{Barrel, Box};
+        assert!(press(&mut sim, Box, false).contains("|Boxes: none|"));
+        assert!(press(&mut sim, Box, true).contains("|Boxes: 1, 0 there|"));
+        assert!(press(&mut sim, Barrel, true).contains("|Barrels: 1, 0 there|"));
+        let full = press(&mut sim, Barrel, true);
+        assert!(full.contains("|Barrels: 1, 0 there|"), "{full}");
+        assert!(press(&mut sim, Box, false).contains("|Boxes: none|"));
+    }
+
+    #[test]
+    fn a_room_page_shows_the_boxes_of_the_store_clicked_in_it() {
+        let z = 10;
+        let mut sim = Sim::running(World::new(Map::layered(1, 1, 1, z, &mut Rng::new(1))));
+        let mut view = test_view();
+        let min = Pos::new(4, 4, z);
+        // A bare first tile, then two stores that do not touch.
+        let (near, far) = (min.offset(2, 0, 0), min.offset(5, 0, 0));
+        let click = |sim: &Sim, view: &mut View, at| {
+            view.hover = Some(at);
+            assert_eq!(view.click_site(&sim.world), None);
+            let lines = side_lines(sim, view);
+            lines.into_iter().map(|l| l.1).collect::<Vec<_>>().join("|")
+        };
+        view.act(Action::Pick(Tool::Select));
+        for kind in [
+            ZoneKind::Vault,
+            ZoneKind::Library,
+            ZoneKind::Bedroom,
+            ZoneKind::Warehouse,
+        ] {
+            for command in [
+                Command::SetZone {
+                    area: Area::new(min, min.offset(5, 1, 0)),
+                    zone: Some(kind),
+                },
+                Command::SetStockpile {
+                    area: Area::new(min, min.offset(5, 1, 0)),
+                    on: false,
+                },
+            ] {
+                sim.world.submit(command);
+                sim.world.apply_pending();
+            }
+            let bare = click(&sim, &mut view, near);
+            let page = view.site_page;
+            assert!(page.and_then(hud::SitePage::zone).is_some(), "{kind:?}");
+            assert!(!bare.contains("Boxes"), "{kind:?}: {bare}");
+            for at in [near, far] {
+                sim.world.submit(Command::SetStockpile {
+                    area: Area::single(at),
+                    on: true,
+                });
+            }
+            sim.world.apply_pending();
+            let own = bare.strip_suffix("|Back").unwrap();
+            let title = own.split('|').next().unwrap();
+            let words = click(&sim, &mut view, far);
+            assert_eq!(view.site_page, page, "{kind:?}");
+            assert!(words.starts_with(title), "{kind:?}: {words}");
+            assert!(
+                words.ends_with("|Boxes: none|-|+|Barrels: none|-|+|Back"),
+                "{kind:?}: {words}"
+            );
+            if kind != ZoneKind::Warehouse {
+                assert!(words.starts_with(own), "{kind:?}: {words}");
+            }
+            let more = Action::Store(far, sim::StoreBin::Box, true);
+            assert!(side_lines(&sim, &view).iter().any(|l| l.0 == Some(more)));
+            view.act(more);
+            let command = view.world_command(more, &sim.world).unwrap();
+            sim.world.submit(command);
+            sim.world.apply_pending();
+            assert_eq!(view.site_page, page, "{kind:?}: pressing + stays");
+            assert_eq!(sim.world.store_wants(far, sim::StoreBin::Box), 1);
+            let words = click(&sim, &mut view, far);
+            assert!(words.contains("|Boxes: 1, 0 there|"), "{kind:?}: {words}");
+            // The other store of a room has its own count.
+            if kind != ZoneKind::Warehouse {
+                let words = click(&sim, &mut view, near);
+                assert!(words.contains("|Boxes: none|"), "{kind:?}: {words}");
+            }
+        }
     }
 
     #[test]

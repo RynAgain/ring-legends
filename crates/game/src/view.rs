@@ -98,6 +98,9 @@ pub(crate) struct View {
     pub(crate) undo: undo::Undo,
     /// The workshop or bedroom whose page the side panel shows.
     pub(crate) site_page: Option<hud::SitePage>,
+    /// The stockpile tile clicked to open a room's page; the page shows
+    /// the boxes and barrels of its store.
+    pub(crate) store_at: Option<Pos>,
     /// The machine seat whose list of citizens is open.
     pub(crate) engine_pick: Option<(Pos, u8)>,
     /// The tab of the citizen inspector, and of a workshop's page.
@@ -766,6 +769,12 @@ impl View {
                 }
             }
             Action::Warehouse(zone, _) => self.site_page = Some(hud::SitePage::Warehouse(zone)),
+            // A room has these rows on its own page.
+            Action::Store(at, ..) => {
+                if self.site_page.and_then(hud::SitePage::zone).is_none() {
+                    self.site_page = Some(hud::SitePage::Store(at));
+                }
+            }
             Action::Farm(at, _) => self.site_page = Some(hud::SitePage::Farm(at)),
             Action::OpenBook(id) => self.site_page = Some(hud::SitePage::Book(id)),
             Action::Back => {
@@ -970,6 +979,7 @@ impl View {
             Action::Engine(at, edit) => engine_command(world, at, edit),
             Action::Warehouse(zone, edit) => warehouse_command(world, zone, edit),
             Action::Farm(at, edit) => farm_command(world, at, edit),
+            Action::Store(at, bin, more) => store_command(world, at, bin, more),
             Action::MakeFurniture(zone) => world
                 .zones()
                 .get(zone)
@@ -1029,6 +1039,7 @@ impl View {
             return command;
         }
         self.engine_pick = None;
+        self.store_at = Some(at).filter(|at| world.stockpile().contains(at));
         self.site_page = if let Some(m) = world
             .monsters()
             .iter()
@@ -1080,13 +1091,15 @@ impl View {
             Some(hud::SitePage::Book(book))
         } else if world.farms().contains_key(&at) {
             Some(hud::SitePage::Farm(at))
-        } else {
-            world.zone_at(at).map(|(id, z)| match z.kind {
+        } else if let Some((id, z)) = world.zone_at(at) {
+            Some(match z.kind {
                 ZoneKind::Library => hud::SitePage::Library(id),
                 ZoneKind::Warehouse => hud::SitePage::Warehouse(id),
                 ZoneKind::Bedroom | ZoneKind::Office => hud::SitePage::Bedroom(id),
                 _ => hud::SitePage::Zone(id),
             })
+        } else {
+            self.store_at.map(hud::SitePage::Store)
         };
         None
     }
@@ -1128,10 +1141,10 @@ impl View {
             self.selected = citizen;
             return true;
         }
-        let before = self.site_page;
+        let before = (self.site_page, self.store_at);
         self.click_site(world);
         if self.site_page.is_none() {
-            self.site_page = before;
+            (self.site_page, self.store_at) = before;
             return false;
         }
         true
@@ -1223,6 +1236,7 @@ impl View {
                 .get(zone)
                 .is_some_and(|z| z.kind == ZoneKind::Library),
             Some(hud::SitePage::Farm(at)) => world.farms().contains_key(&at),
+            Some(hud::SitePage::Store(at)) => world.stockpile().contains(&at),
             Some(hud::SitePage::Beast(great, _)) => match great {
                 crate::beastlore::Great::Monster(id) => world.monsters().iter().any(|m| m.id == id),
                 crate::beastlore::Great::Lore(id) => {
@@ -1598,6 +1612,7 @@ impl View {
             | Action::OpenCage(..)
             | Action::Engine(..)
             | Action::Warehouse(..)
+            | Action::Store(..)
             | Action::Farm(..)
             | Action::RefuseDemand
             | Action::RefusePostDemand(_)

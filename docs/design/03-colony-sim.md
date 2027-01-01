@@ -87,16 +87,29 @@ A bulk good becomes a unique item only when something makes it special: a master
 |---|---|---|---|
 | Floor stockpile | Anything | 1 stack | Start |
 | Shelf and rack | Small and medium unique items, bulk in sacks | 3 stacks | Carpentry, M2 |
-| Bin, barrel, crate, pot | One category (barrel: drink and food, bin: goods) | Movable, many items | M2 |
+| Box and barrel (built, #221) | Box: dry goods and items. Barrel: food, seed and drink | 3 times the floor: 120 units or 12 items | M2 |
 | Bulk bin and hopper | One bulk good | Large quantity | M2 |
 | Granary and silo | Grain, flour, seeds. Slows spoilage | Very large, multi-tile | M3 |
 | Stone yard and wood yard | Stone or logs | Very large, outdoor, multi-tile | M2 |
 | Cellar and cold store | Food and drink. Uses the temperature sim to slow rot | Large, multi-tile | M3 |
 | Armory, wardrobe | Weapons and armor, clothing | Racks and stands per tile | M7 (armory), M3 (wardrobe) |
 | Vault | Valuables, artifacts, The One. Lockable, guarded, tracked by thieves | Small | M5 |
-| Warehouse | Mixed. A building whose interior counts as one store with one filter | Large, multi-tile | M8 (with conveyors and lifts) |
+| Warehouse | Mixed. A building whose interior counts as one store with one filter: a kind of goods, or silver, gold, syluvel thread or coins of one metal | Large, multi-tile | M8 (with conveyors and lifts) |
 
 Every store has a **filter** (category, material, quality, condition) and a **priority** (critical, high, normal, low). Haulers move goods from lower to higher priority stores when there is room. A store's inspect panel shows what it holds, what it accepts and why an item was refused.
+
+### Boxes and barrels (#221)
+
+- A floor tile holds 40 units of one good, or 4 items. With a box or barrel on it, it holds 120 units of one good, or 12 items, not both. `tile_holds` in `world/stores.rs` is the one place that says how much.
+- A box takes dry goods and items. Big pieces (chair, table, bed, stool, ladder, barrel, coffin, ballista bolt, another box) go in nothing. A barrel takes food, seed and drink, and is the same barrel a brewery fills.
+- A box is 2 wood at the carpenter or 2 metal at the forge. Barrels are wood.
+- Each store (stockpile tiles that touch) says how many boxes and how many barrels it wants, none at first. Haulers bring empty ones and fill those tiles first.
+- While a brewery has orders and no empty barrel lies free, none is taken to a store, and an empty one standing in a store goes back to it.
+- When a box or barrel is taken, burnt, smashed or falls with the ground under it, what no longer fits lies loose and is hauled again. A tantrum with no furniture near may smash one.
+- Bones and carvings go in a box. Bones over the 80 the colony keeps crumble there as they do on the floor.
+- Coins go in a box. A vault still comes first, with or without one.
+- The auto fort neither makes nor asks for them. It counts the room of those the player sets.
+- Not built: carrying a full box or barrel in one trip.
 
 ### Hauling
 
@@ -113,7 +126,7 @@ One screen lists every good the settlement has, where it is, how much is reserve
 - Ore smelts into its own bar: copper, tin or iron (2 ore make 1 bar). Every metal item names its metal.
 - Alloys are made when ordered: 1 copper bar and 1 tin bar make 2 bronze bars; 1 iron bar and 1 charcoal make 1 steel bar. The smelter burns 1 wood into 1 charcoal.
 - A forge order takes any metal or one named metal. Swords, spears and war hammers are forged. Steel arms are better than iron or bronze, and syluvel better than steel.
-- **Coins (#220).** The forge strikes one bar of copper, silver, gold or syluvel into one unit of coins, worth twice the bar (`sim::COIN_PERCENT`). Coins are goods like any other, 40 to a tile, so a tile of silver coins is worth 1,600 and a tile of silver bars 800. They are concentrated value, not money: nothing has a price in coins, nobody is paid, and a caravan takes them by value like all goods. Each pile says who struck it: the fort's name and the year, or the town's name. Coins of another year or town lie on their own tile. Haulers take coins to a vault first, also coins that lie in other stores, and to any store when there is no vault or it is full. Thieves take them from open stores, never from a vault. The auto fort strikes none.
+- **Coins (#220).** The forge strikes one bar of copper, silver, gold or syluvel into one unit of coins, worth twice the bar (`sim::COIN_PERCENT`). Coins are goods like any other, 40 to a tile (120 in a box), so a tile of silver coins is worth 1,600 and a tile of silver bars 800. They are concentrated value, not money: nothing has a price in coins, nobody is paid, and a caravan takes them by value like all goods. Each pile says who struck it: the fort's name and the year, or the town's name. Coins of another year or town lie on their own tile. Haulers take coins to a vault first, also coins that lie in other stores, and to any store when there is no vault or it is full. Thieves take them from open stores, never from a vault. The auto fort strikes none.
 
 ### Wood
 

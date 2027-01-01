@@ -271,6 +271,11 @@ fn site_pages(sim: &mut Sim) -> Vec<(String, hud::SitePage)> {
             sim.world.submit(command);
             sim.world.apply_pending();
         }
+        sim.world.submit(Command::SetStockpile {
+            area: Area::single(min),
+            on: true,
+        });
+        sim.world.apply_pending();
         if let Some((id, _)) = sim.world.zone_at(min) {
             pages.push((
                 format!("{kind:?}"),
@@ -281,6 +286,15 @@ fn site_pages(sim: &mut Sim) -> Vec<(String, hud::SitePage)> {
                 },
             ));
         }
+    }
+    let store = Pos::new(sx / 2 + 6, sy / 2 + 10, 10);
+    sim.world.submit(Command::SetStockpile {
+        area: Area::new(store, store.offset(2, 0, 0)),
+        on: true,
+    });
+    sim.world.apply_pending();
+    if sim.world.stockpile().contains(&store) {
+        pages.push(("Store".to_string(), SitePage::Store(store)));
     }
     pages.push(("Book".to_string(), SitePage::Book(0)));
     pages.push((
@@ -316,6 +330,11 @@ fn card_pages(sim: &mut Sim, fails: &mut Vec<String>, tag: &str) -> Vec<String> 
         for &tab in tabs {
             let mut view = test_view();
             view.site_page = Some(page);
+            view.store_at = page.zone().and_then(|id| {
+                let area = sim.world.zones().get(id)?.area;
+                let mut store = sim.world.stockpile().iter().copied();
+                store.find(|&p| area.contains(p))
+            });
             view.shop_tab = tab;
             views.push((format!("{name} {tab:?}"), view));
         }
@@ -367,6 +386,7 @@ fn every_inspector_tab_fits_the_column_at_every_size() {
             "Gear",
             "Pump",
             "Warehouse",
+            "Store",
         ] {
             assert!(
                 drawn.iter().any(|d| d.starts_with(want)),

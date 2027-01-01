@@ -719,6 +719,11 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
     }
     if world.stockpile().contains(&p) {
         s += ", stockpile";
+        match world.store_bin(p) {
+            Some(sim::StoreBin::Box) => s += " in a box",
+            Some(sim::StoreBin::Barrel) => s += " in a barrel",
+            None => {}
+        }
     }
     if world.gather_zone().contains(&p) {
         s += ", gather zone";
@@ -1342,6 +1347,8 @@ pub(crate) enum SitePage {
     Bedroom(sim::ZoneId),
     Library(sim::ZoneId),
     Warehouse(sim::ZoneId),
+    /// The store a stockpile tile belongs to.
+    Store(Pos),
     /// A farm plot: what it grows and what it can be set to grow.
     Farm(Pos),
     /// Any other room zone: what it is and what it lacks.
@@ -1351,6 +1358,19 @@ pub(crate) enum SitePage {
     /// is built, how dangerous it is and what is written of it. The
     /// citizen is who saw it first, if it has just come.
     Beast(crate::beastlore::Great, Option<CitizenId>),
+}
+
+impl SitePage {
+    /// The room the page is about.
+    pub(crate) fn zone(self) -> Option<sim::ZoneId> {
+        match self {
+            SitePage::Bedroom(id)
+            | SitePage::Library(id)
+            | SitePage::Warehouse(id)
+            | SitePage::Zone(id) => Some(id),
+            _ => None,
+        }
+    }
 }
 
 /// "8 days north-east", or "across water".

@@ -70,12 +70,28 @@ pub(crate) fn site_page_rows(world: &World, view: &View, page: hud::SitePage) ->
         hud::SitePage::Bedroom(zone) => bedroom_page(world, zone),
         hud::SitePage::Library(zone) => library_page(world, zone),
         hud::SitePage::Zone(zone) => zone_page(world, zone),
-        hud::SitePage::Warehouse(zone) => warehouse_page(world, zone),
+        hud::SitePage::Warehouse(zone) => warehouse_page(world, view, zone),
         hud::SitePage::Farm(at) => farm_page(world, at),
+        hud::SitePage::Store(at) => return with_back(store_page(world, at)),
         hud::SitePage::Book(book) => book_page(world, book),
         hud::SitePage::Beast(great, witness) => beast_page(world, great, witness),
     };
-    with_back(lines.into_iter().map(one).collect())
+    let mut rows: Vec<_> = lines.into_iter().map(one).collect();
+    if let Some(at) = page.zone().and_then(|id| store_in(world, view, id)) {
+        rows.extend(bin_rows(world, at));
+    }
+    with_back(rows)
+}
+
+/// The stockpile tile whose store the page of room `id` shows: the one
+/// clicked. A warehouse is all one store, so there any of its tiles will do.
+fn store_in(world: &World, view: &View, id: sim::ZoneId) -> Option<Pos> {
+    let zone = world.zones().get(id)?;
+    let inside = |p: &Pos| zone.area.contains(*p) && world.stockpile().contains(p);
+    view.store_at.filter(inside).or_else(|| {
+        let any = || world.stockpile().iter().copied().find(inside);
+        (zone.kind == sim::ZoneKind::Warehouse).then(any)?
+    })
 }
 
 /// Headings of a workshop's rows, and the tab each one's rows live under.
@@ -527,7 +543,7 @@ fn crew_lines(world: &World, view: &View, at: Pos, kind: sim::EngineKind) -> Vec
     lines
 }
 
-fn warehouse_page(world: &World, id: sim::ZoneId) -> Vec<PanelLine> {
+fn warehouse_page(world: &World, view: &View, id: sim::ZoneId) -> Vec<PanelLine> {
     let Some(zone) = world.zones().get(id) else {
         return Vec::new();
     };
@@ -535,28 +551,55 @@ fn warehouse_page(world: &World, id: sim::ZoneId) -> Vec<PanelLine> {
     let filter = zone.filter.map_or("any goods".to_string(), |m| {
         render::material_name(m).to_string()
     });
-    let held: u32 = world
-        .stockpile_patch(zone.area.min())
-        .iter()
-        .filter_map(|p| world.piles().get(p))
-        .map(|pile| u32::from(pile.amount))
-        .sum();
-    let tiles = world.stockpile_patch(zone.area.min()).len();
+    let tiles =
+        store_in(world, view, id).map_or_else(Default::default, |p| world.stockpile_patch(p));
+    let (held, whole) = world.store_fill(&tiles);
     vec![
         (None, "Warehouse".to_string()),
-        (
-            None,
-            format!(
-                "Holds {held} of {}",
-                tiles as u32 * u32::from(sim::STOCKPILE_CAPACITY)
-            ),
-        ),
+        (None, format!("Holds {held} of {whole}")),
         edit(WarehouseEdit::Filter, format!("Takes: {filter}")),
         edit(
             WarehouseEdit::Priority,
             format!("Priority: {}", zone.priority),
         ),
     ]
+}
+
+fn store_page(world: &World, at: Pos) -> Vec<PanelRow> {
+    let (held, whole) = world.store_fill(&world.stockpile_patch(at));
+    let mut rows = vec![
+        one((None, "Stockpile".to_string())),
+        one((None, format!("Holds {held} of {whole}"))),
+    ];
+    rows.extend(bin_rows(world, at));
+    rows
+}
+
+/// How many boxes and barrels the store at `at` is to have.
+fn bin_rows(world: &World, at: Pos) -> Vec<PanelRow> {
+    let patch = world.stockpile_patch(at);
+    let row = |bin| {
+        let name = match bin {
+            sim::StoreBin::Box => "Boxes",
+            sim::StoreBin::Barrel => "Barrels",
+        };
+        let wanted = world.store_wants(at, bin);
+        let there = patch
+            .iter()
+            .filter(|&&p| world.store_bin(p) == Some(bin))
+            .count();
+        let label = match usize::from(wanted) {
+            0 => format!("{name}: none"),
+            n if there < n => format!("{name}: {n}, {there} there"),
+            n => format!("{name}: {n}"),
+        };
+        vec![
+            (None, label),
+            (Some(Action::Store(at, bin, false)), "-".to_string()),
+            (Some(Action::Store(at, bin, true)), "+".to_string()),
+        ]
+    };
+    sim::StoreBin::ALL.into_iter().map(row).collect()
 }
 
 fn farm_page(world: &World, at: Pos) -> Vec<PanelLine> {

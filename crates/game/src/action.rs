@@ -156,6 +156,23 @@ pub(crate) fn warehouse_command(
     })
 }
 
+/// A store page row: one box or barrel more for the store at `at`, or one
+/// fewer.
+pub(crate) fn store_command(
+    world: &World,
+    at: Pos,
+    bin: sim::StoreBin,
+    more: bool,
+) -> Option<Command> {
+    let wanted = world.store_wants(at, bin);
+    let count = if more {
+        wanted + 1
+    } else {
+        wanted.checked_sub(1)?
+    };
+    Some(Command::SetStoreBins { at, bin, count })
+}
+
 /// A farm page row: the crop the plot is set to (none is the default of
 /// the light), or the plot's choice for all its field.
 pub(crate) fn farm_command(world: &World, at: Pos, edit: FarmEdit) -> Option<Command> {
@@ -532,6 +549,8 @@ pub(crate) enum Action {
     Engine(Pos, EngineEdit),
     /// A row on a warehouse's page: the next filter or the next priority.
     Warehouse(sim::ZoneId, WarehouseEdit),
+    /// A row on a store's page: one box or barrel more or fewer there.
+    Store(Pos, sim::StoreBin, bool),
     /// A row on a farm plot's page: the next crop for the plot, or the
     /// plot's crop for its whole field.
     Farm(Pos, FarmEdit),
