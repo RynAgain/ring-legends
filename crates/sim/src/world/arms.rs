@@ -6,7 +6,7 @@
 //! for them to use.
 
 use super::{Item, ItemKind};
-use crate::{MaterialId, Quality, material as m};
+use crate::{MaterialId, Quality, Wound, material as m};
 
 /// Where on the body a piece is carried.
 #[derive(
@@ -91,7 +91,38 @@ fn base(kind: ItemKind) -> Option<Effect> {
     }
 }
 
+/// How a blow lands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Blow {
+    Cut,
+    Pierce,
+    Crush,
+}
+
+impl Blow {
+    /// The injury it leaves: a stab bleeds as a cut does.
+    pub fn wound(self) -> Wound {
+        match self {
+            Blow::Cut | Blow::Pierce => Wound::Cut,
+            Blow::Crush => Wound::Break,
+        }
+    }
+}
+
 impl ItemKind {
+    /// The blow it deals as a weapon; anything with no edge or point crushes.
+    pub fn blow(self) -> Blow {
+        match self {
+            ItemKind::Sword => Blow::Cut,
+            ItemKind::Spear
+            | ItemKind::Bow
+            | ItemKind::Arrow
+            | ItemKind::Bolt
+            | ItemKind::BallistaBolt => Blow::Pierce,
+            _ => Blow::Crush,
+        }
+    }
+
     /// Where the piece is carried; `None` for anything that is not worn
     /// or wielded. Ammunition sits with the weapon hand.
     pub fn slot(self) -> Option<Slot> {

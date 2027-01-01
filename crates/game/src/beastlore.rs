@@ -36,6 +36,8 @@ pub(crate) struct Brief {
     key: u64,
     form: Form,
     body: Monster,
+    /// It fights with its fists and not its teeth.
+    fists: bool,
     lore: Option<LoreFacts>,
     /// Days into the colony's life it came, for a beast that is not in
     /// the world's lore.
@@ -88,6 +90,7 @@ pub(crate) fn brief_of_lore(names: &Names, id: u16) -> Option<Brief> {
         key: u64::from(id) ^ fnv(&b.name, LORE_SALT),
         form: form_of(seed, Source::Lore(id, b.kind)),
         body: Monster::of_lore(seed, id, b.title(), b.kind),
+        fists: b.kind.has_fists(),
         lore: Some(LoreFacts {
             woke: b.woke,
             lair: b.lair,
@@ -124,6 +127,7 @@ pub(crate) fn brief_of_monster(names: &Names, m: &Monster) -> Option<Brief> {
         key: fnv(&m.name, LORE_SALT),
         form: form_of(seed, source),
         body: m.clone(),
+        fists: false,
         lore: None,
         came_day: Some(m.came / DAY_TICKS),
         deeds: Vec::new(),
@@ -465,22 +469,16 @@ fn power(rng: &mut Rng, b: &Brief) -> Vec<String> {
         200..400 => pick(
             rng,
             &[
-                "it hits like a swung hammer",
-                "each blow crushes like a falling beam",
+                "it hits as hard as an armed man",
+                "each blow falls like a beam",
             ],
         ),
-        400..700 => pick(
-            rng,
-            &[
-                "every blow breaks bone",
-                "its blows throw citizens across the room",
-            ],
-        ),
+        400..700 => pick(rng, &["every blow maims", "its blows leave deep wounds"]),
         _ => pick(
             rng,
             &[
-                "one blow can kill a citizen outright",
-                "its blows tear through armour and the bodies in it",
+                "two blows can kill a citizen",
+                "its blows go through iron armour",
             ],
         ),
     };
@@ -488,8 +486,8 @@ fn power(rng: &mut Rng, b: &Brief) -> Vec<String> {
         ..1 => pick(
             rng,
             &[
-                "it has almost no cover at all, and blades meet nothing to stop them",
-                "there is next to nothing to cut through",
+                "it has no hide to speak of",
+                "there is next to no hide on it",
             ],
         ),
         1..3 => pick(
@@ -502,21 +500,22 @@ fn power(rng: &mut Rng, b: &Brief) -> Vec<String> {
         3..6 => pick(
             rng,
             &[
-                "its hide is as hard as good mail",
-                "its hide turns many blows",
+                "its hide takes the weight out of a blow",
+                "its hide is thick enough to turn a fist",
             ],
         ),
         _ => pick(
             rng,
             &[
-                "its hide is harder than any armour the fort can forge",
-                "its hide is proof against most blades",
+                "its hide is as hard as an iron helm",
+                "its hide turns fists and plain wooden weapons",
             ],
         ),
     };
     let mut hits: Vec<&str> = Vec::new();
     for a in &m.attacks {
         hits.push(match a {
+            MonsterAttack::Bite if b.fists => pick(rng, &["pounds with its fists", "crushes"]),
             MonsterAttack::Bite => pick(rng, &["bites", "rends with its teeth"]),
             MonsterAttack::Fire => pick(rng, &["breathes fire", "spews flame"]),
             MonsterAttack::Poison => pick(rng, &["poisons", "spits a bleeding venom"]),
@@ -562,7 +561,7 @@ fn threat(rng: &mut Rng, b: &Brief) -> String {
         300..500 => pick(
             rng,
             &[
-                "It will kill a citizen in a blow or two; face it with an armoured squad",
+                "It will kill a citizen in a few blows; face it with an armoured squad",
                 "It is deadly to the unarmoured, and a squad should meet it together",
             ],
         ),
@@ -777,6 +776,7 @@ mod tests {
                 }
                 for att in &b.body.attacks {
                     let any: &[&str] = match att {
+                        MonsterAttack::Bite if b.fists => &["pounds with its fists", "crushes"],
                         MonsterAttack::Bite => &["bites", "rends with its teeth"],
                         MonsterAttack::Fire => &["breathes fire", "spews flame"],
                         MonsterAttack::Poison => &["poisons", "spits a bleeding venom"],
@@ -787,6 +787,51 @@ mod tests {
                     assert!(text.contains(&l.woke.to_string()) || text.contains("year"));
                 }
             }
+        }
+    }
+
+    /// A page for every beast of the world and for demons of every stuff.
+    fn all_stuffs(a: &Atlas) -> Vec<Brief> {
+        let seed = a.history_seed;
+        let mut all = ready(a);
+        for i in 0..60 {
+            let kind = BeastKind::Demon;
+            let mut b = ready(a).remove(0);
+            b.form = form_of(seed, Source::Lore(i, kind));
+            b.body = Monster::of_lore(seed, i, b.name.clone(), kind);
+            b.key = u64::from(i);
+            b.fists = false;
+            all.push(b);
+        }
+        all
+    }
+
+    #[test]
+    fn what_a_page_says_of_weapons_is_what_the_numbers_do() {
+        use sim::{ItemKind, MaterialId, Quality, material as m, points_on_beast};
+        let a = atlas();
+        let mut stuffs = std::collections::BTreeSet::new();
+        for b in all_stuffs(&a) {
+            let stuff = b.form.stuff;
+            stuffs.insert(stuff.def().name);
+            let text = words(a.history_seed, &b, None);
+            let does = |kind, metal: MaterialId| {
+                points_on_beast(kind, metal, Quality::Plain, b.body.hide, stuff)
+            };
+            assert_eq!(
+                text.contains("turns plain iron blades"),
+                does(ItemKind::Sword, m::IRON_BAR) == 0,
+                "{text}"
+            );
+            if text.contains("plain wooden weapons") {
+                assert_eq!(does(ItemKind::Sword, m::WOOD), 0, "{text}");
+                assert_eq!(does(ItemKind::Spear, m::WOOD), 0, "{text}");
+            }
+        }
+        for stuff in [
+            "iron", "gold", "obsidian", "ice", "salt", "mist", "smoke", "fire", "shadow", "blood",
+        ] {
+            assert!(stuffs.contains(stuff), "no page of {stuff}: {stuffs:?}");
         }
     }
 

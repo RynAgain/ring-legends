@@ -1084,8 +1084,8 @@ impl World {
     fn trap_monsters(&mut self, p: Pos) {
         let half = TRAP_DAMAGE / 2;
         for m in self.monsters.list.iter_mut().filter(|m| m.pos == p) {
-            m.body.hurt_part(BodyPart::Leg, Wound::Break, half);
-            m.body.hurt_part(BodyPart::Leg, Wound::Cut, half);
+            m.body.hurt_beast(BodyPart::Leg, Wound::Break, half);
+            m.body.hurt_beast(BodyPart::Leg, Wound::Cut, half);
         }
     }
 

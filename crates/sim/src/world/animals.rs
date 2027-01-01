@@ -34,7 +34,7 @@
 use super::{CitizenId, LIFT_TICKS, World};
 use crate::atlas::Biome;
 use crate::path::for_each_step;
-use crate::{Area, Death, Event, Id, MaterialId, Pos, Rng};
+use crate::{Area, Death, Event, Id, MaterialId, Pos, Rng, Wound};
 
 /// Ticks between looks around.
 pub const THINK_PERIOD: u64 = 10;
@@ -790,7 +790,7 @@ impl World {
         if rng.chance(BITE_ODDS) {
             let text = format!("A {name} mauls a citizen");
             self.log_combat(text);
-            self.wound_citizen(cid, def.attack.max(1), Death::Mauled);
+            self.wound_citizen(cid, Wound::Cut, def.attack.max(1), Death::Mauled);
         }
         true
     }

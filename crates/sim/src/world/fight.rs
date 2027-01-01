@@ -342,7 +342,7 @@ impl World {
             if let Some(cid) = target {
                 let against = self.citizen_kit(cid);
                 let result = resolve(&mut rng, Stats::RAIDER, &kit, &against);
-                let result = self.opening_blow(band, result, &mut rng);
+                let result = self.opening_blow(band, result, kit.blow().wound(), &mut rng);
                 strikes.push(Strike {
                     by: Who::Raider(id),
                     at: Who::Citizen(cid),

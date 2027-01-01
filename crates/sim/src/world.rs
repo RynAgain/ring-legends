@@ -124,7 +124,7 @@ mod writing;
 
 pub use artifacts::{LEGEND_START, Relics, Strange, lore_magic};
 pub use beastform::{Form, Source, Stuff, StuffDef, form_of, stuff_of};
-pub use blows::{BOW_RANGE, DOWN_AT, LOG_CAP, QUIVER};
+pub use blows::{BOW_RANGE, DOWN_AT, LOG_CAP, QUIVER, points_on_beast};
 pub use fight::{HEALTH, HURT_AT, SIGHT, STRIKE_TICKS};
 pub use missions::{CONQUER_DAYS, Kit, Mission};
 pub use monster::{Monster, MonsterAttack, MonsterBreed};
@@ -153,7 +153,7 @@ pub use animals::{
     AGGRO_RANGE, Animal, AnimalId, AnimalOrder, BREED_PERIOD, FLEE_STEPS, Giant, HERD_CAP, Habits,
     MIGRATE_PERIOD, PASTURE_RANGE, Species, THINK_PERIOD, Temper, WILD_CAP,
 };
-pub use arms::{ArmsCategory, Effect, Gear, Slot, gear_word, loadout_for_wealth};
+pub use arms::{ArmsCategory, Blow, Effect, Gear, Slot, gear_word, loadout_for_wealth};
 pub use autodirector::{Favour, Phase};
 pub use autofort::{
     Advice, AutoFort, AutoPart, Caps, Done, FixGoal, LOG_CAP as AUTO_LOG_CAP,

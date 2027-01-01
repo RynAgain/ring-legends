@@ -10,15 +10,16 @@
 use super::animals::AnimalId;
 use super::animals::{DIRECTIONS, step_toward};
 use super::beastform::{Source, Stuff, stuff_of};
-use super::blows::{Kit, Outcome, Stats, Who, resolve};
+use super::blows::{Kit, Outcome, Stats, Who, resolve, striking_word};
+use super::body::BEAST_PART;
 use super::director::Spend;
 use super::fight::{beside, distance, near};
-use super::{AlertLevel, Body, CitizenId, LIFT_TICKS, MOVE_TICKS, STRIKE_TICKS, World};
+use super::{AlertLevel, Blow, Body, CitizenId, LIFT_TICKS, MOVE_TICKS, STRIKE_TICKS, World};
 use crate::lore::Holder;
 use crate::worldgen::deeds::{BEAST_REACH, beast_freed_at, cells_apart};
 use crate::{
     Allegiance, Area, BeastKind, BodyPart, DAY_TICKS, DEEP_LEVELS, Death, Event, Happened,
-    LifeStage, MAX_SEVERITY, Pos, Rng, SIGHT, Wound, material,
+    LifeStage, Pos, Rng, SIGHT, Wound, material,
 };
 
 /// Ticks between a monster's decisions.
@@ -59,8 +60,9 @@ pub enum MonsterAttack {
 }
 
 impl MonsterAttack {
-    fn verb(self) -> &'static str {
+    fn verb(self, fists: bool) -> &'static str {
         match self {
+            MonsterAttack::Bite if fists => "pounds",
             MonsterAttack::Bite => "bites",
             MonsterAttack::Fire => "breathes fire on",
             MonsterAttack::Poison => "poisons",
@@ -199,8 +201,7 @@ impl Monster {
         } else {
             (self.hide + d.cover).max(0)
         };
-        // A body takes at most MAX_SEVERITY on each of eight injuries.
-        let most = 8 * i32::from(MAX_SEVERITY);
+        let most = 4 * i32::from(BEAST_PART);
         self.size = (i32::from(self.size) * d.hp / 100).clamp(3, most) as u8;
         self.power = self.power * d.power / 100;
         if let Some(a) = d.attack
@@ -337,6 +338,12 @@ impl World {
         } else {
             m.power
         }
+    }
+
+    fn has_fists(&self, m: &Monster) -> bool {
+        let beasts = &self.people.lore.beasts;
+        matches!(m.breed, MonsterBreed::Megabeast(b)
+            if beasts.get(usize::from(b)).is_some_and(|l| l.kind.has_fists()))
     }
 
     /// What a monster is made of: flesh for cavern fauna.
@@ -905,6 +912,11 @@ impl World {
             let who = self.fighter_name(Who::Citizen(cid));
             self.log_combat(match result {
                 Outcome::Miss => format!("{who} misses the {name}"),
+                Outcome::Glance(part) if kit.blow() != Blow::Crush => format!(
+                    "{who} strikes the {name}'s {} but the {} glances off",
+                    part_word(part),
+                    striking_word(&kit)
+                ),
                 Outcome::Glance(part) => {
                     format!(
                         "{who} strikes the {name}'s {} but the hide holds",
@@ -1035,6 +1047,7 @@ impl World {
                 continue;
             }
             let (pos, limbs, name) = (m.pos, m.limbs, m.name.clone());
+            let fists = self.has_fists(m);
             let beat = (self.tick / STRIKE_TICKS) as usize;
             let attack = m.attacks[beat % m.attacks.len()];
             let power = self.blow_power(m, attack);
@@ -1057,18 +1070,19 @@ impl World {
                     Outcome::Miss => format!("{name} misses {who}"),
                     Outcome::Glance(part) => format!(
                         "{name} {} {who}'s {} but the armour holds",
-                        attack.verb(),
+                        attack.verb(fists),
                         part_word(part)
                     ),
                     Outcome::Hurt(part, _, _) => {
-                        format!("{name} {} {who}'s {}", attack.verb(), part_word(part))
+                        format!("{name} {} {who}'s {}", attack.verb(fists), part_word(part))
                     }
                 });
-                let Outcome::Hurt(part, wound, points) = result else {
+                let Outcome::Hurt(part, _, points) = result else {
                     continue;
                 };
                 let (wound, points) = match attack {
-                    MonsterAttack::Bite => (wound, points),
+                    MonsterAttack::Bite if fists => (Wound::Break, points),
+                    MonsterAttack::Bite => (Wound::Cut, points),
                     MonsterAttack::Fire => (Wound::Burn, points),
                     MonsterAttack::Poison => (Wound::Cut, points.max(2)),
                 };
@@ -1106,6 +1120,12 @@ impl World {
             let who = self.fighter_name(Who::Citizen(cid));
             self.log_combat(match result {
                 Outcome::Miss => format!("{who} misses {name}"),
+                Outcome::Glance(part) if kit.blow() != Blow::Crush => format!(
+                    "{who} strikes {name}'s {} but the {} glances off the {}",
+                    part_word(part),
+                    striking_word(&kit),
+                    stuff.hide
+                ),
                 Outcome::Glance(part) => {
                     format!(
                         "{who} strikes {name}'s {} but {}",
@@ -1115,8 +1135,9 @@ impl World {
                 }
                 Outcome::Hurt(part, Wound::Cut, _) if stuff.edge <= -30 => {
                     format!(
-                        "{who} strikes {name}'s {}, though the blade scarcely bites the {}",
+                        "{who} strikes {name}'s {}, though the {} scarcely bites the {}",
                         part_word(part),
+                        striking_word(&kit),
                         stuff.name
                     )
                 }
@@ -1128,7 +1149,7 @@ impl World {
                 c.skills.practice_fighting();
             }
             if let Outcome::Hurt(part, wound, points) = result {
-                self.monsters.list[i].body.hurt_part(part, wound, points);
+                self.monsters.list[i].body.hurt_beast(part, wound, points);
             }
         }
     }
@@ -1235,7 +1256,7 @@ mod tests {
         assert_eq!(freed, [true, true, false], "the next dig frees the next");
     }
 
-    /// Blows (a trained fighter with an iron sword) it takes to bring
+    /// Blows (a trained fighter with a steel sword) it takes to bring
     /// down a demon of `stuff` with the same base body.
     fn blows_to_slay(stuff: Stuff) -> u32 {
         let mut m = Monster::new(MonsterBreed::Demon, "Test".into(), Pos::new(0, 0, Z), 0);
@@ -1244,7 +1265,7 @@ mod tests {
         m.made_of(stuff);
         let sword = [(
             crate::ItemKind::Sword,
-            material::IRON_BAR,
+            material::STEEL_BAR,
             crate::Quality::Plain,
         )];
         let kit = Kit::new(sword.into_iter(), 0);
@@ -1268,7 +1289,7 @@ mod tests {
                 m.body
             );
             if let Outcome::Hurt(part, wound, points) = resolve(&mut rng, by, &kit, &against) {
-                m.body.hurt_part(part, wound, points);
+                m.body.hurt_beast(part, wound, points);
             }
         }
         blows
@@ -1364,7 +1385,7 @@ mod tests {
         let mist = log_of_a_duel(Stuff::Mist, true);
         assert!(
             mist.iter()
-                .any(|l| l.ends_with("though the blade scarcely bites the mist")),
+                .any(|l| l.ends_with("though the sword scarcely bites the mist")),
             "{mist:?}"
         );
         let iron = log_of_a_duel(Stuff::Iron, false);
@@ -1372,6 +1393,12 @@ mod tests {
             iron.iter()
                 .any(|l| l.ends_with("but the blow rings off the iron")),
             "{iron:?}"
+        );
+        let turned = log_of_a_duel(Stuff::Iron, true);
+        assert!(
+            turned.iter().all(|l| !l.starts_with("Someone strikes")
+                || l.ends_with("but the sword glances off the plates of iron")),
+            "a plain iron sword does nothing to iron: {turned:?}"
         );
         let gold = log_of_a_duel(Stuff::Gold, true);
         assert!(gold.iter().all(|l| !l.contains("scarcely")));
@@ -1395,7 +1422,10 @@ mod tests {
         assert_eq!(w.blow_power(&m, MonsterAttack::Bite), 600);
         m.size = 40;
         m.made_of(Stuff::Iron);
-        assert_eq!(m.size, 40, "a body can take at most eight injuries of five");
+        assert_eq!(
+            m.size, 40,
+            "a body can take at most ten on each of four parts"
+        );
     }
 
     fn beast(w: &mut World, size: u8) {

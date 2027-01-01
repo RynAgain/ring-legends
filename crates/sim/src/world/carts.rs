@@ -463,7 +463,7 @@ impl World {
             .map(|i| i as i32 + 1)
     }
 
-    /// Hurts the raiders standing on `at`, as a trap does.
+    /// Runs down the raiders standing on `at`, which breaks and never cuts.
     fn hurt_raiders_at(&mut self, at: Pos) {
         let raiders: Vec<_> = self
             .raiders
@@ -476,7 +476,7 @@ impl World {
             self.band_hurt_at(band, &[at]);
             let half = CART_DAMAGE / 2;
             self.wound_raider(id, BodyPart::Leg, Wound::Break, half);
-            self.wound_raider(id, BodyPart::Leg, Wound::Cut, half);
+            self.wound_raider(id, BodyPart::Arm, Wound::Break, half);
         }
     }
 

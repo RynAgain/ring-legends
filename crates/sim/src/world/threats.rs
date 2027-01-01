@@ -9,13 +9,13 @@
 
 use super::World;
 use super::blows::Outcome;
-use super::body::random_hit;
+use super::body::random_part;
 use super::director::Spend;
 use super::raid::{Band, Loot, RAID_STANDING};
 use crate::{
     Allegiance, Army, ArmyGoal, ArmyPlan, Attribute, CitizenId, DAY_TICKS, Event, FactionId,
     Happened, Home, ItemKind, LifeStage, Party, PartyId, PersonId, Pos, Purpose, RaiderId, Rng,
-    SettlementId, Threat,
+    SettlementId, Threat, Wound,
 };
 
 const THREAT_SALT: u64 = 0x6a09_e667_f3bc_c908;
@@ -304,11 +304,13 @@ impl World {
         self.bands[i].army.set_plan(ArmyPlan::Retreat);
     }
 
-    /// An ambusher's first blow lands for certain.
+    /// An ambusher's first blow lands for certain, with the `wound` their
+    /// weapon leaves.
     pub(super) fn opening_blow(
         &mut self,
         band: PartyId,
         result: Outcome,
+        wound: Wound,
         rng: &mut Rng,
     ) -> Outcome {
         let Some(sneak) = self
@@ -324,8 +326,7 @@ impl World {
         if matches!(result, Outcome::Hurt(..)) {
             return result;
         }
-        let (part, wound) = random_hit(rng);
-        Outcome::Hurt(part, wound, 1)
+        Outcome::Hurt(random_part(rng), wound, 1)
     }
 
     /// What a sneaking raider does when not leaving.

@@ -22,14 +22,18 @@ use crate::{Death, Labors, Pos, Rng, material};
 
 /// The worst an injury gets.
 pub const MAX_SEVERITY: u8 = 5;
+/// The most harm one part of a great beast takes.
+pub(super) const BEAST_PART: u8 = 2 * MAX_SEVERITY;
 /// A limb this hurt slows the citizen, and an arm this hurt cannot work.
 pub const BAD_AT: u8 = 2;
 /// A leg this hurt is crawled on.
 const CRAWL_AT: u8 = 4;
 /// Ticks between bleeding steps.
 pub const BLEED_PERIOD: u64 = 250;
-/// Chance per bleeding step that a cut clots on its own.
-const CLOT_CHANCE: f32 = 0.5;
+/// Chance per bleeding step that a cut clots on its own. Every blade wound
+/// bleeds, and at this chance a raid leaves about as many dead as when four
+/// in ten did not.
+const CLOT_CHANCE: f32 = 0.65;
 /// Ticks a doctor takes to treat a patient.
 pub const TREAT_TICKS: u8 = 20;
 /// Arcane levels that each shave a tick off a healing cast.
@@ -210,6 +214,20 @@ impl Body {
 
     /// Adds `damage` to the injury of that part and kind, or makes one.
     pub fn hurt_part(&mut self, part: BodyPart, wound: Wound, damage: u8) {
+        self.add_harm(part, wound, damage, MAX_SEVERITY);
+    }
+
+    /// The same for a great beast, each part of which takes
+    /// [`BEAST_PART`] points whatever mix of blows deals them.
+    pub(super) fn hurt_beast(&mut self, part: BodyPart, wound: Wound, damage: u8) {
+        let on_part = self.injuries.iter().filter(|i| i.part == part);
+        let room = BEAST_PART.saturating_sub(on_part.map(|i| i.severity).sum());
+        if room > 0 {
+            self.add_harm(part, wound, damage.min(room), BEAST_PART);
+        }
+    }
+
+    fn add_harm(&mut self, part: BodyPart, wound: Wound, damage: u8, most: u8) {
         let at = self
             .injuries
             .iter()
@@ -228,7 +246,7 @@ impl Body {
                 self.injuries.last_mut().expect("just pushed")
             }
         };
-        injury.severity = (injury.severity + damage).min(MAX_SEVERITY);
+        injury.severity = injury.severity.saturating_add(damage).min(most);
         injury.treated = false;
         injury.days = 0;
         injury.bleeding |= wound == Wound::Cut && injury.severity >= BAD_AT;
@@ -348,20 +366,14 @@ impl Body {
     }
 }
 
-/// A blow's place and kind, from one roll each.
-pub(super) fn random_hit(rng: &mut Rng) -> (BodyPart, Wound) {
-    let part = match rng.range_i32(0, 10) {
+/// Where a blow lands.
+pub(super) fn random_part(rng: &mut Rng) -> BodyPart {
+    match rng.range_i32(0, 10) {
         0 => BodyPart::Head,
         1..=3 => BodyPart::Torso,
         4..=6 => BodyPart::Arm,
         _ => BodyPart::Leg,
-    };
-    let wound = if rng.chance(0.6) {
-        Wound::Cut
-    } else {
-        Wound::Break
-    };
-    (part, wound)
+    }
 }
 
 impl Citizen {
@@ -389,22 +401,23 @@ impl Citizen {
 impl World {
     /// Hurts a citizen by `damage` on a random part, and kills them if
     /// that is the end of them. Returns whether they died.
-    pub(super) fn wound_citizen(&mut self, cid: CitizenId, damage: u8, cause: Death) -> bool {
+    pub(super) fn wound_citizen(
+        &mut self,
+        cid: CitizenId,
+        wound: Wound,
+        damage: u8,
+        cause: Death,
+    ) -> bool {
         let mut rng = Rng::mixed(
             self.tick ^ HIT_SALT ^ u64::from(cid.index()).rotate_left(17) ^ u64::from(damage),
         );
-        let (part, wound) = random_hit(&mut rng);
-        self.injure(cid, part, wound, damage, cause)
+        self.injure(cid, random_part(&mut rng), wound, damage, cause)
     }
 
     /// A blow that breaks and does not bleed, so alone it cannot be the end
     /// of anyone.
     pub(super) fn bruise_citizen(&mut self, cid: CitizenId, damage: u8, cause: Death) -> bool {
-        let mut rng = Rng::mixed(
-            self.tick ^ HIT_SALT ^ u64::from(cid.index()).rotate_left(17) ^ u64::from(damage),
-        );
-        let (part, _) = random_hit(&mut rng);
-        self.injure(cid, part, Wound::Break, damage, cause)
+        self.wound_citizen(cid, Wound::Break, damage, cause)
     }
 
     /// Adds an injury, and kills the citizen if it is too much. Returns
@@ -1161,7 +1174,7 @@ mod tests {
             run(&mut w, 1200);
             w.citizens.contains(patient)
         };
-        let alone = (0..12).filter(|&s| !outcome(false, s)).count();
+        let alone = (0..40).filter(|&s| !outcome(false, s)).count();
         let tended = (0..12).filter(|&s| !outcome(true, s)).count();
         assert!(alone > 0, "someone bleeds out untended");
         assert_eq!(tended, 0, "a doctor beside them saves a mid cut");
@@ -1311,53 +1324,38 @@ mod tests {
 
     #[test]
     fn blows_land_on_every_part_by_the_roll() {
-        let mut rng = Rng::new(5);
-        let hits: Vec<_> = (0..12).map(|_| random_hit(&mut rng)).collect();
-        use BodyPart::*;
-        use Wound::*;
-        assert_eq!(
-            hits,
-            [
-                (Leg, Cut),
-                (Arm, Cut),
-                (Arm, Cut),
-                (Arm, Break),
-                (Torso, Cut),
-                (Torso, Cut),
-                (Leg, Break),
-                (Leg, Cut),
-                (Arm, Break),
-                (Arm, Cut),
-                (Arm, Break),
-                (Arm, Break)
-            ]
-        );
-        let mut counts = std::collections::BTreeMap::new();
+        let mut counts = [0; 4];
         let mut rng = Rng::new(9);
-        for _ in 0..1000 {
-            *counts.entry(random_hit(&mut rng)).or_insert(0) += 1;
+        for _ in 0..10_000 {
+            counts[random_part(&mut rng) as usize] += 1;
         }
-        let want = [
-            ((Head, Cut), 57),
-            ((Head, Break), 49),
-            ((Torso, Cut), 169),
-            ((Torso, Break), 132),
-            ((Arm, Cut), 165),
-            ((Arm, Break), 103),
-            ((Leg, Cut), 188),
-            ((Leg, Break), 137),
-        ];
-        assert_eq!(counts, want.into_iter().collect());
+        for (got, want) in counts.into_iter().zip([1000i32, 3000, 3000, 3000]) {
+            assert!((got - want).abs() < 200, "{counts:?}");
+        }
+    }
+
+    #[test]
+    fn a_part_of_a_beast_takes_ten_points_from_one_kind_of_blow_or_two() {
+        let mut one = Body::default();
+        let mut two = Body::default();
+        for i in 0..20 {
+            one.hurt_beast(BodyPart::Leg, Wound::Cut, 3);
+            let wound = if i % 2 == 0 { Wound::Cut } else { Wound::Break };
+            two.hurt_beast(BodyPart::Leg, wound, 3);
+        }
+        assert_eq!((one.harm(), two.harm()), (BEAST_PART, BEAST_PART));
+        one.hurt_beast(BodyPart::Head, Wound::Cut, 250);
+        assert_eq!(one.harm(), 2 * BEAST_PART);
     }
 
     #[test]
     fn a_blow_reports_whether_it_killed() {
         let mut w = ward(&[5, 6]);
         let [a, b] = ids(&w)[..] else { panic!() };
-        assert!(!w.wound_citizen(a, 1, Death::OldAge));
+        assert!(!w.wound_citizen(a, Wound::Cut, 1, Death::OldAge));
         assert!(w.citizens.get(a).is_some());
         assert!(!w.citizens.get(a).unwrap().body.is_whole());
-        assert!(w.wound_citizen(b, 200, Death::OldAge));
+        assert!(w.wound_citizen(b, Wound::Cut, 200, Death::OldAge));
         assert!(w.citizens.get(b).is_none());
     }
 
@@ -1653,7 +1651,7 @@ mod tests {
                     let mut w = testkit::hall();
                     let ids: Vec<_> = (0..3).map(|i| testkit::citizen(&mut w, i, 0)).collect();
                     w.tick = tick;
-                    w.wound_citizen(ids[index], damage, Death::Slain);
+                    w.wound_citizen(ids[index], Wound::Cut, damage, Death::Slain);
                     let i = w.citizens.get(ids[index]).unwrap().body.injuries()[0];
                     out.push(match i.part {
                         BodyPart::Head => 'h',
@@ -1661,13 +1659,12 @@ mod tests {
                         BodyPart::Arm => 'a',
                         BodyPart::Leg => 'l',
                     });
-                    out.push(if i.wound == Wound::Cut { 'c' } else { 'b' });
                 }
             }
         }
         assert_eq!(
             out,
-            "aclchbtblchbtbhcaclbhblcabhblclbachchctbaclcacabtchclclclctctctblchblblbhclclbtblbacaclbaclclbtctctctcachctclbactchbabtctbtctbabtcabacabacablbtb"
+            "alhtlhthalhlahllahhtalaathllltttlhllhlltlaalallttttahtlathattttataaaaalt"
         );
     }
 
@@ -1694,7 +1691,7 @@ mod tests {
         }
         assert_eq!(
             out,
-            "3b2c2c2c3b3b 2c2c2c2c3b2c 3b2c3b3b3b3b 2c3b2c3b2c2c 2c2c2c3b3b2c 3b2c2c3b2c3b 2c2c2c3b3b3b 2c2c2c3b2c2c 2c3b2c3b2c2c "
+            "2c2c2c2c3b3b 2c2c2c2c3b2c 3b2c3b3b3b3b 2c3b2c3b2c2c 2c2c2c2c3b2c 2c2c2c3b2c3b 2c2c2c2c2c2c 2c2c2c3b2c2c 2c2c2c3b2c2c "
         );
     }
 

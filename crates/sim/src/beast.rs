@@ -33,6 +33,11 @@ impl BeastKind {
         BeastKind::Titan,
     ];
 
+    /// Fights with its fists and not its teeth.
+    pub fn has_fists(self) -> bool {
+        matches!(self, BeastKind::Giant | BeastKind::Titan)
+    }
+
     pub fn def(self) -> BeastDef {
         match self {
             BeastKind::Wyrm => BeastDef {

@@ -1,14 +1,14 @@
 //! The maths of a blow and the combat log (see 14). A fighter's weapon
-//! sets the damage, their strength scales it, and armour on the part
-//! struck takes some off; fighting skill and agility, less the guard of
+//! sets the damage and whether it cuts, pierces or crushes, their strength
+//! scales it, and armour on the part struck takes some off; fighting skill and agility, less the guard of
 //! a shield, set the chance to land it. A bow with arrows left shoots
 //! from a distance. Every blow adds a plain line to a capped log.
 
 use std::collections::VecDeque;
 
-use super::arms::{Effect, Gear, gear_word, stat};
-use super::body::random_hit;
-use super::{CitizenId, ItemKind, Quality, RaiderId, World};
+use super::arms::{Blow, Effect, Gear, gear_word, stat};
+use super::body::random_part;
+use super::{CitizenId, ItemKind, Quality, RaiderId, Stuff, World};
 use crate::{Attribute, BodyPart, Death, MaterialId, Pos, Rng, Wound};
 
 /// Lines the combat log keeps.
@@ -24,6 +24,10 @@ const BASE_HIT: f32 = 0.6;
 const FIST: i32 = 3;
 /// Damage that makes one point of injury.
 const POINT: i32 = 6;
+/// An edge or a point of which less than one part in this many gets
+/// through a beast's hide glances off. A crushing blow always tells, and
+/// worn armour turns only what it stops whole, so raids of people end.
+const TURNED: i32 = 4;
 
 /// A fighter's skill and build.
 #[derive(Clone, Copy)]
@@ -63,6 +67,8 @@ pub(super) struct Kit {
     /// against this body, for what a creature is made of.
     edge: i32,
     blunt: i32,
+    /// The cover is a beast's own hide, not worn.
+    hide: bool,
 }
 
 impl Kit {
@@ -105,6 +111,7 @@ impl Kit {
     pub fn hide(cover: i32) -> Kit {
         Kit {
             cover: [cover; 4],
+            hide: true,
             ..Kit::default()
         }
     }
@@ -124,6 +131,26 @@ impl Kit {
             gear.iter().map(|g| (g.kind, g.material, Quality::Plain)),
             ammo,
         )
+    }
+
+    /// How its blows land. A bow with no arrow left is only a stick.
+    pub fn blow(&self) -> Blow {
+        match self.weapon {
+            Some(w) if w.kind != ItemKind::Bow || self.shoots() => w.kind.blow(),
+            _ => Blow::Crush,
+        }
+    }
+
+    /// Points of injury a blow does on `part` of someone in this, `None`
+    /// if it is turned.
+    fn points(&self, blow: Blow, damage: i32, part: BodyPart) -> Option<u8> {
+        let make = match blow {
+            Blow::Crush => self.blunt,
+            Blow::Cut | Blow::Pierce => self.edge,
+        };
+        let net = damage * (100 + make) / 100 - self.cover[part as usize];
+        let turned = self.hide && blow != Blow::Crush && net * TURNED < damage;
+        (net > 0 && !turned).then(|| (net / POINT).max(1) as u8)
     }
 
     /// A bow with an arrow to put on it.
@@ -146,23 +173,32 @@ pub(super) fn resolve(rng: &mut Rng, by: Stats, kit: &Kit, against: &Kit) -> Out
     if !rng.chance(chance.clamp(0.1, 0.95)) {
         return Outcome::Miss;
     }
-    let (part, wound) = random_hit(rng);
-    let (wound, damage) = match kit.weapon {
-        Some(w) => (wound, w.damage),
-        None => (Wound::Break, FIST),
-    };
-    let make = 100
-        + if wound == Wound::Cut {
-            against.edge
-        } else {
-            against.blunt
-        };
-    let net = damage * by.power / 100 * make / 100 - against.cover[part as usize];
-    if net <= 0 {
-        Outcome::Glance(part)
-    } else {
-        Outcome::Hurt(part, wound, (net / POINT).max(1) as u8)
+    let part = random_part(rng);
+    let (blow, damage) = (kit.blow(), kit.weapon.map_or(FIST, |w| w.damage));
+    match against.points(blow, damage * by.power / 100, part) {
+        Some(points) => Outcome::Hurt(part, blow.wound(), points),
+        None => Outcome::Glance(part),
     }
+}
+
+/// Points of injury a landed blow with such a weapon does to a beast of
+/// `stuff` with this much `hide`, from an arm of usual strength: 0 when
+/// it is turned. A bow is taken to have arrows.
+pub fn points_on_beast(
+    weapon: ItemKind,
+    material: MaterialId,
+    quality: Quality,
+    hide: i32,
+    stuff: Stuff,
+) -> u8 {
+    let d = stuff.def();
+    let damage = match stat(weapon, material, quality) {
+        Some(Effect::Damage(n)) => i32::from(n),
+        _ => return 0,
+    };
+    Kit::stuff(hide, d.edge, d.blunt)
+        .points(weapon.blow(), damage, BodyPart::Torso)
+        .unwrap_or(0)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -189,6 +225,15 @@ fn part_word(part: BodyPart) -> &'static str {
     }
 }
 
+/// What touches the body struck: "sword", "arrow", "fist".
+pub(super) fn striking_word(kit: &Kit) -> &'static str {
+    match kit.weapon {
+        Some(_) if kit.shoots() => "arrow",
+        Some(w) => w.kind.name(),
+        None => "fist",
+    }
+}
+
 fn weapon_phrase(w: Weapon) -> String {
     format!("a {} {}", gear_word(w.material), w.kind.name())
 }
@@ -210,10 +255,10 @@ fn line(by: &str, at: &str, strike: &Strike) -> String {
                 (None, _) => format!("{by} punches {at}'s {part}"),
                 (Some(w), true) => format!("{by} shoots {at}'s {part} with {}", weapon_phrase(w)),
                 (Some(w), false) => {
-                    let verb = if wound == Wound::Cut {
-                        "cuts"
-                    } else {
-                        "batters"
+                    let verb = match (wound, w.kind) {
+                        (Wound::Cut, ItemKind::Sword) => "cuts",
+                        (Wound::Cut, _) => "stabs",
+                        _ => "batters",
                     };
                     format!("{by} {verb} {at}'s {part} with {}", weapon_phrase(w))
                 }
@@ -348,36 +393,97 @@ impl World {
 }
 
 #[cfg(test)]
+mod duels;
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Rng;
+    use crate::{Rng, material as m};
+
+    fn armed(kind: ItemKind, ammo: u8) -> Kit {
+        Kit::new([(kind, m::IRON_BAR, Quality::Plain)].into_iter(), ammo)
+    }
+
+    /// The wounds that many landed blows leave.
+    fn wounds(kit: &Kit) -> Vec<Wound> {
+        let strong = Stats {
+            power: 300,
+            ..Stats::RAIDER
+        };
+        (0..400)
+            .filter_map(
+                |s| match resolve(&mut Rng::mixed(s), strong, kit, &Kit::default()) {
+                    Outcome::Hurt(_, wound, _) => Some(wound),
+                    _ => None,
+                },
+            )
+            .collect()
+    }
 
     #[test]
-    fn a_body_takes_cuts_and_batterings_by_what_it_is_made_of() {
-        let by = Stats {
-            level: 10,
-            agility: 10,
-            power: 100,
-        };
-        let sword = Kit::new(
-            [(ItemKind::Sword, crate::material::IRON_BAR, Quality::Plain)].into_iter(),
+    fn the_weapon_decides_what_a_blow_does() {
+        for (kit, want) in [
+            (armed(ItemKind::Sword, 0), Wound::Cut),
+            (armed(ItemKind::Spear, 0), Wound::Cut),
+            (armed(ItemKind::Bow, 5), Wound::Cut),
+            (armed(ItemKind::Bow, 0), Wound::Break),
+            (Kit::default(), Wound::Break),
+        ] {
+            let got = wounds(&kit);
+            assert!(got.len() > 100, "{} blows landed", got.len());
+            assert!(got.iter().all(|&w| w == want), "{want:?}");
+        }
+        assert_eq!(ItemKind::Sword.blow(), Blow::Cut);
+        for k in [ItemKind::Spear, ItemKind::Arrow, ItemKind::BallistaBolt] {
+            assert_eq!(k.blow(), Blow::Pierce);
+        }
+    }
+
+    fn on_demon(kind: ItemKind, metal: MaterialId, stuff: Stuff) -> u8 {
+        points_on_beast(kind, metal, Quality::Plain, stuff.def().cover, stuff)
+    }
+
+    #[test]
+    fn an_iron_hide_turns_a_plain_iron_blade_and_a_steel_sword_bites() {
+        assert_eq!(on_demon(ItemKind::Sword, m::IRON_BAR, Stuff::Iron), 0);
+        assert_eq!(on_demon(ItemKind::Spear, m::IRON_BAR, Stuff::Iron), 0);
+        assert_eq!(on_demon(ItemKind::Sword, m::STEEL_BAR, Stuff::Iron), 1);
+        assert_eq!(on_demon(ItemKind::Sword, m::IRON_BAR, Stuff::Gold), 3);
+    }
+
+    #[test]
+    fn worn_armour_turns_only_what_it_stops_whole() {
+        let (worn, hide) = (
+            Kit {
+                cover: [17; 4],
+                ..Kit::default()
+            },
+            Kit::hide(17),
+        );
+        let on = |k: &Kit, blow| k.points(blow, 18, BodyPart::Torso);
+        assert_eq!(on(&worn, Blow::Cut), Some(1));
+        assert_eq!(on(&hide, Blow::Cut), None);
+        assert_eq!(on(&hide, Blow::Crush), Some(1), "a crush always tells");
+    }
+
+    #[test]
+    fn a_demon_of_any_stuff_can_hurt_a_soldier_in_plain_steel() {
+        let worn = [
+            ItemKind::Shield,
+            ItemKind::Helm,
+            ItemKind::Mail,
+            ItemKind::Greaves,
+        ];
+        let steel = Kit::new(
+            worn.into_iter().map(|k| (k, m::STEEL_BAR, Quality::Plain)),
             0,
         );
-        let (mut cuts, mut breaks) = (0, 0);
-        for seed in 0..400 {
-            let blow = |against: &Kit| resolve(&mut Rng::mixed(seed), by, &sword, against);
-            let (plain, odd) = (blow(&Kit::hide(4)), blow(&Kit::stuff(4, -100, 100)));
-            match (plain, odd) {
-                (Outcome::Hurt(_, Wound::Break, a), Outcome::Hurt(_, Wound::Break, b)) => {
-                    breaks += 1;
-                    assert!(b > a, "a battering does more to a brittle body");
-                }
-                (Outcome::Hurt(_, Wound::Cut, _), Outcome::Glance(_)) => cuts += 1,
-                (Outcome::Miss, Outcome::Miss) => {}
-                _ => panic!("same blow, same part and wound"),
-            }
+        for part in [BodyPart::Head, BodyPart::Arm, BodyPart::Leg] {
+            assert!(
+                steel.points(Blow::Cut, FIST * 6, part).is_some(),
+                "{part:?}"
+            );
         }
-        assert!(cuts > 20 && breaks > 20, "{cuts} cuts, {breaks} batterings");
     }
 
     fn first_blow(by: Stats, against: &Kit) -> Outcome {

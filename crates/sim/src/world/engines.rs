@@ -13,9 +13,9 @@
 
 use std::collections::BTreeSet;
 
-use super::body::random_hit;
+use super::body::random_part;
 use super::mechanism::Mech;
-use super::{CitizenId, Furniture, RaiderId, World};
+use super::{CitizenId, Furniture, ItemKind, RaiderId, World};
 use crate::{Labors, LifeStage, Pos, Rng, Wound, material};
 
 /// Ticks an engine takes to be ready again after a shot.
@@ -772,13 +772,13 @@ impl World {
     }
 
     fn strike_raider(&mut self, kind: EngineKind, id: RaiderId, points: u8, rng: &mut Rng) {
-        let (part, wound) = random_hit(rng);
+        let part = random_part(rng);
         let name = self.fighter_name(super::blows::Who::Raider(id));
         self.log_combat(format!("A {} hits {name}", kind.name().to_lowercase()));
         let wound = if kind == EngineKind::Catapult {
             Wound::Break
         } else {
-            wound
+            ItemKind::BallistaBolt.blow().wound()
         };
         self.wound_raider(id, part, wound, points);
     }

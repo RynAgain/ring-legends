@@ -149,7 +149,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 
 | DF feature | Status | Milestone | Notes |
 |---|---|---|---|
-| Body parts, tissues, layered wounds, pain, bleeding | Match | M3 | Readable paper-doll. A bleeding cut worsens a point at most once a day and clots half the time; lying in a hospital bed stops it, and a doctor's binding speeds mending. Sick citizens (the rot, corruption 30 or more) use the same hospital beds and doctors, and a treatment eases corruption, more with medicine from the kitchen |
+| Body parts, tissues, layered wounds, pain, bleeding | Match | M3 | Readable paper-doll. A bleeding cut worsens a point at most once a day and clots about two times in three; lying in a hospital bed stops it, and a doctor's binding speeds mending. Sick citizens (the rot, corruption 30 or more) use the same hospital beds and doctors, and a treatment eases corruption, more with medicine from the kitchen |
 | Hospitals, diagnosis, surgery, setting bones, sutures, crutches, traction | Started | M3 | Nothing is treated before diagnosis, so a missing diagnoser raises an alert. Treatments have dependencies (casts need water and a bucket) |
 | Hospital supplies (thread, cloth, splints, crutches, plaster, soap) | Improve | M3 | A supply panel with minimum targets kept by standing orders |
 | Rescuing the wounded to a hospital or the nearest free bed | Match (built) | M3 | Hospital beds are for patients only |
@@ -182,7 +182,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Weapon racks, armor stands, ammo stockpiles | Match | M7 | |
 | Civilian alerts and military alert levels | Improve | M7 | One-click "everyone inside", built on burrows |
 | Ranged combat, ammunition, archery targets | Match | M7 | |
-| Detailed material-based combat | Match | M7 | Collapsible log |
+| Detailed material-based combat | Match | M7 | The weapon decides the wound, and the material struck decides what it does (see 03). Collapsible log |
 | Ambushes, thieves, snatchers, sieges | Improve | M7 | One army model, no stalled sieges (see 03) |
 | Forgotten beasts and deep realm threats | Match | M7 | Original creature generation; a great monster's material (flesh, scale, feather or bone for living beasts; iron, mist, fire and so on for demons and some forgotten beasts) and anatomy derive from the world seed and the beast, never stored, and the material sets its cover, hit points, what blows hurt it and its special attack |
 | Great monster arrival announcement | Improve | M7 | When a megabeast, forgotten beast or demon comes, its page opens and the game pauses whatever the pause settings say; the page stays until closed. Prose is assembled from many parts picked by the beast's seed (voice, opening, order of sections, phrasing), so no two beasts read alike and the text is never the same script; it names the beast, its kind, material, anatomy, size, strength, hide, attacks, a threat line (with what its stuff does to it) and its history. The same page opens by clicking the beast on the map and shows in the beast's legends page (`beastlore.rs`) |

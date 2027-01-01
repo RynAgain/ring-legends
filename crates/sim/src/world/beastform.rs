@@ -170,7 +170,7 @@ impl Stuff {
                 125,
                 None,
                 "the blow rings off the iron",
-                "its iron hide turns a blade, but a hammer rings it",
+                "its iron turns plain iron blades, and a crushing blow hurts it more than a blade",
             ),
             Stuff::Gold => def(
                 "gold",
@@ -182,7 +182,7 @@ impl Stuff {
                 100,
                 None,
                 "the blow sinks into soft gold",
-                "its gold is soft and takes a blade",
+                "its gold is soft, and a blade hurts it more than a crushing blow",
             ),
             Stuff::Obsidian => def(
                 "obsidian",
@@ -194,7 +194,7 @@ impl Stuff {
                 110,
                 None,
                 "the blow skids off the obsidian",
-                "its obsidian shrugs off blades but shatters under a hammer",
+                "its obsidian is hard but shatters, and a crushing blow hurts it more than a blade",
             ),
             Stuff::Ice => def(
                 "ice",
@@ -206,7 +206,7 @@ impl Stuff {
                 100,
                 None,
                 "the blow chips only frost",
-                "its ice is hard but brittle",
+                "its ice is hard but brittle, and a crushing blow hurts it more than a blade",
             ),
             Stuff::Salt => def(
                 "salt",
@@ -218,7 +218,7 @@ impl Stuff {
                 100,
                 None,
                 "the salt crumbles and holds",
-                "its salt crumbles under a hammer",
+                "its salt crumbles, and a crushing blow hurts it more than a blade",
             ),
             Stuff::Mist => def(
                 "mist",
@@ -230,7 +230,7 @@ impl Stuff {
                 120,
                 p,
                 "the blow passes through the mist",
-                "its body of mist will not hold up to blows",
+                "its mist parts around a blade, and a crushing blow hurts it more than a blade",
             ),
             Stuff::Smoke => def(
                 "smoke",
@@ -242,7 +242,7 @@ impl Stuff {
                 110,
                 p,
                 "the blow parts the smoke",
-                "its body of smoke will not hold up to blows",
+                "its smoke parts around a blade, and a crushing blow hurts it more than a blade",
             ),
             Stuff::Fire => StuffDef {
                 fire: 150,
@@ -269,7 +269,7 @@ impl Stuff {
                 130,
                 None,
                 "the blow finds only shadow",
-                "its shadow thins under blows",
+                "its shadow closes behind a blade, and a crushing blow hurts it more than a blade",
             ),
             Stuff::Blood => def(
                 "blood",

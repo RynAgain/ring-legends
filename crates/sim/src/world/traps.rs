@@ -198,7 +198,7 @@ impl World {
         };
         for hit in 0..WEAPON_HITS {
             let part = SWING_PARTS[usize::from(hit) % SWING_PARTS.len()];
-            self.hit_tile(p, p, part, Wound::Cut, points);
+            self.hit_tile(p, p, part, arm.kind.blow().wound(), points);
         }
     }
 
@@ -226,7 +226,7 @@ impl World {
             self.wound_raider(id, part, wound, points);
         }
         for m in self.monsters.list.iter_mut().filter(|m| m.pos == q) {
-            m.body.hurt_part(part, wound, points);
+            m.body.hurt_beast(part, wound, points);
         }
         self.trap_giants(q, 1);
     }

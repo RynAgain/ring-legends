@@ -168,6 +168,8 @@ The colony is a fortress and will be besieged, so it needs ways to hold.
 - Monsters of every kind, megabeasts included, hunt only citizens they can see: within 8 tiles on the same level with no wall between. A great monster with no one in sight roams the map and turns on a citizen only once one comes within sight. Citizens react (fight or run) only to a monster they can see the same way. The "Beast comes" announcement stays fort-wide.
 - A **storyteller** paces events (RimWorld-style) but only picks from what the world state allows. It never spawns threats from nothing.
 - Combat is part-targeted with materials (DF-style), and the log is readable and collapsible.
+- The weapon decides the blow (#215): a sword cuts, a spear, arrow or bolt pierces, and fists, butts, stones, falls and a bow with no arrows crush. A cut and a pierce both leave a bleeding cut, a crush a break. What a beast is made of takes more or less from an edge than from a crush (`Stuff::def` in `beastform.rs`).
+- An edge or a point of which less than a quarter gets through a beast's hide glances off, and the log says so. A crush that gets through at all does at least 1 point, and so does any blow through worn armour, so no fight goes on for ever. The weapon lines of the beast page are checked against these numbers by a test.
 
 ## Tantrums in the first two years (measured 2026-12-21)
 
