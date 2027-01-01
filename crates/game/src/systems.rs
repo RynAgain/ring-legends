@@ -1224,6 +1224,7 @@ pub(crate) fn map_versions(sim: &Sim, view: &View) -> [u64; 11] {
     ]
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_map(
     sim: Res<Sim>,
     view: Res<View>,

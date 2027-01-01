@@ -15,16 +15,16 @@ use bevy::sprite_render::{AlphaMode2d, Material2d, Material2dPlugin};
 pub(crate) struct Above {
     #[uniform(0)]
     layer: Layer,
-    #[texture(1)]
-    #[sampler(2)]
+    #[texture(1, visibility(fragment))]
+    #[sampler(2, visibility(fragment))]
     art: Handle<Image>,
-    #[texture(3)]
-    #[sampler(4)]
+    #[texture(3, visibility(fragment))]
+    #[sampler(4, visibility(fragment))]
     picture: Handle<Image>,
-    #[storage(5, read_only)]
+    #[storage(5, read_only, visibility(fragment))]
     clock: Handle<ShaderBuffer>,
-    #[texture(6)]
-    #[sampler(7)]
+    #[texture(6, visibility(fragment))]
+    #[sampler(7, visibility(fragment))]
     noise: Handle<Image>,
 }
 
