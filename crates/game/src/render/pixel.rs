@@ -2,6 +2,7 @@
 //! 32 pixels a tile. [`super::baked`] bakes these into the tiles drawn.
 
 mod coins;
+mod gems;
 
 use super::{Goods, MechLook, PlotLook, Rgb, TreeLook};
 use super::{bone_art, wood};
@@ -139,6 +140,9 @@ pub fn goods_color(m: MaterialId) -> Rgb {
         material::SYLUVEL_COINS => return SYLUVEL_COIN,
         _ => {}
     }
+    if let Some((gem, _)) = material::cut_gem(m) {
+        return gems::cut_color(gem);
+    }
     if let Some(face) = wood::face(m) {
         let sawn = material::class(m) == material::PLANKS;
         return if sawn { scale(face, 1.12) } else { face };
@@ -208,7 +212,7 @@ pub fn goods_color(m: MaterialId) -> Rgb {
         material::GARNET => [156, 32, 54],
         material::SAPPHIRE => [52, 92, 224],
         material::RUBY => [224, 32, 62],
-        material::DIAMOND => [232, 246, 255],
+        material::DIAMOND | material::GEM | material::CUT_GEM => [232, 246, 255],
         material::OBSIDIAN => [88, 70, 112],
         material::BONE => [232, 222, 196],
         material::BEAST_BONE => [196, 184, 204],
@@ -522,6 +526,9 @@ pub(super) fn goods_pixel(goods: Goods, px: i32, py: i32) -> Option<Rgb> {
     }
     if bone_art::is_bony(goods.material) {
         return bone_art::bone_pixel(goods, px, py);
+    }
+    if gems::is_gems(goods.material) {
+        return gems::gem_pixel(goods, px, py);
     }
     let last = GOODS_SIDE - 1;
     GOODS_SLOTS[..usize::from(goods.fill)]

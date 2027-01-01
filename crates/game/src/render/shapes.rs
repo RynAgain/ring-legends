@@ -238,6 +238,9 @@ pub enum Stuff {
     Carved,
     CarvedDark,
     CarvedLight,
+    Ruby,
+    Sapphire,
+    Diamond,
 }
 
 /// A box: its near and far corners, in units from the north west corner of
@@ -472,6 +475,15 @@ impl Stuff {
                 }
             }
             Stuff::Bread => coarse([214, 152, 80], 0.1),
+            // Facets.
+            Stuff::Ruby | Stuff::Sapphire | Stuff::Diamond => {
+                let base = match self {
+                    Stuff::Ruby => [236, 34, 72],
+                    Stuff::Sapphire => [48, 108, 250],
+                    _ => [206, 238, 255],
+                };
+                scale(base, [1.35, 1.0, 0.72, 1.0][((u + v) / 2 % 4) as usize])
+            }
             Stuff::Green => coarse([104, 156, 70], 0.18),
             Stuff::Grain => fine([226, 202, 130], 0.12),
             Stuff::Earth => coarse([96, 74, 54], 0.22),
@@ -984,6 +996,48 @@ fn bench(k: &mut Kit, kind: WorkshopKind) {
             for (x, y, h) in [(84.0, 13.0, 19.0), (88.0, 12.0, 22.0), (88.0, 17.0, 17.0)] {
                 k.cube(Fat, (x, x + 3.0), (y, y + 3.0), (10.0, h));
             }
+        }
+        WorkshopKind::Jeweler => {
+            k.cube(Slate, (1.0, 95.0), row, (0.0, 1.0));
+            // A wheel on its stand, turned by a treadle, a trough under it.
+            k.cube(DarkWood, (4.0, 30.0), (6.0, 28.0), (1.0, 4.0)).cube(
+                Water,
+                (9.0, 25.0),
+                (9.0, 25.0),
+                (4.0, 5.0),
+            );
+            for y in [6.0, 24.0] {
+                k.cube(DarkWood, (14.0, 20.0), (y, y + 4.0), (4.0, 19.0));
+            }
+            k.wheel(PaleStone, (17.0, 18.0), 11.8, (12.0, 21.0))
+                .wheel(Iron, (17.0, 18.0), 2.5, (10.0, 27.0))
+                .cube(Iron, (17.0, 25.0), (27.0, 29.0), (17.0, 19.0))
+                .cube(DarkWood, (23.0, 25.0), (29.0, 31.5), (16.0, 20.0));
+            // A bench, a clamp holding a stone, and a lens over it.
+            k.table((36.0, 93.0), (5.0, 27.0), 12.0)
+                .cube(Iron, (44.0, 54.0), (12.0, 20.0), (12.0, 15.0))
+                .cube(Iron, (47.0, 51.0), (14.0, 18.0), (15.0, 18.0))
+                .cube(Sapphire, (47.5, 50.5), (14.5, 17.5), (18.0, 19.5))
+                .cube(Sapphire, (46.0, 52.0), (13.0, 19.0), (19.5, 22.0))
+                .cube(Sapphire, (47.0, 51.0), (14.0, 18.0), (22.0, 23.5))
+                .cube(Brass, (40.0, 42.0), (7.0, 9.0), (12.0, 30.0))
+                .cube(Brass, (42.0, 49.0), (7.0, 9.0), (28.0, 30.0))
+                .cube(Foam, (46.0, 54.0), (7.0, 17.0), (27.0, 28.5));
+            // Cut stones in a lined tray, rough ones in a bowl.
+            k.cube(DarkWood, (59.0, 77.0), (8.0, 25.0), (12.0, 14.0))
+                .cube(Cloth, (60.5, 75.5), (9.5, 23.5), (14.0, 14.6));
+            for (i, stuff) in [Ruby, Diamond, Sapphire, Diamond, Sapphire, Ruby]
+                .into_iter()
+                .enumerate()
+            {
+                let (x, y) = (62.0 + 4.6 * (i % 3) as f32, 11.0 + 6.5 * (i / 3) as f32);
+                k.cube(stuff, (x, x + 3.4), (y, y + 3.4), (14.6, 15.8))
+                    .cube(stuff, (x + 0.8, x + 2.6), (y + 0.8, y + 2.6), (15.8, 17.0));
+            }
+            k.drum(Brass, (85.0, 15.0), 6.5, (12.0, 16.0))
+                .drum(Coal, (85.0, 15.0), 5.0, (16.0, 17.5))
+                .cube(Ruby, (81.5, 84.5), (12.0, 15.0), (17.0, 20.5))
+                .cube(Sapphire, (85.5, 88.5), (15.5, 18.5), (17.0, 20.0));
         }
         WorkshopKind::Quern => {
             // Two hand-turned stones on a stool, flour round them.

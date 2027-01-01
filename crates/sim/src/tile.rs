@@ -227,6 +227,41 @@ pub mod material {
         WOOD_KINDS.contains(&log).then_some(log)
     }
 
+    // Gems cut at a jeweler's workshop, one unit from one rough gem. The
+    // plain id is the class that recipes and stock use; a cut gem carries
+    // what it was cut from and how well in its id, [`CUTS`] ids a gem.
+    pub const CUT_GEM: MaterialId = 150;
+    /// A recipe's input only, never goods: any rough gem.
+    pub const GEM: MaterialId = 166;
+    /// The rough gems, in the order of their ids.
+    pub const GEMS: [MaterialId; 5] = [AMETHYST, GARNET, SAPPHIRE, RUBY, DIAMOND];
+    /// How many ways a gem can be cut: well, finely, flawlessly.
+    pub const CUTS: u16 = 3;
+
+    /// The gem cut from rough `m`, `cut` from 0 up to [`CUTS`].
+    pub const fn cut_of(m: MaterialId, cut: u16) -> MaterialId {
+        let cut = if cut < CUTS { cut } else { CUTS - 1 };
+        let mut i = 0;
+        while i < GEMS.len() {
+            if GEMS[i] == m {
+                return CUT_GEM + 1 + i as u16 * CUTS + cut;
+            }
+            i += 1;
+        }
+        CUT_GEM
+    }
+
+    /// The rough gem cut gem `m` was cut from, and how well.
+    pub fn cut_gem(m: MaterialId) -> Option<(MaterialId, u16)> {
+        let n = m.checked_sub(CUT_GEM + 1)?;
+        let gem = GEMS.get(usize::from(n / CUTS))?;
+        Some((*gem, n % CUTS))
+    }
+
+    pub fn is_rough_gem(m: MaterialId) -> bool {
+        GEMS.contains(&m)
+    }
+
     // Coins struck at the forge, one unit from one bar. The plain ids are
     // the classes that recipes, stock and filters use; struck coins carry
     // who struck them in the id, [`COIN_METALS`] ids for each stamp.
@@ -357,6 +392,8 @@ pub mod material {
             BEAST_BONE
         } else if block_stone(m).is_some() {
             BLOCK
+        } else if cut_gem(m).is_some() {
+            CUT_GEM
         } else if is_coins(m) {
             COPPER_COINS + (m - COPPER_COINS) % COIN_METALS.len() as u16
         } else {
@@ -376,8 +413,9 @@ pub mod material {
             || (want == class(have)
                 && matches!(
                     want,
-                    STONE | ORE | BLOCK | METAL | WOOD | PLANKS | BEAST_BONE
+                    STONE | ORE | BLOCK | METAL | WOOD | PLANKS | BEAST_BONE | CUT_GEM
                 ))
+            || (want == GEM && is_rough_gem(have))
             || (want == BASE_FOOD && is_base_food(have))
     }
 
@@ -686,6 +724,31 @@ mod tests {
         for other in 0..material::COPPER_COINS {
             assert!(!material::is_coins(other) && material::coin_metal(other).is_none());
         }
+    }
+
+    #[test]
+    fn a_cut_gem_keeps_its_gem_and_its_cut() {
+        use material::*;
+        let mut seen = vec![CUT_GEM, GEM];
+        for gem in GEMS {
+            assert_eq!(kind(gem), Kind::Gem);
+            assert!(matches(GEM, gem) && !matches(CUT_GEM, gem));
+            for cut in 0..CUTS {
+                let m = cut_of(gem, cut);
+                assert!(!seen.contains(&m), "{m} twice");
+                seen.push(m);
+                assert_eq!(cut_gem(m), Some((gem, cut)));
+                assert_eq!((class(m), kind(m)), (CUT_GEM, Kind::Goods));
+                assert!(matches(CUT_GEM, m) && !matches(GEM, m) && !matches(m, CUT_GEM));
+                assert!(!is_coins(m) && !is_bar(m) && block_stone(m).is_none());
+                assert!(wood_kind(m).is_none() && dug(m).is_none());
+            }
+        }
+        for m in (0..COPPER_COINS).filter(|m| !seen[2..].contains(m)) {
+            assert_eq!(cut_gem(m), None, "{m}");
+            assert!(seen.iter().all(|&s| block_of(m) != s), "{m}");
+        }
+        assert_eq!(cut_of(GOLD, 1), CUT_GEM);
     }
 
     #[test]

@@ -118,6 +118,7 @@ pub(crate) const LEDGER: &[(&str, Goods)] = &[
                     material::DIAMOND,
                 ],
             ),
+            ("Cut gems", &[material::CUT_GEM]),
             ("Silver", &[material::SILVER]),
             ("Gold", &[material::GOLD]),
             ("Syluvel", &[material::SYLUVEL]),

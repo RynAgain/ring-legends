@@ -42,6 +42,7 @@ pub(crate) fn piece_name(piece: Piece) -> &'static str {
         Piece::Furniture(Furniture::Workshop(WorkshopKind::Millstone)) => "millstone",
         Piece::Furniture(Furniture::Workshop(WorkshopKind::Saw)) => "saw",
         Piece::Furniture(Furniture::Workshop(WorkshopKind::TripHammer)) => "trip-hammer",
+        Piece::Furniture(Furniture::Workshop(WorkshopKind::Jeweler)) => "jeweler",
         Piece::Furniture(Furniture::Bellows) => "bellows",
         Piece::Furniture(Furniture::Belt(_)) => "belt",
         Piece::Furniture(Furniture::Chute) => "chute",

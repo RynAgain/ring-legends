@@ -18,6 +18,8 @@ const WELL_VALUE: u64 = 20;
 
 /// What coins are worth, in percent of the bar they are struck from.
 pub const COIN_PERCENT: u64 = 200;
+/// What a cut gem is worth, in percent of the rough one, by its cut.
+pub const CUT_PERCENT: [u64; m::CUTS as usize] = [150, 200, 300];
 
 /// What an item of a material and quality is worth.
 pub fn item_value(material: MaterialId, quality: Quality) -> u64 {
@@ -38,6 +40,9 @@ pub fn unit_value(material: MaterialId) -> u64 {
     };
     if let Some(metal) = m::coin_metal(material) {
         return unit_value(metal) * COIN_PERCENT / 100;
+    }
+    if let Some((rough, cut)) = m::cut_gem(material) {
+        return unit_value(rough) * CUT_PERCENT[usize::from(cut)] / 100;
     }
     match material {
         m::FOOD | m::DRINK | m::MEAT | m::CARCASS | m::SUNROOT | m::DIMCAP | m::BERRIES => 1,
@@ -104,8 +109,9 @@ impl World {
             let source = if self.in_vault(at) {
                 WealthSource::Vault
             } else {
-                // Coins of every stamp on one line.
-                WealthSource::Goods(if m::is_coins(p.material) {
+                // Coins of every stamp on one line, and every cut gem.
+                let one_line = m::is_coins(p.material) || m::cut_gem(p.material).is_some();
+                WealthSource::Goods(if one_line {
                     m::class(p.material)
                 } else {
                     p.material

@@ -112,8 +112,8 @@ pub struct CitizenLook {
     pub facing: Facing,
     pub looks: sim::Looks,
     pub kit: Kit,
-    /// Coins on the crate they carry.
-    pub coins: Option<MaterialId>,
+    /// Coins or gems heaped on the crate they carry.
+    pub heap: Option<MaterialId>,
     /// By [`sim::BodyPart`].
     pub hurts: [Hurt; 4],
     /// The bones they carry, drawn instead of a crate.
@@ -157,7 +157,7 @@ impl CitizenLook {
             facing: Facing::Front,
             looks: sim::Looks::default(),
             kit: Kit::default(),
-            coins: None,
+            heap: None,
             hurts: [Hurt::None; 4],
             bones: None,
             statue: None,
@@ -588,8 +588,25 @@ pub fn material_name(m: MaterialId) -> &'static str {
         material::HYDRA_BONE => "hydra bone",
         material::TITAN_BONE => "titan bone",
         material::BEAST_CARVING => "beast bone carving",
+        material::GEM => "rough gem",
+        material::CUT_GEM => "cut gem",
+        m if material::cut_gem(m).is_some() => cut_gem_name(m),
         _ => block_name(m),
     }
+}
+
+fn cut_gem_name(m: MaterialId) -> &'static str {
+    let Some((gem, cut)) = material::cut_gem(m) else {
+        return "cut gem";
+    };
+    let names = match gem {
+        material::AMETHYST => ["cut amethyst", "fine cut amethyst", "flawless amethyst"],
+        material::GARNET => ["cut garnet", "fine cut garnet", "flawless garnet"],
+        material::SAPPHIRE => ["cut sapphire", "fine cut sapphire", "flawless sapphire"],
+        material::RUBY => ["cut ruby", "fine cut ruby", "flawless ruby"],
+        _ => ["cut diamond", "fine cut diamond", "flawless diamond"],
+    };
+    names[usize::from(cut)]
 }
 
 fn plank_name(m: MaterialId) -> &'static str {

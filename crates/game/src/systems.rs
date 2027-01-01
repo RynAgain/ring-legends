@@ -225,15 +225,23 @@ pub(crate) fn citizen_look(
         folk,
         looks,
         kit: kit(citizen.arms.worn.iter().map(|w| (w.kind, w.material))),
-        coins: citizen
+        heap: citizen
             .haul
-            .filter(|h| h.carrying && material::is_coins(h.material))
-            .map(|h| material::class(h.material)),
+            .filter(|h| h.carrying)
+            .and_then(|h| heaped(h.material)),
         hurts: hurts(&citizen.body),
         bones: bones(citizen),
         statue: statue(world, citizen),
         ..CitizenLook::colony(world.stage_of(id), sex, outfit(looks.dress))
     }
+}
+
+/// Loads that show in a crate: coins by their metal, and gems.
+fn heaped(m: sim::MaterialId) -> Option<sim::MaterialId> {
+    if material::is_coins(m) {
+        return Some(material::class(m));
+    }
+    (material::is_rough_gem(m) || material::cut_gem(m).is_some()).then_some(m)
 }
 
 /// How a citizen looks, worked out afresh.
@@ -2855,15 +2863,12 @@ mod coin_tests {
             let load = c.haul.filter(|h| h.carrying).map(|h| h.material);
             let coins = load.filter(|&m| material::is_coins(m));
             let look = citizen_look_now(&sim.world, id, c);
-            assert_eq!(look.coins, coins.map(material::class));
-            let Some(metal) = look.coins else {
+            assert_eq!(look.heap, coins.map(material::class));
+            let Some(metal) = look.heap else {
                 continue;
             };
             metals.push(metal);
-            let plain = CitizenLook {
-                coins: None,
-                ..look
-            };
+            let plain = CitizenLook { heap: None, ..look };
             let art = Baked::new();
             let with = art.citizen_frames(look, Pose::Carry);
             let without = art.citizen_frames(plain, Pose::Carry);

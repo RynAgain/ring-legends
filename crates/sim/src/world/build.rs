@@ -214,6 +214,17 @@ impl Piece {
                 materials: &[material::WOOD],
                 amount: 4,
             }],
+            // A bench with a grinding wheel of stone.
+            Piece::Furniture(Furniture::Workshop(WorkshopKind::Jeweler)) => &[
+                Part {
+                    materials: &[material::WOOD],
+                    amount: 3,
+                },
+                Part {
+                    materials: ROUGH,
+                    amount: 1,
+                },
+            ],
             Piece::Furniture(Furniture::Bookcase) => &[Part {
                 materials: &[material::WOOD],
                 amount: 3,

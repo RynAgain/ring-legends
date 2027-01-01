@@ -327,7 +327,7 @@ mod power {
         codes.sort();
         codes.dedup();
         assert_eq!(codes.len(), n);
-        assert_eq!(WorkshopKind::ALL.len(), 16);
+        assert_eq!(WorkshopKind::ALL.len(), 17);
         let t = Tile::new(material::STONE, Shape::Floor);
         assert!(!t.blocked() && !t.lift());
         let b = t.with_blocked(true);

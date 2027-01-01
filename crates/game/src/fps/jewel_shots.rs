@@ -1,0 +1,173 @@
+//! Pictures of gems, jewellery and things set with gems beside ore, coins
+//! and magic rings, for looking at by hand: `cargo test -p game --bin
+//! ring-legends -- --ignored fps::jewel_shots`. Pictures go to `$JEWEL_OUT`.
+
+use super::shots::{Walk, shoot};
+use crate::view::View;
+use crate::{FLAT_DEPTH, SURFACE, Sim};
+use bevy::camera::RenderTarget;
+use bevy::prelude::*;
+use sim::{Area, Command, Furniture, MaterialId, Pos, Shape, Tile, WorkshopKind, World, material};
+
+const Z: i32 = SURFACE - 3;
+
+fn at(x: i32, y: i32) -> Pos {
+    Pos::new(x, y, Z)
+}
+
+fn add(world: &mut World, at: Pos, material: MaterialId, amount: u16) {
+    world.submit(Command::AddGoods {
+        at,
+        material,
+        amount,
+    });
+}
+
+/// A lit hall. A row for each gem: rough, a few, half a tile and a full
+/// one, then cut well the same way, then a full tile finely and one
+/// flawlessly cut, then ore, a metal and coins. Below, the jeweler's
+/// workshop, and people who carry gems to the stores on the right.
+pub(crate) fn hall() -> Sim {
+    let mut map = sim::Map::layered(4, 4, FLAT_DEPTH, SURFACE, &mut sim::Rng::new(3));
+    for p in Area::new(at(29, 9), at(51, 27)).positions() {
+        for p in [p, p.up()] {
+            let tile = map.get(p).expect("inside");
+            map.set(p, tile.with_revealed(true));
+        }
+    }
+    for p in Area::new(at(30, 10), at(50, 26)).positions() {
+        let floor = Tile::new(material::STONE, Shape::Floor).with_revealed(true);
+        map.set(p, floor);
+    }
+    let mut world = World::new(map);
+    world.set_people(sim::Register::every_folk_for_tests(7));
+    world.set_migration(false);
+    world.submit(Command::SpawnCitizen { at: at(38, 22) });
+    world.submit(Command::SetStockpile {
+        area: Area::new(at(49, 19), at(49, 25)),
+        on: true,
+    });
+    world.apply_pending();
+    for n in (5..).step_by(5) {
+        world.fill_for_tests(n);
+        if View::adults(&world).len() >= 6 {
+            break;
+        }
+    }
+    let loads = [
+        material::RUBY,
+        material::cut_of(material::RUBY, 1),
+        material::SAPPHIRE,
+        material::cut_of(material::SAPPHIRE, 1),
+        material::cut_of(material::DIAMOND, 1),
+    ];
+    for (i, m) in loads.into_iter().enumerate() {
+        add(&mut world, at(32, 20 + i as i32), m, 10);
+    }
+    let carrying = |w: &World| {
+        let hauls = w.citizens().iter().filter_map(|(_, c)| c.haul);
+        hauls.filter(|h| h.carrying).count()
+    };
+    for _ in 0..900 {
+        world.step();
+        if carrying(&world) >= 4 {
+            break;
+        }
+    }
+    println!("{} carry", carrying(&world));
+    let beside = [
+        material::COPPER_ORE,
+        material::IRON_ORE,
+        material::SILVER,
+        material::GOLD,
+        material::SYLUVEL,
+    ];
+    for (i, gem) in material::GEMS.into_iter().enumerate() {
+        let y = 11 + i as i32;
+        let cut = |n| material::cut_of(gem, n);
+        let coins = material::COPPER_COINS + i as u16 % 4;
+        for (x, m, n) in [
+            (32, gem, 5),
+            (33, gem, 20),
+            (34, gem, 40),
+            (36, cut(0), 5),
+            (37, cut(0), 20),
+            (38, cut(0), 40),
+            (39, cut(1), 40),
+            (40, cut(2), 40),
+            (42, beside[i], 40),
+            (43, coins, 40),
+        ] {
+            add(&mut world, at(x, y), m, n);
+        }
+    }
+    world.submit(Command::PlaceFurniture {
+        area: Area::single(at(37, 18)),
+        furniture: Furniture::Workshop(WorkshopKind::Jeweler),
+    });
+    world.apply_pending();
+    Sim::running(world)
+}
+
+#[test]
+#[ignore = "draws with the GPU to $JEWEL_OUT"]
+fn pictures_of_jewels() {
+    let dir = std::env::var("JEWEL_OUT").expect("JEWEL_OUT is a folder");
+    std::fs::create_dir_all(&dir).expect("a folder");
+    let mut walk = Walk::on(hall(), true);
+    let world = walk.app.world_mut();
+    let mut camera = world.query_filtered::<Entity, With<crate::shell_spawn::MainCamera>>();
+    walk.app.update();
+    let camera = camera.single(walk.app.world()).expect("one camera");
+    walk.app
+        .world_mut()
+        .entity_mut(camera)
+        .insert(RenderTarget::Image(walk.target.clone().into()))
+        .get_mut::<Projection>()
+        .expect("a projection")
+        .set_changed();
+    for (name, iso, p, zoom) in [
+        ("flat-normal", false, at(39, 16), 1.0),
+        ("flat-near", false, at(37, 13), 0.35),
+        ("flat-shop", false, at(37, 18), 0.25),
+        ("flat-carried", false, at(35, 22), 0.35),
+        ("iso-normal", true, at(39, 16), 1.0),
+        ("iso-near", true, at(37, 13), 0.5),
+        ("iso-shop", true, at(37, 18), 0.25),
+        ("iso-carried", true, at(35, 22), 0.35),
+    ] {
+        let mut view = walk.app.world_mut().resource_mut::<View>();
+        (view.z, view.iso) = (Z, iso);
+        for _ in 0..3 {
+            walk.app.update();
+        }
+        let mut view = walk.app.world_mut().resource_mut::<View>();
+        view.look_at = Some(p);
+        view.zoom_request = Some(zoom);
+        for _ in 0..20 {
+            walk.app.update();
+        }
+        let target = walk.target.clone();
+        shoot(&mut walk.app, target, &format!("{dir}/{name}.png"));
+    }
+    walk.app.world_mut().resource_mut::<View>().iso = false;
+    let world = &walk.sim().world;
+    let eyes = world.citizens().iter();
+    let eyes = eyes.filter(|(_, c)| c.haul.is_none_or(|h| !h.carrying));
+    let eyes = eyes.map(|(id, _)| id).next().expect("free hands");
+    let hauler = world.citizens().iter();
+    let hauler = hauler.filter(|(_, c)| c.haul.is_some_and(|h| h.carrying));
+    let hauler = hauler.map(|(_, c)| c.pos).next().expect("a load");
+    walk.enter_as(eyes);
+    let spot = |p: Pos| (p.x as f32 + 0.5, p.y as f32 + 0.5);
+    for (name, from, to, pitch) in [
+        ("fp-all", at(38, 17), (38.0, 12.5), -0.5),
+        ("fp-ruby", at(37, 15), (37.5, 14.2), -0.8),
+        ("fp-side", at(41, 13), (38.0, 13.4), -0.5),
+        ("fp-shop", at(37, 20), (37.5, 18.5), -0.5),
+        ("fp-carried", hauler.offset(1, 2, 0), spot(hauler), -0.25),
+    ] {
+        let to = Vec2::new(to.0, to.1);
+        walk.picture(from, to, pitch, &format!("{dir}/{name}.png"));
+    }
+}

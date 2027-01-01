@@ -425,6 +425,7 @@ fn every_furniture_code_is_unique() {
         WorkshopKind::Millstone,
         WorkshopKind::Saw,
         WorkshopKind::TripHammer,
+        WorkshopKind::Jeweler,
     ] {
         all.push(Furniture::Workshop(kind));
     }

@@ -565,6 +565,8 @@ const PLANK: Shape = ["kkkkkk", "kllllk", "kkkkkk", "kmmmmk", "kddddk", "kkkkkk"
 const SACK: Shape = [".kmmk.", "..kk..", ".kllk.", "kllmmk", "kmmmdk", ".kkkk."];
 const DROP: Shape = ["..kk..", "..kk..", ".kllk.", "kllmmk", "kmmmdk", ".kkkk."];
 const COIN: Shape = [".kkkk.", "kllllk", "klkkmk", "klkkmk", "kmmmdk", ".kkkk."];
+const ROUGH: Shape = ["..kk..", ".klmk.", "klmdmk", "kdmlmk", "kkdmdk", "..kkk."];
+const BRILLIANT: Shape = [".kkkk.", "kllmmk", "kmlmdk", ".kmdk.", "..kk..", "......"];
 const SHEET: Shape = ["kkkkk.", "kllllk", "kmmmmk", "kmmmmk", "kddddk", ".kkkkk"];
 const BONE: Shape = [".kk...", "kllk..", "kkllkk", "..kmmk", "..kmdk", "...kk."];
 const FIGURE: Shape = [".kk...", "kllk.k", "klmkkm", "kllmmk", ".kmmdk", "kkkkkk"];
@@ -573,6 +575,8 @@ const FIGURE: Shape = [".kk...", "kllk.k", "klmkkm", "kllmmk", ".kmmdk", "kkkkkk
 fn goods_shape(material: MaterialId) -> &'static Shape {
     match material {
         m if material::is_coins(m) => &COIN,
+        m if material::is_rough_gem(m) || m == material::GEM => &ROUGH,
+        m if material::class(m) == material::CUT_GEM => &BRILLIANT,
         m if material::is_bar(m) => &INGOT,
         m if material::class(m) == material::WOOD => &LOG,
         m if material::class(m) == material::PLANKS => &PLANK,

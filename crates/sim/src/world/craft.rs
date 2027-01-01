@@ -53,6 +53,8 @@ pub enum WorkshopKind {
     /// Powered forge, a little rougher than hand work. See
     /// [`super::mills`].
     TripHammer,
+    /// Cuts gems. See [`super::jewels`].
+    Jeweler,
 }
 
 /// What an order makes.
@@ -218,7 +220,10 @@ impl Recipe {
         self.parts().any(|(i, _)| {
             i == m
                 || i == material::METAL && material::is_bar(m)
-                || (i == material::WOOD || i == material::PLANKS) && material::matches(i, m)
+                || matches!(
+                    i,
+                    material::WOOD | material::PLANKS | material::GEM | material::CUT_GEM
+                ) && material::matches(i, m)
         }) || self.mixed() && material::is_base_food(m)
     }
 
@@ -507,6 +512,14 @@ const SCRIPTORIUM: &[Recipe] = &[
     Recipe::bulk(material::WOOD, 2, 60, material::INK, 2),
     Recipe::bulk(material::LEATHER, 1, 60, material::BINDING, 2),
 ];
+/// Saves keep a recipe's place in this list: new ones go last.
+const JEWELER: &[Recipe] = &[Recipe::bulk(
+    material::GEM,
+    1,
+    super::jewels::CUT_TICKS,
+    material::CUT_GEM,
+    1,
+)];
 const QUERN: &[Recipe] = &[
     Recipe::bulk(material::SUNROOT, 2, 120, material::FLOUR, 1),
     Recipe::bulk(material::GOLDGRAIN, 2, 120, material::FLOUR, 2),
@@ -571,7 +584,7 @@ impl WorkshopKind {
             .unwrap_or(index)
     }
 
-    pub const ALL: [WorkshopKind; 16] = [
+    pub const ALL: [WorkshopKind; 17] = [
         WorkshopKind::Stonecutter,
         WorkshopKind::Smelter,
         WorkshopKind::Carpenter,
@@ -588,6 +601,7 @@ impl WorkshopKind {
         WorkshopKind::Millstone,
         WorkshopKind::Saw,
         WorkshopKind::TripHammer,
+        WorkshopKind::Jeweler,
     ];
 
     /// The labor working here needs and trains: smithing at the metal
@@ -620,6 +634,7 @@ impl WorkshopKind {
             WorkshopKind::Millstone => MILLSTONE,
             WorkshopKind::Saw => SAW,
             WorkshopKind::TripHammer => FORGE,
+            WorkshopKind::Jeweler => JEWELER,
         }
     }
 
@@ -630,7 +645,8 @@ impl WorkshopKind {
             | WorkshopKind::Smokehouse
             | WorkshopKind::Mechanic
             | WorkshopKind::Tannery
-            | WorkshopKind::Scriptorium => (1, 0),
+            | WorkshopKind::Scriptorium
+            | WorkshopKind::Jeweler => (1, 0),
             WorkshopKind::Quern
             | WorkshopKind::Millstone
             | WorkshopKind::Saw
@@ -771,6 +787,7 @@ pub fn takes_kinds(input: MaterialId) -> bool {
             | material::WOOD
             | material::PLANKS
             | material::BEAST_BONE
+            | material::GEM
     )
 }
 
@@ -911,10 +928,12 @@ impl Workshop {
     }
 
     /// Whether the ingredient is switched off. Metal switched off is every
-    /// metal; wood and planks switched off are every kind.
+    /// metal; wood, planks and gems switched off are every kind.
     pub(super) fn refuses(&self, m: MaterialId) -> bool {
         let class = if material::is_bar(m) {
             material::METAL
+        } else if material::is_rough_gem(m) {
+            material::GEM
         } else if material::wood_kind(m).is_some() {
             material::class(m)
         } else {
@@ -2830,6 +2849,7 @@ impl World {
                     (material::STONE, material::BLOCK) => material::block_of(stuff),
                     (material::ORE, material::METAL) => material::bar_of(stuff),
                     (material::WOOD, material::PLANKS) => material::planks_of(stuff),
+                    (material::GEM, material::CUT_GEM) => self.cut_gem(shop, stuff, level),
                     _ if material::is_coins(material) => self.strike(material),
                     _ => material,
                 };
