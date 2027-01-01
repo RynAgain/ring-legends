@@ -21,6 +21,7 @@ pub use creature_frames::{
     CreaturePose, animal_strip, monster_strip, raider_start, raider_strip, raider_strip_len,
 };
 pub use frames::{Pose, citizen_frames, citizen_strip};
+pub(crate) use pixel::{trunk_half, trunk_side};
 /// Side of a great beast's drawing.
 pub const BEAST_SIDE: usize = pixel::BIG;
 pub use pixel::{BED_GHOST, MonsterLook, dig_color, piece_color, zone_color};
@@ -271,6 +272,8 @@ pub struct PlantLook {
     pub season: sim::Season,
     /// A fruit tree marked for felling.
     pub marked: bool,
+    /// Which of its looks a fruit tree has, see [`tree_form`]; 0 otherwise.
+    pub form: u8,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -281,6 +284,23 @@ pub struct TreeLook {
     pub marked: bool,
     /// A giant mushroom of a cavern, not a tree of the surface.
     pub cave: bool,
+    /// Which of its kind's looks the tree has, see [`tree_form`].
+    pub form: u8,
+}
+
+/// Looks each kind of tree has.
+pub const TREE_FORMS: u8 = 8;
+
+/// Mixed into a column to pick its tree's look.
+const FORM_SALT: u64 = 0x1d8e_4e27_c47d_124f;
+
+/// The look of the tree on the column of `p`: the same on every level and
+/// for as long as it stands, and never that of a tree on a tile beside it,
+/// cornerwise too, since the parity of the column is half of it.
+pub fn tree_form(p: Pos) -> u8 {
+    let column = u64::from(p.x as u32) << 32 | u64::from(p.y as u32);
+    let draw = sim::Rng::mixed(FORM_SALT ^ column).range_i32(0, 2);
+    (p.x & 1 | (p.y & 1) << 1 | draw << 2) as u8
 }
 
 impl TreeLook {
@@ -294,6 +314,7 @@ impl TreeLook {
             marked,
             cave: world.cavern_of(p).is_some(),
             wood,
+            form: tree_form(p),
         }
     }
 
@@ -958,6 +979,41 @@ mod tests {
     }
 
     #[test]
+    fn trees_side_by_side_never_share_a_form_and_every_form_turns_up() {
+        let mut seen = std::collections::BTreeSet::new();
+        for y in 0..32 {
+            for x in 0..32 {
+                let p = Pos::new(x, y, 5);
+                let form = tree_form(p);
+                assert!(form < TREE_FORMS);
+                assert_eq!(form, tree_form(p.offset(0, 0, 3)));
+                seen.insert(form);
+                for (dx, dy) in [(1, 0), (0, 1), (1, 1), (1, -1)] {
+                    assert_ne!(form, tree_form(p.offset(dx, dy, 0)), "{p:?}");
+                }
+            }
+        }
+        assert_eq!(seen.len(), usize::from(TREE_FORMS));
+    }
+
+    #[test]
+    fn all_the_levels_of_one_tree_share_its_form() {
+        let mut w = sim::World::new(Map::layered(1, 1, 1, 5, &mut Rng::new(3)));
+        let bases = [Pos::new(2, 2, 5), Pos::new(3, 2, 5), Pos::new(2, 3, 5)];
+        for at in bases {
+            w.submit(sim::Command::PlantTree { at, grown: true });
+        }
+        w.apply_pending();
+        let parts: Vec<_> = w.tree_parts().collect();
+        assert_eq!(parts.len(), bases.len() * usize::from(sim::TREE_HEIGHT));
+        for (p, part, marked) in parts {
+            let look = TreeLook::of(&w, p, part, marked);
+            assert_eq!(look.form, tree_form(Pos::new(p.x, p.y, 5)), "{p:?}");
+            assert_eq!(look, TreeLook::of(&w, p, part, marked));
+        }
+    }
+
+    #[test]
     fn shoreline_changes_invalidate_the_water_chunk_across_a_boundary() {
         let open = Tile::new(material::AIR, Shape::Open).with_revealed(true);
         let bank = Tile::new(material::SOIL, Shape::Floor);
@@ -1002,6 +1058,7 @@ mod tests {
                         marked,
                         cave,
                         wood,
+                        form: 0,
                     },
                 )
             });

@@ -3,7 +3,7 @@
 
 use super::atlas::{Atlas, Over, Tex, uv};
 use super::scene::{Cell, Grid, Kind, LEVEL};
-use crate::render::Decor;
+use crate::render::{Decor, TreeLook, trunk_half};
 use bevy::math::Vec3;
 use sim::{CHUNK, Furniture, MaterialId, MechKind, Pos, TreePart, material};
 
@@ -219,6 +219,36 @@ impl Builder<'_> {
                     ([x + lx, y + low, z + lz], [0.0, 1.0], 1.0),
                 ];
                 self.quad(layer, tex, face, tint);
+            }
+        }
+    }
+
+    /// One level of a tree: a trunk in its bark, as thick as the tree is,
+    /// or a picture of its boughs, leaning with the rest of the tree.
+    fn tree(&mut self, p: Pos, tree: TreeLook) {
+        let (half, lean) = trunk_of(tree.form);
+        let from = self.out.layers.each_ref().map(|l| l.positions.len());
+        match tree.part {
+            TreePart::Base | TreePart::Trunk => {
+                // One texture for a kind's whole trunk, but for the moss
+                // on the lowest level.
+                let bark = Tex::Bark(tree);
+                self.boxed(p, 0.5 - half, LEVEL, bark, bark);
+            }
+            TreePart::Crown => self.crossed(p, 2.2, -0.35, 1.85, Tex::Tree(tree)),
+            TreePart::Branch => self.crossed(p, 1.4, 0.0, LEVEL, Tex::Tree(tree)),
+            _ => return self.crossed(p, 1.0, 0.0, 1.1, Tex::Tree(tree)),
+        }
+        // Levels of the same tree under this one.
+        let below = (1..i32::from(sim::TREE_HEIGHT))
+            .take_while(|&k| self.grid.cell(p.offset(0, 0, -k)).things.tree.is_some())
+            .count();
+        let foot = (p.z - below as i32) as f32 * LEVEL;
+        for (layer, from) in self.out.layers.iter_mut().zip(from) {
+            for v in &mut layer.positions[from..] {
+                let up = (v[1] - foot).max(0.0);
+                v[0] += lean[0] * up;
+                v[2] += lean[1] * up;
             }
         }
     }
@@ -461,14 +491,7 @@ impl Builder<'_> {
             }
         }
         if let Some(tree) = things.tree {
-            let wood = Tex::Wall(material::WOOD, 0);
-            let trunk = |b: &mut Self| b.boxed(p, 0.36, LEVEL, wood, wood);
-            match tree.part {
-                TreePart::Base | TreePart::Trunk => trunk(self),
-                TreePart::Crown => self.crossed(p, 2.2, -0.35, 1.85, Tex::Tree(tree)),
-                TreePart::Branch => self.crossed(p, 1.4, 0.0, LEVEL, Tex::Tree(tree)),
-                _ => self.crossed(p, 1.0, 0.0, 1.1, Tex::Tree(tree)),
-            }
+            self.tree(p, tree);
         }
         if let Some(plant) = things.plant {
             self.crossed(p, 0.7, 0.0, 0.7, Tex::Plant(plant));
@@ -480,6 +503,26 @@ impl Builder<'_> {
             self.card(p, 0.6, Tex::Item(item));
         }
     }
+}
+
+/// Half the width of a trunk of form `n`, and how far it leans east and
+/// south for each unit of height: never out of its tile at a tree's full
+/// height.
+fn trunk_of(n: u8) -> (f32, [f32; 2]) {
+    const LEAN: [[f32; 2]; 8] = [
+        [0.0, 0.0],
+        [0.035, 0.02],
+        [-0.03, 0.01],
+        [0.01, -0.035],
+        [-0.04, -0.02],
+        [0.045, -0.01],
+        [-0.015, 0.03],
+        [-0.01, -0.025],
+    ];
+    (
+        trunk_half(n) as f32 * 0.04,
+        LEAN[usize::from(n) % LEAN.len()],
+    )
 }
 
 /// How far in from the tile's edge and how high a piece of furniture is.
@@ -570,4 +613,43 @@ pub fn build(grid: &Grid, atlas: &mut Atlas, (cx, cy, cz): (i32, i32, i32)) -> C
         }
     }
     b.out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::{TREE_FORMS, trunk_side};
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn a_trunk_of_any_form_stays_inside_its_tile_to_the_top() {
+        let tallest = f32::from(sim::TREE_HEIGHT) * LEVEL;
+        let mut widths = BTreeSet::new();
+        for form in 0..TREE_FORMS {
+            let (half, lean) = trunk_of(form);
+            widths.insert((half * 100.0) as i32);
+            for slope in lean {
+                assert!(half + slope.abs() * tallest < 0.5, "form {form}");
+            }
+        }
+        assert!(widths.len() > 1);
+    }
+
+    #[test]
+    fn each_form_has_its_own_bark() {
+        let bark = |form| {
+            let look = TreeLook {
+                part: TreePart::Trunk,
+                wood: material::WOOD,
+                marked: false,
+                cave: false,
+                form,
+            };
+            (0..32 * 32)
+                .map(|i| trunk_side(look, i % 32, i / 32))
+                .collect::<Vec<_>>()
+        };
+        let seen: BTreeSet<_> = (0..TREE_FORMS).map(bark).collect();
+        assert_eq!(seen.len(), usize::from(TREE_FORMS));
+    }
 }

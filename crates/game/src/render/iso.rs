@@ -5,9 +5,8 @@
 //! or billboard, so the renderer draws each as a sprite sorted by depth
 //! and the creatures walk between them.
 
-use super::pixel::noise;
-use super::wood;
-use super::{Art, CHUNK, Decor, Rgb};
+use super::pixel::{shade_leaf, tree_pixel};
+use super::{Art, CHUNK, Decor, Rgb, TREE_FORMS};
 use sim::{Map, MaterialId, Pos, Shape, material};
 
 /// Diamond width and height of one tile, and pixels one level rises.
@@ -642,82 +641,27 @@ fn clear_marks(art: &mut [Rgb]) {
 }
 
 /// One level of a tree seen from the side, `px` by `px` pixels with
-/// transparent corners: a trunk, a leafy crown or both, so a tree several
-/// levels tall reads as a trunk with a crown on top and not as a post.
+/// transparent corners: the fort view's picture of the part, which is the
+/// tree's own shape, red all over when marked.
 pub fn tree_sprite(look: super::TreeLook, px: i32) -> Vec<u8> {
-    use sim::TreePart::*;
-    let (trunk, leaf, leaf_lit): (Rgb, Rgb, Rgb) = if look.cave {
-        ([205, 195, 175], [140, 70, 150], [180, 110, 190])
-    } else if let Some((lit, _)) = wood::leaves(look.wood) {
-        ([105, 74, 46], scale(lit, 100), scale(lit, 130))
-    } else {
-        ([105, 74, 46], [56, 118, 50], [86, 150, 66])
+    let plain = super::TreeLook {
+        marked: false,
+        ..look
     };
-    // A surface kind shows its own bark, and pine, willow and birch their
-    // own shapes.
-    let kind = if look.cave { material::WOOD } else { look.wood };
-    let n = px as f32;
     let mut out = vec![0u8; (px * px * 4) as usize];
-    let (cx, mut cy, mut rx, mut ry) = (n / 2.0, n * 0.42, n * 0.5, n * 0.4);
-    let (mut half, mut stem) = (n * 0.12, 0.55);
-    let mut leaves = true;
-    match look.part {
-        Sapling => (cy, rx, ry, half, stem) = (n * 0.62, n * 0.2, n * 0.16, n * 0.03, 0.4),
-        Whole => (cy, rx, ry, stem) = (n * 0.42, n * 0.38, n * 0.3, 0.6),
-        Base | Trunk => (leaves, half, stem) = (false, n * 0.12, 1.0),
-        Branch => (cy, rx, ry, half, stem) = (n * 0.3, n * 0.3, n * 0.14, n * 0.1, 1.0),
-        Crown => {}
-    }
     for y in 0..px {
         for x in 0..px {
-            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-            let low = 1.0 - fy / n;
-            let mut c = None;
-            if low <= stem && (fx - cx).abs() <= half {
-                let shade = if fx < cx { 100 } else { 72 };
-                let bark = wood::bark(kind, x * 32 / px, y * 32 / px);
-                c = Some(scale(bark.unwrap_or(trunk), shade));
-            }
-            let (dx, dy) = ((fx - cx) / rx, (fy - cy) / ry);
-            // How far down the crown, 0 at its tip and 1 at its foot.
-            let down = (dy + 1.0) / 2.0;
             let (tx, ty) = (x * 32 / px, y * 32 / px);
-            let inside = match kind {
-                material::PINE if look.part != Sapling => {
-                    let tier = (down * 3.0).fract();
-                    (0.0..=1.0).contains(&down) && dx.abs() <= down * 0.6 + tier * 0.4
-                }
-                material::WILLOW if look.part != Sapling => {
-                    let strand = tx % 4 < 2 && dx.abs() <= 0.95 && dy > 0.0 && dy < 1.9;
-                    dx * dx + dy * dy <= 1.0 || strand
-                }
-                material::BIRCH => {
-                    dx * dx * 1.5 + dy * dy <= 1.0 && !noise(tx / 3, ty / 3, 21).is_multiple_of(5)
-                }
-                material::OAK if look.part != Sapling => [
-                    (-0.5, 0.25, 0.55),
-                    (0.5, 0.25, 0.55),
-                    (-0.38, -0.45, 0.55),
-                    (0.38, -0.45, 0.55),
-                    (0.0, 0.1, 0.75),
-                ]
-                .iter()
-                .any(|&(ox, oy, r): &(f32, f32, f32)| {
-                    (dx - ox).powi(2) + (dy - oy).powi(2) <= r * r
-                }),
-                _ => dx * dx + dy * dy <= 1.0,
+            let Some(c) = tree_pixel(plain, tx, ty) else {
+                continue;
             };
-            if leaves && inside {
-                let lit = dy < -0.2 || dx < -0.3;
-                c = Some(if lit { leaf_lit } else { leaf });
-            }
-            if let Some(mut c) = c {
-                if look.marked {
-                    c = [255, 80, 80];
-                }
-                let o = ((y * px + x) * 4) as usize;
-                out[o..o + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
-            }
+            let c = if look.marked {
+                [255, 80, 80]
+            } else {
+                shade_leaf(c, look.wood, look.form, tx, ty)
+            };
+            let o = ((y * px + x) * 4) as usize;
+            out[o..o + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
         }
     }
     out
@@ -776,7 +720,7 @@ const TREE_KINDS: [MaterialId; 6] = [
 ];
 const CAVE_KIND: usize = 5;
 
-/// Parts, then kinds, then marked and not.
+/// Parts, then kinds, then marked and not: one row of [`tree_atlas`] a form.
 const TREE_LOOKS: usize = 6 * TREE_KINDS.len() * 2;
 
 /// Where the sprite of `look` is in [`tree_atlas`]: left, top, width,
@@ -799,22 +743,29 @@ pub fn tree_rect(look: super::TreeLook, px: i32) -> (u32, u32, u32, u32) {
     };
     let slot = (part * TREE_KINDS.len() + kind) * 2 + usize::from(look.marked);
     let left = slot as i32 * (px + 2 * GUTTER) + GUTTER;
-    (left as u32, GUTTER as u32, px as u32, px as u32)
+    let top = i32::from(look.form) * (px + 2 * GUTTER) + GUTTER;
+    (left as u32, top as u32, px as u32, px as u32)
 }
 
-/// Every tree sprite in one row, so all the parts above the cut share one
-/// small image: its width, height and pixels.
+/// Every tree sprite in one small image, so all the parts above the cut
+/// share it: its width, height and pixels.
 pub fn tree_atlas(px: i32) -> (u32, u32, Vec<u8>) {
     use sim::TreePart::*;
-    let (w, h) = (TREE_LOOKS as i32 * (px + 2 * GUTTER), px + 2 * GUTTER);
+    let side = px + 2 * GUTTER;
+    let (w, h) = (TREE_LOOKS as i32 * side, i32::from(TREE_FORMS) * side);
     let mut rgba = vec![0u8; (w * h) as usize * 4];
-    for part in [Sapling, Whole, Base, Trunk, Branch, Crown] {
+    let parts = [Sapling, Whole, Base, Trunk, Branch, Crown];
+    for (part, form) in parts
+        .into_iter()
+        .flat_map(|p| (0..TREE_FORMS).map(move |f| (p, f)))
+    {
         for (kind, marked) in (0..TREE_KINDS.len()).flat_map(|k| [(k, false), (k, true)]) {
             let look = super::TreeLook {
                 part,
                 marked,
                 cave: kind == CAVE_KIND,
                 wood: TREE_KINDS[kind],
+                form,
             };
             let (l, t, ..) = tree_rect(look, px);
             let art = tree_sprite(look, px);
@@ -1010,6 +961,7 @@ mod tests {
             marked,
             cave,
             wood,
+            form: 0,
         }
     }
 
@@ -1563,6 +1515,7 @@ mod dump {
                             ripe: plant.ripe,
                             season: world.season(),
                             marked: world.orchard().contains_key(&p),
+                            form: crate::render::tree_form(p),
                         };
                         (p, look)
                     }),
@@ -1787,6 +1740,7 @@ mod dump {
                     ripe: false,
                     season: sim::Season::Summer,
                     marked: false,
+                    form: 0,
                 };
                 level[at(0)].plant = Some(look);
                 level[at(2)].plant = Some(look);
@@ -1796,6 +1750,7 @@ mod dump {
                     wood: m,
                     marked: false,
                     cave: m == material::FUNGUS_WOOD,
+                    form: 0,
                 };
                 level[at(0)].tree = Some(look(TreePart::Whole));
                 level[at(2)].tree = Some(look(TreePart::Base));

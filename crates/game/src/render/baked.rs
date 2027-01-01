@@ -33,8 +33,6 @@ const AREA: usize = (PX * PX) as usize;
 /// Ground sheets repeat every this many tiles.
 const SHEET_TILES: i32 = 16;
 const SHEET: i32 = SHEET_TILES * PX;
-/// Tree crowns come in this many shadings.
-const TREE_SEEDS: u32 = 6;
 
 /// A seamless sheet of ground, `SHEET` pixels square.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -60,7 +58,7 @@ enum Layer {
     Zone(ZoneKind),
     Plot(PlotLook),
     Plant(PlantLook),
-    Tree(TreeLook, u32),
+    Tree(TreeLook),
     Piece(Furniture, MaterialId),
     Cart,
     Site(Piece),
@@ -260,7 +258,6 @@ impl Art for Baked {
         if is_roof(map, tile, p) {
             apply(out, &self.layer(Layer::Roof));
         }
-        let seed = noise(p.x, p.y, p.z ^ 0x7ee) % TREE_SEEDS;
         let layers = [
             decor.ghost.map(Layer::Ghost),
             decor.stockpile.then_some(Layer::Stockpile),
@@ -273,7 +270,7 @@ impl Art for Baked {
             decor.zone.map(Layer::Zone),
             decor.plot.map(Layer::Plot),
             decor.plant.map(Layer::Plant),
-            decor.tree.map(|t| Layer::Tree(t, seed)),
+            decor.tree.map(Layer::Tree),
             decor.piece.map(|f| Layer::Piece(f, decor.made)),
             decor.cart.then_some(Layer::Cart),
             decor.site.map(Layer::Site),
@@ -407,10 +404,10 @@ fn bake_layer(layer: Layer) -> Overlay {
         Layer::Zone(kind) => overlay(|_, _| Some((zone_color(kind), 64))),
         Layer::Plot(look) => overlay(|dx, dy| plot_pixel(look, dx, dy).map(|c| (c, 255))),
         Layer::Plant(look) => overlay(|dx, dy| plant_pixel(look, dx, dy).map(|c| (c, 255))),
-        Layer::Tree(look, seed) => overlay(|dx, dy| {
+        Layer::Tree(look) => overlay(|dx, dy| {
             tree_pixel(look, dx, dy)
-                .map(|c| (shade_leaf(c, look.wood, seed, dx, dy), 255))
-                .or((look.shades() && tree_shadow(dx, dy)).then_some(([0; 3], 82)))
+                .map(|c| (shade_leaf(c, look.wood, look.form, dx, dy), 255))
+                .or((look.shades() && tree_shadow(look.form, dx, dy)).then_some(([0; 3], 82)))
         }),
         Layer::Piece(piece, made) => overlay(|dx, dy| {
             piece_pixel(piece, dx, dy).map(|c| (wood::furnish(c, made, dx, dy), 255))
@@ -443,6 +440,7 @@ fn bake_layer(layer: Layer) -> Overlay {
                 marked: false,
                 cave,
                 wood: material::WOOD,
+                form: 0,
             };
             let solid = |x: i32, y: i32| tree_pixel(look, x, y).is_some();
             let rim = solid(dx, dy)

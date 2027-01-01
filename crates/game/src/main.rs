@@ -6062,6 +6062,7 @@ mod tests {
                     marked: true,
                     cave: false,
                     wood: sim::material::WOOD,
+                    form: 0,
                 },
                 32,
             );

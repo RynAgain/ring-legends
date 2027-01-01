@@ -33,6 +33,10 @@ const BENCH_TOP: Rgb = [140, 104, 66];
 const LEAVES: Rgb = [52, 118, 58];
 const LEAVES_DARK: Rgb = [34, 84, 40];
 const TRUNK: Rgb = [96, 66, 40];
+/// Grain, knots and limbs.
+const TRUNK_DEEP: Rgb = scaled(TRUNK, 72);
+/// Moss on the foot of a trunk.
+const MOSS: Rgb = [84, 118, 52];
 const FELL_MARK: Rgb = [236, 176, 48];
 pub(super) use super::item_art::item_pixel;
 
@@ -955,294 +959,568 @@ pub(super) fn fell_corner(marked: bool, px: i32, py: i32) -> Option<Rgb> {
     (marked && edge(px) && edge(py)).then_some(FELL_MARK)
 }
 
+const fn scaled(c: Rgb, percent: u32) -> Rgb {
+    [
+        (c[0] as u32 * percent / 100) as u8,
+        (c[1] as u32 * percent / 100) as u8,
+        (c[2] as u32 * percent / 100) as u8,
+    ]
+}
+
+/// What sets one tree of a kind apart from another, one entry a look (see
+/// [`super::tree_form`]). Lengths are pixels of a tile.
+pub(super) struct Form {
+    /// Which of the kind's four crown outlines.
+    shape: u8,
+    /// Crown size against the full one.
+    size: f32,
+    /// How far the crown leans off its stem, east when positive.
+    lean: i32,
+    /// Half the width of the trunk.
+    pub half: i32,
+    /// How light the leaves are, and how warm.
+    tone: (f32, f32),
+    /// How light the bark is.
+    bark: f32,
+}
+
+#[rustfmt::skip]
+pub(super) const FORMS: [Form; super::TREE_FORMS as usize] = [
+    Form { shape: 0, size: 1.00, lean: 0, half: 4, tone: (1.00, 1.00), bark: 1.00 },
+    Form { shape: 1, size: 0.94, lean: 2, half: 3, tone: (1.16, 1.14), bark: 1.18 },
+    Form { shape: 2, size: 1.00, lean: -2, half: 5, tone: (0.82, 0.86), bark: 0.82 },
+    Form { shape: 3, size: 0.86, lean: 1, half: 4, tone: (1.06, 0.88), bark: 0.94 },
+    Form { shape: 1, size: 1.03, lean: -3, half: 5, tone: (0.90, 1.18), bark: 0.88 },
+    Form { shape: 2, size: 0.80, lean: 3, half: 3, tone: (1.24, 1.02), bark: 1.10 },
+    Form { shape: 3, size: 1.02, lean: -1, half: 4, tone: (0.94, 1.00), bark: 1.06 },
+    Form { shape: 0, size: 0.84, lean: -2, half: 3, tone: (1.10, 1.28), bark: 0.90 },
+];
+
+pub(super) fn form(n: u8) -> &'static Form {
+    &FORMS[usize::from(n) % FORMS.len()]
+}
+
 /// A sapling is a small tuft. A grown tree is a column of parts, one a
 /// level: the base with flared roots, bare trunk, trunk with branches, and
-/// a round crown on a trunk stub; one with no room above is a single round
-/// crown over a trunk. Trees marked for felling get notched corners.
+/// a crown on a trunk stub; one with no room above is a single crown over a
+/// trunk. The tree's form says how each of them is shaped. Trees marked for
+/// felling get notched corners.
 pub(super) fn tree_pixel(look: TreeLook, px: i32, py: i32) -> Option<Rgb> {
     if let Some(mark) = fell_corner(look.marked, px, py) {
         return Some(mark);
     }
     if look.cave {
-        return mushroom_pixel(look.part, px, py);
+        return mushroom_pixel(look, px, py);
     }
-    let c = match (look.wood, look.part) {
-        (_, TreePart::Sapling) => sapling_pixel(px, py),
-        (material::PINE, TreePart::Whole) => pine_pixel(px, py, 26),
-        (material::PINE, TreePart::Crown) => pine_pixel(px, py, 31),
-        (material::WILLOW, TreePart::Whole) => willow_pixel(px, py, whole_pixel(px, py)),
-        (material::WILLOW, TreePart::Crown) => willow_pixel(px, py, crown_pixel(px, py)),
-        (material::BIRCH, TreePart::Whole) => airy_pixel(px, py, whole_pixel(px, py)),
-        (material::BIRCH, TreePart::Crown) => airy_pixel(px, py, crown_pixel(px, py)),
-        (material::OAK, TreePart::Whole) => lobed_pixel(px, py, 0, whole_pixel(px, py)),
-        (material::OAK, TreePart::Crown) => lobed_pixel(px, py, -3, crown_pixel(px, py)),
-        (_, TreePart::Whole) => whole_pixel(px, py),
-        (_, TreePart::Base) => base_pixel(px, py),
-        (_, TreePart::Trunk) => trunk_pixel(px, py),
-        (_, TreePart::Branch) => branch_pixel(px, py),
-        (_, TreePart::Crown) => crown_pixel(px, py),
+    let f = form(look.form);
+    let c = match look.part {
+        TreePart::Sapling => sapling_pixel(look, px, py),
+        TreePart::Whole => crown_part(look, 3, 26, px, py),
+        TreePart::Base => base_pixel(look.form, px, py),
+        TreePart::Trunk => trunk_pixel(look.form, f.half, px, py),
+        TreePart::Branch => branch_pixel(look.form, px, py),
+        TreePart::Crown => crown_part(look, 0, 22, px, py),
     }?;
     if c == LEAVES || c == LEAVES_DARK {
         return Some(c);
     }
-    // Everything else is wood: lit on the left, shaded out on the roots.
-    let light = match px {
-        12 | 13 => 1.18,
-        ..12 | 20.. => 0.78,
-        _ => 1.0,
+    // Everything else is wood.
+    let (x, off) = (px - stem_lean(look, py), f.half);
+    // Lit on the left, shaded out on the roots and limbs.
+    let light = if x < 16 - off || x >= 16 + off {
+        0.78
+    } else if x < 18 - off {
+        1.18
+    } else {
+        1.0
     };
-    Some(wood::bark(look.wood, px, py).map_or(c, |bark| scale(bark, light)))
+    // Dark grain and knots show through the kind's own bark.
+    let grain = if c == TRUNK_DEEP { 0.6 } else { 1.0 };
+    Some(
+        wood::bark(look.wood, x + shift(look.form), py + shift(look.form))
+            .map_or(c, |bark| scale(bark, light * f.bark * grain)),
+    )
 }
 
-/// A pointed crown in three tiers, its foot on row `foot`.
-fn pine_pixel(px: i32, py: i32, foot: i32) -> Option<Rgb> {
-    let across = (px * 2 - (PX - 1)).abs();
-    if (1..foot - 1).contains(&py) {
-        let tier = (py - 1) % 9;
-        let half = 4 + (py - 1) * 2 / 3 + tier * 2;
-        if across <= half {
-            let rim = across > half - 4 || tier == 0;
-            return Some(if rim { LEAVES_DARK } else { LEAVES });
+/// Half the width of the trunk of a tree of form `n`, in pixels of a tile.
+pub(crate) fn trunk_half(n: u8) -> i32 {
+    form(n).half
+}
+
+/// Where a look starts in the bark's pattern.
+fn shift(n: u8) -> i32 {
+    i32::from(n) * 7
+}
+
+/// How far the stub under a crown has bent toward the crown at row `py`.
+fn stem_lean(look: TreeLook, py: i32) -> i32 {
+    let bent = matches!(look.part, TreePart::Crown | TreePart::Whole);
+    if bent {
+        form(look.form).lean * (31 - py).clamp(0, 8) / 8
+    } else {
+        0
+    }
+}
+
+/// A crown, `down` rows lower than the top of the tile, over a stub of
+/// trunk from row `stub`.
+fn crown_part(look: TreeLook, down: i32, stub: i32, px: i32, py: i32) -> Option<Rgb> {
+    let f = form(look.form);
+    crown_leaf(look.wood, look.form, px, py - down).or_else(|| {
+        let (x, half) = (px - stem_lean(look, py), f.half - 1);
+        (py >= stub - 4 && (16 - half..16 + half).contains(&x)).then_some(if py % 7 == 2 {
+            TRUNK_DEEP
+        } else {
+            TRUNK
+        })
+    })
+}
+
+/// The leaf at a pixel of a crown of `wood`: its outline is the kind's,
+/// one of four, sized and leaned as the form says.
+fn crown_leaf(wood: MaterialId, n: u8, px: i32, py: i32) -> Option<Rgb> {
+    let f = form(n);
+    // Back to where the pixel lies on the full, upright crown, which
+    // shrinks toward its foot and faces the other way in half the looks.
+    let mut x = (px as f32 + 0.5 - 16.0 - f.lean as f32) / f.size;
+    if n >= super::TREE_FORMS / 2 {
+        x = -x;
+    }
+    let x = x + 16.0;
+    let y = 24.0 + (py as f32 + 0.5 - 24.0) / f.size;
+    match wood {
+        material::PINE => pine_leaf(f.shape, x, y),
+        material::WILLOW => willow_leaf(f.shape, x, y),
+        material::OAK => clumps(&OAK_CROWNS[usize::from(f.shape)], x, y, 0.22),
+        material::BIRCH => {
+            // A ragged edge and dark flecks, with no holes through it.
+            let grain = noise((x as i32) / 2, (y as i32) / 2, 21 + i32::from(n));
+            clumps(&BIRCH_CROWNS[usize::from(f.shape)], x, y, 0.28)
+                .filter(|&c| c != LEAVES_DARK || !grain.is_multiple_of(3))
+                .map(|c| if grain % 7 == 1 { LEAVES_DARK } else { c })
         }
-    }
-    ((14..=17).contains(&px) && py >= foot - 1).then_some(TRUNK)
-}
-
-/// A round crown that trails long strands below it.
-fn willow_pixel(px: i32, py: i32, round: Option<Rgb>) -> Option<Rgb> {
-    let trail = (2..30).contains(&px) && px % 4 < 2 && (13..28 + px % 3).contains(&py);
-    match round {
-        Some(c) if c == LEAVES || c == LEAVES_DARK => Some(if trail { LEAVES_DARK } else { c }),
-        _ if trail => Some(LEAVES),
-        other => other,
+        _ => clumps(&ROUND_CROWNS[usize::from(f.shape)], x, y, 0.2),
     }
 }
 
-/// A broad crown of round clumps of leaves, `up` rows off the middle.
-fn lobed_pixel(px: i32, py: i32, up: i32, round: Option<Rgb>) -> Option<Rgb> {
-    let clumps = [(8, 17, 7), (23, 17, 7), (10, 9, 7), (21, 9, 7), (16, 16, 9)];
-    // How deep the pixel lies in the clump it is furthest inside.
-    let depth = clumps
+/// Clumps of leaves as centre and radii.
+type Clumps = [(f32, f32, f32, f32); 6];
+
+const NONE: (f32, f32, f32, f32) = (0.0, 0.0, 0.0, 0.0);
+
+/// A ball, a tall pear shape, a flat spread and a lumpy one.
+#[rustfmt::skip]
+const ROUND_CROWNS: [Clumps; 4] = [
+    [(16.0, 13.0, 13.0, 12.5), NONE, NONE, NONE, NONE, NONE],
+    [(16.0, 8.0, 8.0, 8.0), (16.0, 17.0, 11.0, 8.5), NONE, NONE, NONE, NONE],
+    [(16.0, 16.0, 15.0, 8.0), (13.0, 11.0, 9.0, 7.0), NONE, NONE, NONE, NONE],
+    [(11.0, 14.0, 9.0, 9.0), (21.0, 9.0, 8.0, 8.0), (20.0, 18.0, 9.0, 7.0), NONE, NONE, NONE],
+];
+
+/// Broad, tall, spreading and lopsided, all of round clumps.
+#[rustfmt::skip]
+const OAK_CROWNS: [Clumps; 4] = [
+    [(8.0, 17.0, 7.0, 7.0), (23.0, 17.0, 7.0, 7.0), (10.0, 9.0, 7.0, 7.0),
+     (21.0, 9.0, 7.0, 7.0), (16.0, 16.0, 9.0, 9.0), NONE],
+    [(16.0, 6.0, 6.5, 6.0), (11.0, 12.0, 6.5, 6.5), (21.0, 12.0, 6.5, 6.5),
+     (12.0, 19.0, 7.0, 6.5), (21.0, 19.0, 7.0, 6.5), NONE],
+    [(6.5, 17.0, 6.5, 6.0), (25.5, 16.0, 6.5, 6.0), (11.0, 11.0, 7.0, 6.0),
+     (21.0, 12.0, 8.0, 6.5), (16.0, 18.0, 8.0, 6.0), NONE],
+    [(9.0, 11.0, 8.0, 8.0), (18.0, 7.0, 6.0, 6.0), (24.0, 15.0, 7.0, 6.0),
+     (12.0, 20.0, 6.0, 5.0), (20.0, 20.0, 6.0, 5.0), (16.0, 14.0, 7.0, 7.0)],
+];
+
+/// Loose and narrow: an oval, three puffs, two heads and a spire with
+/// side sprays.
+#[rustfmt::skip]
+const BIRCH_CROWNS: [Clumps; 4] = [
+    [(16.0, 13.0, 10.0, 12.5), NONE, NONE, NONE, NONE, NONE],
+    [(16.0, 7.0, 7.0, 6.5), (11.0, 15.0, 8.0, 6.0), (21.0, 19.0, 7.0, 6.0), NONE, NONE, NONE],
+    [(11.0, 14.0, 7.0, 10.0), (21.0, 10.0, 7.0, 9.0), NONE, NONE, NONE, NONE],
+    [(16.0, 10.0, 7.0, 10.0), (10.0, 17.0, 6.0, 5.0), (22.0, 15.0, 6.0, 5.0),
+     (16.0, 20.0, 5.0, 4.0), NONE, NONE],
+];
+
+/// Leaves where any of `crown` covers, darker toward the edge of the clump
+/// the pixel lies deepest in.
+fn clumps(crown: &Clumps, x: f32, y: f32, rim: f32) -> Option<Rgb> {
+    let depth = crown
         .iter()
-        .map(|&(x, y, r)| r * r - (px - x).pow(2) - (py - y - up).pow(2))
-        .max()
-        .unwrap_or(-1);
-    if depth >= 0 {
-        return Some(if depth < 13 { LEAVES_DARK } else { LEAVES });
-    }
-    round.filter(|&c| c != LEAVES && c != LEAVES_DARK)
+        .filter(|c| c.2 > 0.0)
+        .map(|&(cx, cy, rx, ry)| 1.0 - ((x - cx) / rx).powi(2) - ((y - cy) / ry).powi(2))
+        .fold(-1.0, f32::max);
+    (depth >= 0.0).then_some(if depth < rim { LEAVES_DARK } else { LEAVES })
 }
 
-/// A crown with gaps in it that show the white trunk behind.
-fn airy_pixel(px: i32, py: i32, round: Option<Rgb>) -> Option<Rgb> {
-    let gap = noise(px / 3, py / 3, 21).is_multiple_of(5);
-    match round {
-        Some(c) if (c == LEAVES || c == LEAVES_DARK) && gap => {
-            ((14..=17).contains(&px) && py >= 9).then_some(TRUNK)
-        }
-        other => other,
+/// Tiers of boughs: three, many narrow, two broad, or ragged and thin.
+fn pine_leaf(shape: u8, x: f32, y: f32) -> Option<Rgb> {
+    // Top row, rows a tier, half width at the top, widening a row and a
+    // tier.
+    let (top, tier, head, slope, tooth) = [
+        (1.0, 9.0, 2.0, 0.34, 1.0),
+        (0.0, 6.0, 1.0, 0.30, 0.9),
+        (3.0, 11.0, 2.5, 0.52, 0.7),
+        (1.0, 7.0, 0.5, 0.20, 1.5),
+    ][usize::from(shape)];
+    if !(top..28.0).contains(&y) {
+        return None;
+    }
+    let step = (y - top) % tier;
+    let half = head + (y - top) * slope + step * tooth;
+    let across = (x - 16.0).abs();
+    let rim = across > half - 2.0 || step < 1.0;
+    (across <= half).then_some(if rim { LEAVES_DARK } else { LEAVES })
+}
+
+/// A dome that trails long strands below it.
+fn willow_leaf(shape: u8, x: f32, y: f32) -> Option<Rgb> {
+    let dome: Clumps = [
+        [(16.0, 12.0, 13.0, 11.0), NONE, NONE, NONE, NONE, NONE],
+        [(16.0, 12.0, 9.5, 11.5), NONE, NONE, NONE, NONE, NONE],
+        [
+            (16.0, 13.0, 15.0, 7.5),
+            (16.0, 9.0, 8.0, 6.0),
+            NONE,
+            NONE,
+            NONE,
+            NONE,
+        ],
+        [
+            (11.0, 11.0, 9.0, 9.0),
+            (21.0, 15.0, 9.0, 8.0),
+            NONE,
+            NONE,
+            NONE,
+            NONE,
+        ],
+    ][usize::from(shape)];
+    // Strands apart by `gap` and hanging down to about row `end`.
+    let (gap, end, reach) = [
+        (4, 28.0, 14.0),
+        (3, 30.0, 10.0),
+        (5, 26.0, 15.0),
+        (4, 29.0, 13.0),
+    ][usize::from(shape)];
+    let column = x.floor() as i32;
+    let end = end + column.rem_euclid(3) as f32;
+    let trail = (x - 16.0).abs() <= reach && column.rem_euclid(gap) < 2 && (13.0..end).contains(&y);
+    match clumps(&dome, x, y, 0.2) {
+        Some(c) => Some(if trail { LEAVES_DARK } else { c }),
+        None => trail.then_some(LEAVES),
     }
 }
 
 const STEM: Rgb = [208, 198, 170];
-const CAP: Rgb = [112, 84, 170];
-const CAP_DARK: Rgb = [72, 52, 122];
 const SPORE: Rgb = [196, 176, 236];
+/// The caps of the cavern mushrooms, and their undersides.
+const CAPS: [(Rgb, Rgb); 4] = [
+    ([112, 84, 170], [72, 52, 122]),
+    ([76, 104, 172], [48, 68, 120]),
+    ([150, 74, 138], [104, 46, 96]),
+    ([66, 132, 138], [40, 90, 100]),
+];
 
 /// A giant mushroom of a cavern, one level a part: a pale stem on a swollen
-/// foot, a stem with a collar, and a cap with spots over a short stem; one
-/// with no room above is a small cap on a stem.
-fn mushroom_pixel(part: TreePart, px: i32, py: i32) -> Option<Rgb> {
-    match part {
+/// foot, a stem with a collar, and a spotted cap over a short stem; one with
+/// no room above is a small cap on a stem.
+fn mushroom_pixel(look: TreeLook, px: i32, py: i32) -> Option<Rgb> {
+    let f = form(look.form);
+    let (cap, under) = CAPS[usize::from(f.shape)];
+    let stem = |on: bool| stem_pixel(look.form, px - stem_lean(look, py), py, on);
+    let half = f.half;
+    match look.part {
         TreePart::Sapling => {
-            let (dx, dy) = ((px - 15) * 2 + 1, (py - 21) * 2);
-            if dy <= 0 && dx * dx * 36 + dy * dy * 100 <= 100 * 36 {
-                Some(CAP)
+            let r = 5 + half;
+            let (dx, dy) = ((px - 15) * 2 + 1 - f.lean, (py - 21) * 2);
+            if dy <= 0 && dx * dx * 36 + dy * dy * r * r <= r * r * 36 {
+                Some(cap)
             } else {
                 ((15..=16).contains(&px) && (21..=26).contains(&py)).then_some(STEM)
             }
         }
-        TreePart::Whole => cap_over_stem(px, py, 20, 14).or_else(|| stem_pixel(px, py, py >= 21)),
+        TreePart::Whole => cap_over_stem(look.form, px, py, 20, (10.0 + 5.0 * f.size) as i32)
+            .or_else(|| stem(py >= 21)),
         TreePart::Base => {
-            let foot = match py {
+            let flare = match py {
                 ..=24 => 0,
                 25..=27 => 1,
                 28..=29 => 2,
                 _ => 3,
             };
-            let wide = (STEM_WIDTH.start() - foot..=STEM_WIDTH.end() + foot).contains(&px);
-            wide.then(|| {
-                if STEM_WIDTH.contains(&px) {
-                    stem_pixel(px, py, true).expect("in the stem")
-                } else {
-                    scale(STEM, 0.6)
-                }
-            })
-        }
-        TreePart::Trunk => stem_pixel(px, py, true),
-        TreePart::Branch => {
-            // A collar of shelf fungus around the stem.
-            let shelf = (10..=21).contains(&px) && (11..=14).contains(&py);
-            if shelf {
-                Some(if py == 14 { CAP_DARK } else { CAP })
+            if (16 - half - flare..16 + half + flare).contains(&px) {
+                stem(true).or(Some(scale(STEM, 0.6)))
             } else {
-                stem_pixel(px, py, true)
+                // Young ones at the foot of some.
+                let (x, y) = if f.lean > 0 {
+                    (px - 6, py - 27)
+                } else {
+                    (px - 25, py - 26)
+                };
+                if f.shape % 2 == 1 && y <= 0 && x * x + y * y * 2 <= 12 {
+                    Some(cap)
+                } else {
+                    (f.shape % 2 == 1 && (0..=1).contains(&x) && (1..=4).contains(&y))
+                        .then_some(STEM)
+                }
             }
         }
-        TreePart::Crown => cap_over_stem(px, py, 27, 31).or_else(|| stem_pixel(px, py, py >= 28)),
+        TreePart::Trunk => stem(true),
+        TreePart::Branch => {
+            // Shelves of fungus around the stem, or off one side of it.
+            let (left, right, row) =
+                [(6, 5, 11), (8, 2, 7), (2, 7, 16), (5, 4, 20)][usize::from(f.shape)];
+            let shelf =
+                (16 - half - left..16 + half + right).contains(&px) && (row..row + 4).contains(&py);
+            if shelf {
+                Some(if py == row + 3 { under } else { cap })
+            } else {
+                stem(true)
+            }
+        }
+        TreePart::Crown => cap_over_stem(look.form, px, py, 27, (22.0 + 9.0 * f.size) as i32)
+            .or_else(|| stem(py >= 28)),
     }
 }
 
-const STEM_WIDTH: std::ops::RangeInclusive<i32> = 13..=18;
-
-fn stem_pixel(px: i32, py: i32, on: bool) -> Option<Rgb> {
-    (on && STEM_WIDTH.contains(&px)).then(|| match px {
-        13 | 14 => scale(STEM, 1.1),
-        17 | 18 => scale(STEM, 0.78),
-        _ if py % 7 == 3 => scale(STEM, 0.9),
-        _ => STEM,
+fn stem_pixel(n: u8, px: i32, py: i32, on: bool) -> Option<Rgb> {
+    let half = form(n).half;
+    let x = px - (16 - half);
+    (on && (0..half * 2).contains(&x)).then(|| {
+        if x < 2 {
+            scale(STEM, 1.1)
+        } else if x >= half * 2 - 2 {
+            scale(STEM, 0.78)
+        } else if (py + shift(n)) % 7 == 3 {
+            scale(STEM, 0.9)
+        } else {
+            STEM
+        }
     })
 }
 
-/// A domed cap whose underside lies at row `rim`, `half` wide at most
-/// (tiles are 32 wide, so 31 fills the tile), with spots on top.
-fn cap_over_stem(px: i32, py: i32, rim: i32, half: i32) -> Option<Rgb> {
-    let height = rim - 3;
-    let (dx, dy) = (px * 2 - (PX - 1), (rim - py) * 2);
+/// A spotted cap whose underside lies at row `rim`, `half` wide at most
+/// (tiles are 32 wide, so 31 fills the tile): a dome, a tall bell, a flat
+/// plate or a blunt cone by the form.
+fn cap_over_stem(n: u8, px: i32, py: i32, rim: i32, half: i32) -> Option<Rgb> {
+    let f = form(n);
+    let (cap, under) = CAPS[usize::from(f.shape)];
+    let (high, power) = [(1.0, 2.0), (1.1, 2.6), (0.55, 2.0), (1.05, 1.4)][usize::from(f.shape)];
+    let height = (rim - 3) as f32 * high;
+    let (dx, dy) = (px * 2 - (PX - 1) - f.lean * 2, (rim - py) * 2);
     if dy < 0 {
         return None;
     }
     if dy <= 3 {
-        return (dx.abs() <= half).then_some(CAP_DARK);
+        return (dx.abs() <= half).then_some(under);
     }
-    let (a, b) = (half, height * 2);
-    if dx * dx * b * b + dy * dy * a * a > a * a * b * b {
+    let d = (dx.abs() as f32 / half as f32).powf(power) + (dy as f32 / (height * 2.0)).powf(power);
+    if d > 1.0 {
         return None;
     }
-    let edge = dx * dx * b * b + dy * dy * a * a > a * a * b * b * 82 / 100;
-    Some(if edge {
-        CAP_DARK
-    } else if (px * 7 + py * 13) % 11 == 0 {
+    Some(if d > 0.8 {
+        under
+    } else if (px * 7 + py * 13 + shift(n)) % (9 + i32::from(n % 3) * 3) == 0 {
         SPORE
     } else {
-        CAP
+        cap
     })
 }
 
-fn sapling_pixel(px: i32, py: i32) -> Option<Rgb> {
-    let (dx, dy) = (px * 2 - (PX - 1), py * 2 - (PX - 1));
-    if dx * dx + dy * dy <= 10 * 10 {
+/// A tuft on a short stem: round, pointed for a pine, and in some looks
+/// with a second, lower tuft.
+fn sapling_pixel(look: TreeLook, px: i32, py: i32) -> Option<Rgb> {
+    let f = form(look.form);
+    let r = 3.0 + 4.0 * f.size * f.size;
+    let (x, y) = (px as f32 - 15.5 - f.lean as f32 * 0.5, py as f32 - 16.0);
+    let tuft = match (look.wood, f.shape) {
+        (material::PINE, _) => (-r - 2.0..=r).contains(&y) && x.abs() <= (y + r + 2.0) * 0.45,
+        (_, 1) => (x / (r * 0.7)).powi(2) + (y / (r * 1.2)).powi(2) <= 1.0,
+        (_, 2) => {
+            x * x + (y + 1.0) * (y + 1.0) <= r * r * 0.7
+                || (x + 4.0).powi(2) + (y - 4.0).powi(2) <= 9.0
+        }
+        (_, 3) => (x / (r * 1.25)).powi(2) + (y / (r * 0.75)).powi(2) <= 1.0,
+        _ => x * x + y * y <= r * r,
+    };
+    if tuft {
         Some(LEAVES)
     } else {
-        ((15..=16).contains(&px) && (21..=25).contains(&py)).then_some(TRUNK)
-    }
-}
-
-fn whole_pixel(px: i32, py: i32) -> Option<Rgb> {
-    let (dx, dy) = (px * 2 - (PX - 1), py * 2 - (PX - 1));
-    let d2 = dx * dx + dy * dy;
-    if d2 <= 26 * 26 {
-        Some(if d2 > 22 * 22 { LEAVES_DARK } else { LEAVES })
-    } else {
-        ((14..=17).contains(&px) && py >= 26).then_some(TRUNK)
+        ((15..=16).contains(&px) && (17..=25).contains(&py)).then_some(TRUNK)
     }
 }
 
 /// Bark with a lit left edge and dark grain, the same on every trunk level
 /// so the column reads as one tree.
-fn bark(px: i32, py: i32) -> Rgb {
-    if px == 12 || px == 13 {
+fn bark(n: u8, half: i32, px: i32, py: i32) -> Rgb {
+    if px < 18 - half {
         scale(TRUNK, 1.25)
-    } else if (px + py / 6) % 3 == 0 {
-        scale(TRUNK, 0.72)
+    } else if (px + py / 6 + i32::from(n)) % 3 == 0 {
+        TRUNK_DEEP
     } else {
         TRUNK
     }
 }
 
-const TRUNK_WIDTH: std::ops::RangeInclusive<i32> = 12..=19;
-
-fn trunk_pixel(px: i32, py: i32) -> Option<Rgb> {
-    TRUNK_WIDTH.contains(&px).then(|| {
-        // A knot now and then.
-        if (px, py % 16) == (16, 5) || (px, py % 16) == (14, 12) {
-            scale(TRUNK, 0.5)
+/// A trunk `half` wide either side, with the form's knots.
+fn trunk_pixel(n: u8, half: i32, px: i32, py: i32) -> Option<Rgb> {
+    (16 - half..16 + half).contains(&px).then(|| {
+        let row = (py + shift(n)) % 16;
+        if (px, row) == (16, 5) || (px, row) == (15, 12) || (px, row) == (14, 12) {
+            TRUNK_DEEP
         } else {
-            bark(px, py)
+            bark(n, half, px, py)
         }
     })
 }
 
-/// The foot of a trunk on the ground: roots flare out over the bottom rows.
-fn base_pixel(px: i32, py: i32) -> Option<Rgb> {
-    let flare = match py {
-        ..=22 => 0,
-        23..=26 => 1,
-        27..=29 => 2,
-        _ => 3,
-    };
-    let root = (TRUNK_WIDTH.start() - flare..=TRUNK_WIDTH.end() + flare).contains(&px);
-    if !root {
-        return None;
-    }
-    Some(if flare > 0 && !TRUNK_WIDTH.contains(&px) {
-        scale(TRUNK, 0.6)
-    } else {
-        bark(px, py)
-    })
-}
-
-/// A trunk with a limb out to each side, rising, and leaves on the tips.
-fn branch_pixel(px: i32, py: i32) -> Option<Rgb> {
-    let side = if px < PX / 2 { px } else { PX - 1 - px };
-    let tip = (side * 2 - 9, py * 2 - 22);
-    let d2 = tip.0 * tip.0 + tip.1 * tip.1;
-    if d2 <= 9 * 9 {
-        return Some(if d2 > 6 * 6 { LEAVES_DARK } else { LEAVES });
-    }
-    let limb = (3..=11).contains(&side) && (py - (20 - (11 - side))).abs() <= 1;
-    if limb {
-        return Some(scale(TRUNK, 0.85));
-    }
-    trunk_pixel(px, py)
-}
-
-/// A round crown of leaves with the trunk stub under it.
-fn crown_pixel(px: i32, py: i32) -> Option<Rgb> {
-    let (dx, dy) = (px * 2 - (PX - 1), py * 2 - 25);
-    let d2 = dx * dx + dy * dy;
-    if d2 <= 26 * 26 {
-        Some(if d2 > 22 * 22 { LEAVES_DARK } else { LEAVES })
-    } else if py >= 22 {
-        trunk_pixel(px, py)
+/// The foot of a trunk on the ground: roots flare out over the bottom rows,
+/// and some trees have a sprig, a hollow or moss.
+fn base_pixel(n: u8, px: i32, py: i32) -> Option<Rgb> {
+    let f = form(n);
+    let half = f.half;
+    // Roots grip wider in some looks and start higher in others.
+    let spread = 1 + i32::from(n % 3);
+    let start = 22 + i32::from(f.shape);
+    let flare = ((py - start + 3) / 3).clamp(0, 3) * spread;
+    let sprig = if n % 2 == 1 {
+        // A low twig with a few leaves.
+        let side = if f.lean > 0 { -1 } else { 1 };
+        let row = 9 + i32::from(f.shape) * 3;
+        let out = (px - 16) * side;
+        let tip = (out - half - 6, py - row + 3);
+        if tip.0 * tip.0 + tip.1 * tip.1 <= 10 {
+            Some(LEAVES)
+        } else {
+            ((half - 1..half + 6).contains(&out) && (py - (row - (out - half) / 2)).abs() <= 1)
+                .then_some(TRUNK)
+        }
     } else {
         None
+    };
+    if !(16 - half - flare..16 + half + flare).contains(&px) {
+        return sprig;
+    }
+    if f.shape == 2 && (px - 16).pow(2) * 3 + (py - 17).pow(2) <= 14 {
+        return Some(TRUNK_DEEP);
+    }
+    if f.shape == 1 && py > 22 && noise(px, py, i32::from(n)).is_multiple_of(3) {
+        return Some(MOSS);
+    }
+    let outside = !(16 - half..16 + half).contains(&px);
+    trunk_pixel(n, half, px, py).or_else(|| outside.then_some(TRUNK_DEEP))
+}
+
+/// A trunk with a limb to each side, rising, and leaves on the tips: how
+/// high and how far each goes is the form's.
+fn branch_pixel(n: u8, px: i32, py: i32) -> Option<Rgb> {
+    let f = form(n);
+    // Rows where the limbs leave the trunk and how far they reach, west
+    // and east.
+    let (mut west, mut east) = [
+        ((20, 11), (20, 11)),
+        ((24, 12), (13, 8)),
+        ((16, 7), (23, 12)),
+        ((13, 10), (19, 9)),
+    ][usize::from(f.shape)];
+    if n >= super::TREE_FORMS / 2 {
+        std::mem::swap(&mut west, &mut east);
+    }
+    let left = px < 16;
+    let (row, reach) = if left { west } else { east };
+    let out = if left { 15 - px } else { px - 16 };
+    let along = out - f.half + 1;
+    let tip = (out - f.half - reach + 2, py - row + reach * 2 / 3 + 1);
+    let r = 3.0 + f.size * 2.0;
+    let d2 = (tip.0 * tip.0 + tip.1 * tip.1) as f32;
+    if d2 <= r * r {
+        return Some(if d2 > (r - 2.0) * (r - 2.0) {
+            LEAVES_DARK
+        } else {
+            LEAVES
+        });
+    }
+    if (0..reach).contains(&along) && (py - (row - along * 2 / 3)).abs() <= 1 {
+        return Some(TRUNK_DEEP);
+    }
+    trunk_pixel(n, f.half, px, py)
+}
+
+/// What a trunk's side shows in first person, which is a third as wide as
+/// it is tall on screen, so the bark's pattern is spread out across it.
+pub(crate) fn trunk_side(look: TreeLook, x: i32, y: i32) -> Rgb {
+    let f = form(look.form);
+    // A mark painted round the trunk.
+    if look.marked && (11..15).contains(&y) {
+        return FELL_MARK;
+    }
+    let (column, row) = (x, y);
+    let (x, y) = (x / 3 + shift(look.form), y + shift(look.form));
+    if look.cave {
+        let c = if y % 9 == 3 { 0.86 } else { 1.0 };
+        return scale(STEM, c * if x % 5 == 0 { 0.92 } else { 1.0 });
+    }
+    let plain = if (x + y / 6) % 3 == 0 {
+        TRUNK_DEEP
+    } else {
+        TRUNK
+    };
+    // Its own bark, drawn softer since it fills the screen close by, but
+    // for a birch's dashes; paler or ruddier as the form says.
+    let c = wood::bark(look.wood, x, y).map_or(plain, |c| {
+        let soft = if look.wood == material::BIRCH {
+            c
+        } else {
+            wood::bark(look.wood, 1, 2).map_or(c, |base| mix(base, c, 0.55))
+        };
+        scale(soft, f.bark)
+    });
+    let warm = 1.0 + (f.tone.1 - 1.0) * 0.6;
+    let c = [scale([c[0]; 3], warm)[0], c[1], c[2]];
+    // Moss climbing some trunks from the ground, and a knot on others.
+    let (kx, ky) = (x % 13 - 6, (y + i32::from(look.form) * 5) % 31 - 15);
+    // Ragged at its top, thickest at the ground.
+    let reach = PX - 5 - (noise(column / 2, 0, 5) % 12) as i32;
+    let moss = look.part == TreePart::Base && f.shape == 1 && row >= reach;
+    if moss && noise(column, row / 2, 9) % 6 < (row - reach) as u32 + 2 {
+        MOSS
+    } else if f.shape >= 2 && kx == 0 && ky * ky <= 4 {
+        scale(c, 0.72)
+    } else {
+        c
     }
 }
 
-/// The ground a grown tree's crown shades, offset down and to the right.
-pub(super) fn tree_shadow(px: i32, py: i32) -> bool {
-    let (dx, dy) = (px * 2 - (PX + 5), py * 2 - (PX + 5));
-    dx * dx + dy * dy <= 26 * 26
+/// The ground a grown tree's crown shades, offset down and to the right,
+/// sized as the crown.
+pub(super) fn tree_shadow(n: u8, px: i32, py: i32) -> bool {
+    let f = form(n);
+    let (dx, dy) = (px * 2 - (PX + 5) - f.lean * 2, py * 2 - (PX + 5));
+    let r = (26.0 * f.size) as i32;
+    dx * dx + dy * dy <= r * r
 }
 
-/// Lights a crown from the top left and clumps its leaves, varied per tree.
-pub(super) fn shade_leaf(c: Rgb, kind: MaterialId, seed: u32, px: i32, py: i32) -> Rgb {
+/// Lights a crown from the top left and clumps its leaves, in the tone of
+/// the tree's form.
+pub(super) fn shade_leaf(c: Rgb, kind: MaterialId, n: u8, px: i32, py: i32) -> Rgb {
     if c != LEAVES && c != LEAVES_DARK {
         return c;
     }
     let hue = match wood::leaves(kind) {
-        Some((lit, _)) => scale(lit, [1.0, 1.08, 0.92][(seed % 3) as usize]),
-        None => [[52, 118, 58], [62, 126, 50], [44, 108, 66]][(seed % 3) as usize],
+        Some((lit, _)) => lit,
+        None => [52, 118, 58],
     };
+    let (light, warm) = form(n).tone;
+    let hue = scale(hue, light);
+    let hue = [scale([hue[0]; 3], warm)[0], hue[1], hue[2]];
     let base = if c == LEAVES_DARK {
         scale(hue, 0.62)
     } else {
         hue
     };
     let light = 1.18 - (px + py) as f32 / (2 * PX) as f32 * 0.42;
-    let clump = noise(px / 4 + seed as i32, py / 4, 9) % 4;
-    let glint = noise(px + seed as i32, py, 13).is_multiple_of(17) && c == LEAVES;
+    let seed = i32::from(n);
+    let clump = noise(px / 4 + seed, py / 4, 9) % 4;
+    let glint = noise(px + seed, py, 13).is_multiple_of(17) && c == LEAVES;
     let c = scale(base, light * (0.88 + clump as f32 * 0.07));
     if glint { scale(c, 1.25) } else { c }
 }
@@ -2752,6 +3030,7 @@ mod tests {
             wood: material::WOOD,
             marked: false,
             cave: false,
+            form: 0,
         }
     }
 
@@ -2781,6 +3060,7 @@ mod tests {
             wood: material::WOOD,
             marked: true,
             cave: false,
+            form: 0,
         };
         assert!(tree_pixel(look(TreePart::Whole), 8, 14).is_some());
         assert_eq!(tree_pixel(sapling, 8, 14), None);
@@ -2852,6 +3132,35 @@ mod tests {
         }
         let crown = all[5].iter().flatten().count();
         assert!(crown > 4 * all[0].iter().flatten().count());
+    }
+
+    #[test]
+    fn each_form_of_a_tree_or_mushroom_draws_its_own_crown() {
+        for base in [look(TreePart::Crown), cave_look(TreePart::Crown)] {
+            let seen: std::collections::BTreeSet<_> = (0..super::super::TREE_FORMS)
+                .map(|form| {
+                    let tree = TreeLook { form, ..base };
+                    (0..PX * PX)
+                        .map(|i| tree_pixel(tree, i % PX, i / PX))
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            assert_eq!(seen.len(), usize::from(super::super::TREE_FORMS));
+        }
+    }
+
+    #[test]
+    fn every_form_of_a_marked_tree_has_the_felling_corners() {
+        for form in 0..super::super::TREE_FORMS {
+            for part in TreePart::ALL {
+                let tree = TreeLook {
+                    marked: true,
+                    form,
+                    ..look(part)
+                };
+                assert_eq!(tree_pixel(tree, 0, 0), Some(FELL_MARK), "{form} {part:?}");
+            }
+        }
     }
 
     #[test]

@@ -2,7 +2,7 @@
 //! art as the fort view.
 
 use crate::render::{
-    Art, Decor, Goods, ItemLook, Mark, MechLook, PlantLook, PlotLook, Rgb, TreeLook,
+    Art, Decor, Goods, ItemLook, Mark, MechLook, PlantLook, PlotLook, Rgb, TreeLook, trunk_side,
 };
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{Image, ImageSampler};
@@ -33,6 +33,8 @@ pub enum Tex {
     /// Laid thinly over what is there.
     Over(Over),
     Tree(TreeLook),
+    /// The side of a tree's trunk.
+    Bark(TreeLook),
     Plant(PlantLook),
     Goods(Goods),
     Item(ItemLook),
@@ -267,6 +269,11 @@ fn paint(art: &dyn Art, tex: Tex) -> Vec<[u8; 4]> {
                     ..none
                 },
             },
+        ),
+        Tex::Bark(tree) => opaque(
+            (0..PX * PX)
+                .map(|i| trunk_side(tree, (i % PX) as i32, (i / PX) as i32))
+                .collect(),
         ),
         Tex::Tree(tree) => with(Decor {
             tree: Some(tree),

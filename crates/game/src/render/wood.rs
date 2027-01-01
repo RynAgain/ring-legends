@@ -256,12 +256,17 @@ mod tests {
             material::PINE,
             material::WILLOW,
         ];
-        for part in [TreePart::Whole, TreePart::Crown] {
+        let parts = [TreePart::Whole, TreePart::Crown];
+        for (part, form) in parts
+            .into_iter()
+            .flat_map(|p| (0..super::super::TREE_FORMS).map(move |f| (p, f)))
+        {
             let look = |wood| TreeLook {
                 part,
                 wood,
                 marked: false,
                 cave: false,
+                form,
             };
             all_differ(&surface, |m| tile(|x, y| tree_pixel(look(m), x, y)));
             all_differ(&surface, |m| iso::tree_sprite(look(m), 32));

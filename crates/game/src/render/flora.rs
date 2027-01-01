@@ -2,7 +2,7 @@
 //! by the season. Grass browns and bushes go bare in winter, berries show
 //! pale until ripe and red when ripe, and a fruit tree shows its fruit.
 
-use super::pixel::PX;
+use super::pixel::{PX, scale};
 use super::wood;
 use super::{PlantLook, Rgb};
 use sim::{PlantKind, Season};
@@ -103,30 +103,62 @@ fn berry_bush(look: PlantLook, winter: bool, px: i32, py: i32) -> Option<Rgb> {
     })
 }
 
+/// The crown of a fruit tree, in one of four outlines: a ball, tall,
+/// spread, or two heads. Returns how deep in it (`dx`, `dy`) lies.
+fn orchard_crown(shape: u8, dx: f32, dy: f32) -> f32 {
+    let heads: [(f32, f32, f32, f32); 2] = [
+        [(0.0, 0.0, 26.0, 26.0), (0.0, 0.0, 26.0, 26.0)],
+        [(0.0, -2.0, 21.0, 28.0), (0.0, 8.0, 24.0, 18.0)],
+        [(0.0, 4.0, 28.0, 21.0), (-4.0, -4.0, 21.0, 20.0)],
+        [(-6.0, 3.0, 22.0, 23.0), (7.0, -3.0, 21.0, 22.0)],
+    ][usize::from(shape % 4)];
+    heads
+        .into_iter()
+        .map(|(x, y, rx, ry)| 1.0 - ((dx - x) / rx).powi(2) - ((dy - y) / ry).powi(2))
+        .fold(-1.0, f32::max)
+}
+
 fn fruit_tree(look: PlantLook, winter: bool, px: i32, py: i32) -> Option<Rgb> {
-    let (mut dx, dy) = (px * 2 - (PX - 1), py * 2 - (PX - 1));
+    let n = look.form % super::TREE_FORMS;
+    // Half the looks stand smaller, each leans its own way.
+    let size = [1.0, 0.9, 0.96, 0.84, 1.02, 0.86, 1.0, 0.92][usize::from(n)];
+    let lean = [0, 2, -2, 1, -3, 3, -1, -2][usize::from(n)];
+    let side = if n >= super::TREE_FORMS / 2 { -1 } else { 1 };
+    let bent = if look.grown {
+        lean * (31 - py).clamp(0, 8) / 8
+    } else {
+        0
+    };
+    let trunk = (14..=17 - i32::from(n % 2)).contains(&(px - bent)) && py >= 22;
+    let mut dx = px * 2 - (PX - 1) - if look.grown { lean * 2 } else { 0 };
+    let dy = py * 2 - (PX - 1);
     // A pear stands tall and narrows to the top; an apple is round.
     let pear = look.kind == PlantKind::Pear;
     if pear && look.grown {
         dx = dx * (115 + (-dy).max(0) * 4) / 100;
     }
-    let d2 = dx * dx + dy * dy;
-    let trunk = (14..=17).contains(&px) && py >= 26;
     if !look.grown {
-        return if d2 <= 10 * 10 {
+        let r = 7 + i32::from(n % 4);
+        return if dx * dx + dy * dy <= r * r {
             Some(ORCHARD)
         } else {
             ((15..=16).contains(&px) && (21..=25).contains(&py)).then_some(BARK)
         };
     }
-    if d2 > 26 * 26 {
+    let depth = orchard_crown(
+        n,
+        (dx * side) as f32 / size,
+        (dy as f32 - (1.0 - size) * 16.0) / size,
+    );
+    if depth < 0.0 {
         return trunk.then_some(BARK);
     }
+    let rim = depth < 0.28;
     if winter {
-        return (d2 > 22 * 22 || trunk || (px + py) % 6 == 0).then_some(TWIG);
+        return (rim || trunk || (px + py + i32::from(n)) % 6 == 0).then_some(TWIG);
     }
-    let spot = (px * 7 + py * 5) % 13 == 0 && (px + py) % 2 == 0;
-    if spot && d2 < 22 * 22 && look.season != Season::Spring {
+    let spot = (px * 7 + py * 5 + i32::from(n) * 3) % 13 == 0 && (px + py) % 2 == 0;
+    if spot && !rim && look.season != Season::Spring {
         return Some(match (look.ripe, look.kind) {
             (false, _) => FRUIT_GREEN,
             (true, PlantKind::Apple) => APPLE_RIPE,
@@ -138,7 +170,10 @@ fn fruit_tree(look: PlantLook, winter: bool, px: i32, py: i32) -> Option<Rgb> {
     } else {
         (ORCHARD, ORCHARD_DARK)
     };
-    Some(if d2 > 22 * 22 { shade } else { leaf })
+    let tone = [1.0, 1.12, 0.86, 1.05, 0.93, 1.18, 0.97, 1.08][usize::from(n)];
+    // Lit from the top left.
+    let light = if dx + dy < -16 { 1.1 } else { 1.0 };
+    Some(scale(if rim { shade } else { leaf }, tone * light))
 }
 
 #[cfg(test)]
@@ -152,6 +187,7 @@ mod tests {
             ripe,
             season,
             marked: false,
+            form: 0,
         }
     }
 

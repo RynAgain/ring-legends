@@ -985,6 +985,7 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
                 ripe: plant.ripe,
                 season: world.season(),
                 marked: world.orchard().contains_key(&p),
+                form: plant.kind.wood().map_or(0, |_| render::tree_form(p)),
             };
             (p, look)
         }),
