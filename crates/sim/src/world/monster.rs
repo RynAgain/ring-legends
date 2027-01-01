@@ -250,8 +250,6 @@ impl Monster {
 
     fn demon_of(name: String, stuff: Stuff, at: Pos, came: u64) -> Monster {
         let mut m = Monster::new(MonsterBreed::Demon, name, at, came);
-        m.size = 36;
-        m.power = 600;
         m.hide = 5;
         m.limbs = 4;
         m.attacks = vec![MonsterAttack::Bite];
