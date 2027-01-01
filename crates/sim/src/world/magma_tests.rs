@@ -179,3 +179,62 @@ fn an_older_world_loads_with_every_shop_it_had() {
         assert_eq!(loaded.state_hash(), w.state_hash());
     }
 }
+
+/// Chances in 100 of each quality at `level`, from plain to masterwork.
+fn shares(level: u8) -> [usize; 5] {
+    use crate::Quality::*;
+    let rolled: Vec<_> = (0..100)
+        .map(|roll| crate::Quality::from_roll(crate::skills::shift_roll(roll, level)))
+        .collect();
+    [Plain, Good, Fine, Superior, Masterwork].map(|q| rolled.iter().filter(|&&r| r == q).count())
+}
+
+#[test]
+fn a_magma_forge_lifts_the_work_a_little_and_syluvel_a_little_more() {
+    let magma = |level, stuff| shares(level + WorkshopKind::MagmaForge.lift(stuff));
+    let (iron, syluvel) = (material::IRON_BAR, material::SYLUVEL);
+    println!("skill  ordinary  magma  magma syluvel");
+    for level in [0, 10, 20] {
+        println!(
+            "{level} {:?} {:?} {:?}",
+            shares(level),
+            magma(level, iron),
+            magma(level, syluvel)
+        );
+    }
+    assert_eq!(shares(0), [50, 25, 14, 8, 3]);
+    assert_eq!(magma(0, iron), [47, 25, 14, 8, 6]);
+    assert_eq!(magma(0, syluvel), [45, 25, 14, 8, 8]);
+    assert_eq!(magma(20, iron), [27, 25, 14, 8, 26]);
+    assert_eq!(magma(20, syluvel), [25, 25, 14, 8, 28]);
+    // No better than a smith a few levels further on.
+    assert_eq!(magma(10, iron), shares(13));
+    assert_eq!(magma(10, syluvel), shares(15));
+    for kind in WorkshopKind::ALL {
+        let lifts = kind == WorkshopKind::MagmaForge;
+        assert_eq!(kind.lift(iron) > 0, lifts, "{kind:?}");
+    }
+}
+
+#[test]
+fn the_same_roll_comes_out_better_at_a_magma_forge() {
+    let made = |kind: WorkshopKind, stuff| -> Vec<crate::Quality> {
+        let mut w = lit(kind);
+        let recipe = kind.recipes()[0];
+        (0..400)
+            .map(|tick| {
+                w.tick = tick;
+                let best = crate::Quality::Masterwork;
+                w.deliver_of(SHOP, recipe, stuff, (10, 0), None, best);
+                w.items.iter().map(|(_, i)| i.quality).last().expect("one")
+            })
+            .collect()
+    };
+    for stuff in [material::IRON_BAR, material::SYLUVEL] {
+        let plain = made(WorkshopKind::Forge, stuff);
+        let magma = made(WorkshopKind::MagmaForge, stuff);
+        assert!(plain.iter().zip(&magma).all(|(p, m)| m >= p));
+        let better = plain.iter().zip(&magma).filter(|(p, m)| m > p).count();
+        assert!((10..90).contains(&better), "{better} of 400");
+    }
+}

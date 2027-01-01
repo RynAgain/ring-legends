@@ -854,7 +854,12 @@ fn marked_rows(world: &World, view: &View, at: Pos) -> (Vec<PanelRow>, Vec<usize
         heading(&status_text(world, at)),
     ];
     if world.magma_forge(at) {
-        rows.push(heading("Magma: twice as fast"));
+        let better = shop.kind.lift(shop.stuff()) > 0;
+        rows.push(heading(if better {
+            "Magma: twice as fast, better work"
+        } else {
+            "Magma: twice as fast"
+        }));
     }
     if let Some(info) = world.power_info(at).filter(|_| shop.kind.powered()) {
         rows.push(heading(&format!("Power: {}, {}%", info.why, info.percent)));

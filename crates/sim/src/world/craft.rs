@@ -596,6 +596,16 @@ impl WorkshopKind {
         )
     }
 
+    /// Levels of skill its even heat is worth to the quality of what is made
+    /// there of `stuff`.
+    pub fn lift(self, stuff: MaterialId) -> u8 {
+        match (self, stuff) {
+            (WorkshopKind::MagmaForge, material::SYLUVEL) => 5,
+            (WorkshopKind::MagmaForge, _) => 3,
+            _ => 0,
+        }
+    }
+
     /// Whether it stands and works only where magma is in reach.
     pub fn needs_magma(self) -> bool {
         matches!(self, WorkshopKind::MagmaForge | WorkshopKind::MagmaSmelter)
@@ -2931,7 +2941,8 @@ impl World {
                 });
             }
             Product::Item(kind) => {
-                let item = self.make_item_capped(shop, kind, stuff, level, maker, cap);
+                let lift = self.workshops.get(&shop).map_or(0, |w| w.kind.lift(stuff));
+                let item = self.make_item_capped(shop, kind, stuff, level + lift, maker, cap);
                 if kind.is_magic() {
                     let seed = self.tick ^ u64::from(item.index()) << 20;
                     let magic = Magic::forge(stuff, level, arcane, seed);
