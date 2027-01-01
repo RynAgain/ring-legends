@@ -581,10 +581,23 @@ impl World {
     /// known up front and skipped without a search. A book lying in water
     /// goes anywhere dry, by ways nobody has to wade deep.
     pub(super) fn assign_carries(&mut self) {
-        if self.item_at.is_empty() {
-            return;
+        if !self.item_at.is_empty() {
+            self.carry_items(self.waiting(Labors::HAULING), false);
         }
-        let mut waiting = self.waiting(Labors::HAULING);
+    }
+
+    /// The librarian's own rounds, before any hauler's: wet books to any
+    /// dry place first, then loose ones to the shelves of a library.
+    pub(super) fn assign_librarian(&mut self) {
+        if !self.item_at.is_empty()
+            && let Some(librarian) = self.free_librarian()
+        {
+            let waiting = self.waiting_where(|cid, _| cid == librarian);
+            self.carry_items(waiting, true);
+        }
+    }
+
+    fn carry_items(&mut self, mut waiting: super::haul::Waiting, librarian: bool) {
         if waiting.is_empty() {
             return;
         }
@@ -593,7 +606,6 @@ impl World {
         if no_shelf && self.stockpile.is_empty() {
             return;
         }
-        let mut space = self.item_space();
         let mut shelf_room = [0, 1].map(|tier: usize| {
             let mut room = vec![false; self.reach.labels()];
             for &p in shelves[tier].keys() {
@@ -619,18 +631,31 @@ impl World {
                 let (ranks, stock) = match item.book {
                     Some(book) => {
                         books += 1;
-                        self.book_moves(p, book, books)
+                        match self.book_moves(p, book, books) {
+                            (ranks, _) if librarian && !self.soaking(p, book) => {
+                                (ranks.min(1), false)
+                            }
+                            moves => moves,
+                        }
                     }
-                    None => (0, !stocked),
+                    None => (0, !stocked && !librarian),
                 };
                 if item.carrier.is_none() && (stock || (ranks > 0 && !no_shelf)) {
                     sources.push((p, i, ranks, stock));
                 }
             }
         }
-        let first = (self.tick / super::ASSIGN_PERIOD) as usize % sources.len().max(1);
+        if sources.is_empty() {
+            return;
+        }
+        let first = (self.tick / super::ASSIGN_PERIOD) as usize % sources.len();
+        sources.rotate_left(first);
+        if librarian {
+            sources.sort_by_key(|&(p, _, _, stock)| !(stock && self.water_depth(p) > 0));
+        }
+        let mut space = self.item_space();
         let mut trips = 0;
-        for &(from, item, ranks, stock) in sources[first..].iter().chain(&sources[..first]) {
+        for &(from, item, ranks, stock) in &sources {
             let Some(region) = self.reach.region(&self.map, from) else {
                 continue;
             };

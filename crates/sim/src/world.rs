@@ -1910,6 +1910,7 @@ impl World {
         self.advance_flattens();
         self.assign_pulls();
         self.assign_loaders();
+        self.assign_librarian();
         self.assign_tools();
         self.settle_remains();
         for level in self.priority_rounds() {

@@ -1,7 +1,7 @@
 //! The librarian: a post that looks after the library.
 
-use super::CitizenId;
 use super::writing::WriteOrder;
+use super::{CitizenId, World};
 use crate::Pos;
 
 /// The post and what its holder has in hand.
@@ -30,6 +30,22 @@ impl LibraryPost {
         if *self != LibraryPost::default() {
             h.write(super::fingerprint(self));
         }
+    }
+}
+
+impl World {
+    /// The librarian, when nothing keeps them from a round of the books: no
+    /// work or need of their own, no alert, no raider near.
+    pub(super) fn free_librarian(&self) -> Option<CitizenId> {
+        let cid = self.librarian.holder?;
+        let c = self.citizens.get(cid)?;
+        let free = c.idle()
+            && c.body.hands_free()
+            && c.needs.pressing().next().is_none()
+            && !self.sheltered(cid)
+            && !self.due_on_post(cid)
+            && !self.raider_near(c.pos);
+        free.then_some(cid)
     }
 }
 
