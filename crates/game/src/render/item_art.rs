@@ -418,6 +418,94 @@ fn art(kind: ItemKind) -> Art {
     }
 }
 
+/// What a bone worker makes looks the part and not like metal: points with
+/// the bone's own end, a skull for a helm, ribs and long bones to wear.
+fn bone_item(kind: ItemKind) -> Option<Art> {
+    Some(match kind {
+        ItemKind::Arrow => [
+            ".....k......",
+            "....klk.....",
+            "....klk.....",
+            "...kllmk....",
+            "...klmdk....",
+            "....kwk.....",
+            ".....w......",
+            ".....w......",
+            ".....w......",
+            "....fwf.....",
+            "...ffwff....",
+            "..fffwfff...",
+        ],
+        ItemKind::Bolt => [
+            "............",
+            "............",
+            "............",
+            "............",
+            ".......kkk..",
+            "......kllkk.",
+            ".ff.wwkkllmk",
+            ".ff.wwkkmmdk",
+            "......kmmkk.",
+            ".......kkk..",
+            "............",
+            "............",
+        ],
+        ItemKind::Helm => [
+            "kk........kk",
+            "klk.kkkk.kmk",
+            "kllkllllkmmk",
+            ".kllllmmmmk.",
+            "..kllmmmmk..",
+            "..klmmmmmk..",
+            "..kkkmmkkk..",
+            "..kkkmmkkk..",
+            "..kmmkkmdk..",
+            "...kmmmdk...",
+            "...kkmdkk...",
+            ".....kk.....",
+        ],
+        ItemKind::Mail => [
+            ".kkk....kkk.",
+            "kllmkkkkmmdk",
+            "klllmllmmmdk",
+            "kmkkkllkkkdk",
+            "kllmkllkmmdk",
+            ".kkkkllkkkk.",
+            ".kllmllmmdk.",
+            ".kkkkllkkkk.",
+            ".kllmllmmdk.",
+            ".wwwwwwwwww.",
+            "..kmmkkmdk..",
+            "..kkkk.kkk..",
+        ],
+        ItemKind::Greaves => [
+            "kkkkk..kkkkk",
+            "kllmk..kllmk",
+            "kkmkk..kkmkk",
+            "wwwwk..wwwwk",
+            ".klmk..klmk.",
+            ".klmk..klmk.",
+            ".klmk..klmk.",
+            ".klmk..klmk.",
+            "wwwwk..wwwwk",
+            "kkmkk..kkmkk",
+            "klmdk..klmdk",
+            "kkkkk..kkkkk",
+        ],
+        _ => return None,
+    })
+}
+
+/// The picture of an item made of `material`.
+fn art_of(kind: ItemKind, material: MaterialId) -> Art {
+    let bone = matches!(
+        material::class(material),
+        material::BONE | material::BEAST_BONE
+    );
+    let own = if bone { bone_item(kind) } else { None };
+    own.unwrap_or_else(|| art(kind))
+}
+
 fn dot_color(c: u8, material: MaterialId, quality: Quality) -> Option<Rgb> {
     let base = goods_color(material);
     Some(match c {
@@ -450,6 +538,8 @@ const SACK: Shape = [".kmmk.", "..kk..", ".kllk.", "kllmmk", "kmmmdk", ".kkkk."]
 const DROP: Shape = ["..kk..", "..kk..", ".kllk.", "kllmmk", "kmmmdk", ".kkkk."];
 const COIN: Shape = [".kkkk.", "kllllk", "klkkmk", "klkkmk", "kmmmdk", ".kkkk."];
 const SHEET: Shape = ["kkkkk.", "kllllk", "kmmmmk", "kmmmmk", "kddddk", ".kkkkk"];
+const BONE: Shape = [".kk...", "kllk..", "kkllkk", "..kmmk", "..kmdk", "...kk."];
+const FIGURE: Shape = [".kk...", "kllk.k", "klmkkm", "kllmmk", ".kmmdk", "kkkkkk"];
 
 /// The shape a good is drawn as: what it looks like in a pile.
 fn goods_shape(material: MaterialId) -> &'static Shape {
@@ -458,6 +548,8 @@ fn goods_shape(material: MaterialId) -> &'static Shape {
         m if material::is_bar(m) => &INGOT,
         m if material::class(m) == material::WOOD => &LOG,
         m if material::class(m) == material::PLANKS => &PLANK,
+        material::BONE_CARVING | material::BEAST_CARVING => &FIGURE,
+        m if super::bone_art::is_bony(m) => &BONE,
         material::DRINK
         | material::BREW
         | material::MEDICINE
@@ -552,7 +644,7 @@ fn sprite_pixel(
     if sparkle(quality, dx, dy) {
         return Some(SPARKLE);
     }
-    let c = art(kind)[dy as usize]
+    let c = art_of(kind, material)[dy as usize]
         .as_bytes()
         .get(dx as usize)
         .copied()?;
@@ -638,6 +730,30 @@ mod tests {
             assert!(!seen.contains(&drawn), "{kind:?} repeats a picture");
             seen.push(drawn);
         }
+    }
+
+    #[test]
+    fn bone_goods_have_a_shape_of_their_own() {
+        for kind in [
+            ItemKind::Arrow,
+            ItemKind::Bolt,
+            ItemKind::Helm,
+            ItemKind::Mail,
+            ItemKind::Greaves,
+        ] {
+            let rows = bone_item(kind).unwrap();
+            assert!(rows.iter().all(|r| r.len() == DOTS as usize), "{kind:?}");
+            assert_eq!(art_of(kind, material::WYRM_BONE), rows, "{kind:?}");
+            assert_ne!(art_of(kind, material::WOOD), rows, "{kind:?}");
+            assert_ne!(art_of(kind, material::IRON_BAR), rows, "{kind:?}");
+        }
+        assert_eq!(
+            art_of(ItemKind::Sword, material::BONE),
+            art(ItemKind::Sword)
+        );
+        let shapes = [material::BONE, material::BONE_CARVING, material::STONE];
+        let [bone, carving, stone] = shapes.map(goods_shape);
+        assert!(bone != carving && bone != stone && carving != stone);
     }
 
     #[test]

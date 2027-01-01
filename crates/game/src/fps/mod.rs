@@ -3,6 +3,8 @@
 
 mod atlas;
 mod bench;
+#[cfg(test)]
+mod bone_shots;
 mod cards;
 mod hands;
 mod hud;

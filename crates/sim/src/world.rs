@@ -17,6 +17,7 @@ mod bench;
 mod blows;
 mod body;
 mod bonds;
+mod bones;
 mod build;
 mod burrow;
 mod carts;

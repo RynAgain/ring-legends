@@ -1210,6 +1210,7 @@ impl World {
         for m in fallen {
             self.log_combat(format!("{} is slain", m.name));
             self.events.push(Event::MonsterSlain { at: m.pos });
+            self.leave_beast_bones(&m);
             if let MonsterBreed::Megabeast(b) = m.breed {
                 self.people.lore.beasts[usize::from(b)].slain = Some(self.people.year);
                 self.chronicle(Happened::BeastSlain { beast: b });

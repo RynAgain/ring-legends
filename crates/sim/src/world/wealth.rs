@@ -42,6 +42,10 @@ pub fn unit_value(material: MaterialId) -> u64 {
     match material {
         m::FOOD | m::DRINK | m::MEAT | m::CARCASS | m::SUNROOT | m::DIMCAP | m::BERRIES => 1,
         m::APPLES | m::PEARS | m::HAY | m::MILK | m::EGGS => 1,
+        m::BONE => 1,
+        m::BONE_CARVING => 5,
+        m::BEAST_CARVING => 30,
+        _ if m::class(material) == m::BEAST_BONE => 15,
         m::WOOL | m::HIDE => 2,
         m::CLOTH | m::LEATHER => 4,
         m::PAPER | m::INK => 3,
@@ -210,6 +214,16 @@ mod tests {
         for good in [m::CLOTH, m::LEATHER] {
             assert_eq!(unit_value(good), 4);
         }
+    }
+
+    #[test]
+    fn a_beasts_bones_and_carvings_are_worth_more_than_plain_ones() {
+        assert_eq!(
+            [m::WOOD, m::BONE, m::BONE_CARVING].map(unit_value),
+            [1, 1, 5]
+        );
+        assert_eq!(m::BEAST_BONES.map(unit_value), [15; 6]);
+        assert_eq!(unit_value(m::BEAST_CARVING), 30);
     }
 
     #[test]

@@ -191,6 +191,17 @@ fn outfit(dress: sim::Dress) -> Outfit {
     }
 }
 
+/// The bones in a citizen's arms.
+fn bones(c: &sim::Citizen) -> Option<sim::MaterialId> {
+    let hauled = c.haul.as_ref().filter(|h| h.carrying).map(|h| h.material);
+    let fetch = c.craft.as_ref().and_then(|j| j.fetch.as_ref());
+    let fetched = fetch.filter(|f| f.carrying).map(|f| f.material);
+    hauled.or(fetched).filter(|&m| {
+        let class = material::class(m);
+        class == material::BONE || class == material::BEAST_BONE
+    })
+}
+
 /// `looks` are theirs by [`sim::Looks::of`], which the callers that run
 /// each frame keep.
 pub(crate) fn citizen_look(
@@ -211,6 +222,7 @@ pub(crate) fn citizen_look(
             .filter(|h| h.carrying && material::is_coins(h.material))
             .map(|h| material::class(h.material)),
         hurts: hurts(&citizen.body),
+        bones: bones(citizen),
         ..CitizenLook::colony(world.stage_of(id), sex, outfit(looks.dress))
     }
 }

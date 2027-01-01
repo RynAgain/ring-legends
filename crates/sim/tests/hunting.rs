@@ -136,7 +136,7 @@ fn raw_meat_and_carcasses_rot_and_cured_meat_keeps() {
     run(&mut w, ROT_PERIOD * 6, |_| false);
     assert!(on_ground(&w, material::MEAT) < 30);
     assert_eq!(on_ground(&w, material::CARCASS), 0);
-    assert!(!w.piles().contains_key(&Pos::new(3, 1, Z)));
+    assert_eq!(on_ground(&w, material::BONE), 5, "its bones are left");
     assert_eq!(on_ground(&w, material::CURED), 40);
 }
 
@@ -166,6 +166,7 @@ fn a_butcher_cuts_carcasses_into_meat_and_a_smokehouse_cures_it() {
     run(&mut w, 1_000, crafted);
     assert_eq!(on_ground(&w, material::MEAT), 3);
     assert_eq!(on_ground(&w, material::CARCASS), 0);
+    assert_eq!(on_ground(&w, material::BONE), 1);
     w.submit(Command::QueueAdd {
         at: smokehouse,
         recipe: 0,

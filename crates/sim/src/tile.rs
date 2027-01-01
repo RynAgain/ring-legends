@@ -186,6 +186,24 @@ pub mod material {
     pub const PEARWOOD: MaterialId = 93;
     pub const WOOD_KINDS: [MaterialId; 7] =
         [OAK, BIRCH, PINE, WILLOW, FUNGUS_WOOD, APPLEWOOD, PEARWOOD];
+    // Planks of a wood kind are 129 to 135, see `planks_of`.
+    /// Left by a butchered carcass, or by one that rotted away.
+    pub const BONE: MaterialId = 136;
+    /// Cut from bone by a carpenter, to sell or to keep.
+    pub const BONE_CARVING: MaterialId = 137;
+    /// The bone of a great beast of no known kind, and the class of them all.
+    pub const BEAST_BONE: MaterialId = 138;
+    pub const WYRM_BONE: MaterialId = 139;
+    pub const GIANT_BONE: MaterialId = 140;
+    pub const ROC_BONE: MaterialId = 141;
+    pub const HYDRA_BONE: MaterialId = 142;
+    pub const TITAN_BONE: MaterialId = 143;
+    pub const BEAST_CARVING: MaterialId = 144;
+    /// The bones of each kind of great beast.
+    pub const BEAST_BONES: [MaterialId; 6] = [
+        BEAST_BONE, WYRM_BONE, GIANT_BONE, ROC_BONE, HYDRA_BONE, TITAN_BONE,
+    ];
+
     /// The planks of a kind of wood are its id plus this; plain wood saws
     /// plain `PLANKS`.
     const PLANK_OFFSET: MaterialId = 42;
@@ -335,6 +353,8 @@ pub mod material {
             if wood == m { WOOD } else { PLANKS }
         } else if is_bar(m) {
             METAL
+        } else if BEAST_BONES.contains(&m) {
+            BEAST_BONE
         } else if block_stone(m).is_some() {
             BLOCK
         } else if is_coins(m) {
@@ -353,7 +373,11 @@ pub mod material {
     pub fn matches(want: MaterialId, have: MaterialId) -> bool {
         want == have
             || (is_coins(want) && want == class(have))
-            || (want == class(have) && matches!(want, STONE | ORE | BLOCK | METAL | WOOD | PLANKS))
+            || (want == class(have)
+                && matches!(
+                    want,
+                    STONE | ORE | BLOCK | METAL | WOOD | PLANKS | BEAST_BONE
+                ))
             || (want == BASE_FOOD && is_base_food(have))
     }
 

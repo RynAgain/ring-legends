@@ -4,6 +4,7 @@
 
 mod baked;
 pub(crate) mod body;
+mod bone_art;
 mod creature_frames;
 pub(crate) mod flora;
 mod frames;
@@ -114,6 +115,8 @@ pub struct CitizenLook {
     pub coins: Option<MaterialId>,
     /// By [`sim::BodyPart`].
     pub hurts: [Hurt; 4],
+    /// The bones they carry, drawn instead of a crate.
+    pub bones: Option<MaterialId>,
 }
 
 /// The side of a person that is drawn. A side view faces the right of the
@@ -153,6 +156,7 @@ impl CitizenLook {
             kit: Kit::default(),
             coins: None,
             hurts: [Hurt::None; 4],
+            bones: None,
         }
     }
 
@@ -571,6 +575,15 @@ pub fn material_name(m: MaterialId) -> &'static str {
         material::BRONZE_BAR => "bronze bar",
         material::STEEL_BAR => "steel bar",
         material::CHARCOAL => "charcoal",
+        material::BONE => "bone",
+        material::BONE_CARVING => "bone carving",
+        material::BEAST_BONE => "beast bone",
+        material::WYRM_BONE => "wyrm bone",
+        material::GIANT_BONE => "giant bone",
+        material::ROC_BONE => "roc bone",
+        material::HYDRA_BONE => "hydra bone",
+        material::TITAN_BONE => "titan bone",
+        material::BEAST_CARVING => "beast bone carving",
         _ => block_name(m),
     }
 }

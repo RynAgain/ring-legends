@@ -497,7 +497,7 @@ mod tests {
     use super::super::preview;
     use super::super::{Art, Baked, Folk, Outfit};
     use super::*;
-    use sim::Sex;
+    use sim::{Sex, material};
 
     fn look(folk: Folk, stage: LifeStage, sex: Sex, outfit: Outfit) -> CitizenLook {
         CitizenLook {
@@ -525,6 +525,28 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn carried_bones_show_instead_of_a_crate() {
+        let art = Baked::new();
+        for facing in Facing::ALL {
+            let with = |bones| {
+                let look = look(Folk::Men, LifeStage::Adult, Sex::Male, Outfit::Tunic);
+                let look = CitizenLook {
+                    facing,
+                    bones,
+                    ..look
+                };
+                [Pose::Carry, Pose::Idle].map(|pose| art.citizen_frames(look, pose))
+            };
+            let [carry, idle] = with(None);
+            let [bone, bone_idle] = with(Some(material::BONE));
+            let [wyrm, _] = with(Some(material::WYRM_BONE));
+            assert_ne!(carry, bone, "{facing:?}");
+            assert_ne!(bone, wyrm, "{facing:?}");
+            assert_eq!(idle, bone_idle, "{facing:?}");
         }
     }
 

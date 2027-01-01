@@ -67,6 +67,8 @@ fn mood_takes(m: MaterialId) -> bool {
                         | material::CLOTH
                         | material::LEATHER
                         | material::HIDE
+                        | material::BONE
+                        | material::BEAST_BONE
                         | material::WOOL
                 )
         }

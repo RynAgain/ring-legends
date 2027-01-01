@@ -61,12 +61,14 @@ pub fn value_percent(kind: ItemKind) -> u64 {
     }
 }
 
-/// Hardness of a material as arms: 1 wood and leather, 2 soft metals,
-/// 3 iron and bronze, 4 steel, 5 syluvel. Anything else is a poor material.
+/// Hardness of a material as arms: 1 wood, leather and bone, 2 soft metals
+/// and great beasts' bones, 3 iron and bronze, 4 steel, 5 syluvel. Anything
+/// else is a poor material.
 pub fn tier(material: MaterialId) -> u16 {
     match material {
         _ if m::class(material) == m::WOOD => 1,
-        m::LEATHER | m::CLOTH => 1,
+        m::LEATHER | m::CLOTH | m::BONE => 1,
+        _ if m::class(material) == m::BEAST_BONE => 2,
         m::SILVER | m::GOLD | m::COPPER_BAR | m::TIN_BAR => 2,
         m::METAL | m::IRON_BAR | m::BRONZE_BAR => 3,
         m::STEEL_BAR => 4,
@@ -202,6 +204,13 @@ pub fn gear_word(material: MaterialId) -> &'static str {
         m::BRONZE_BAR => "bronze",
         m::STEEL_BAR => "steel",
         m::SYLUVEL => "syluvel",
+        m::BONE => "bone",
+        m::BEAST_BONE => "beast bone",
+        m::WYRM_BONE => "wyrm bone",
+        m::GIANT_BONE => "giant bone",
+        m::ROC_BONE => "roc bone",
+        m::HYDRA_BONE => "hydra bone",
+        m::TITAN_BONE => "titan bone",
         _ => "plain",
     }
 }

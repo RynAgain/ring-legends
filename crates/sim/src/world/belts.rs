@@ -26,7 +26,7 @@ const LINE_REACH: usize = 64;
 pub const BELT_SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
 /// Goods a warehouse can be set to take.
-pub const WAREHOUSE_FILTERS: [MaterialId; 17] = [
+pub const WAREHOUSE_FILTERS: [MaterialId; 19] = [
     material::STONE,
     material::ORE,
     material::BLOCK,
@@ -44,6 +44,8 @@ pub const WAREHOUSE_FILTERS: [MaterialId; 17] = [
     material::CLOTH,
     material::LEATHER,
     material::HIDE,
+    material::BONE,
+    material::BEAST_BONE,
 ];
 /// Warehouse priorities run from 0 to this.
 pub const WAREHOUSE_TOP: u8 = 2;

@@ -526,9 +526,15 @@ fn a_coffin_is_made_where_beds_are_and_planned_from_the_item() {
     use crate::WorkshopKind::{Carpenter, Forge, Stonecutter, TripHammer};
     assert_eq!(shops, [Stonecutter, Carpenter, Forge, TripHammer]);
     for shop in [Stonecutter, Carpenter] {
-        let (last, old) = shop.recipes().split_last().unwrap();
+        // What was added later stands behind it.
+        let of_bone = |r: &crate::Recipe| {
+            let class = crate::material::class(r.input);
+            [crate::material::BONE, crate::material::BEAST_BONE].contains(&class)
+        };
+        let saved: Vec<_> = shop.recipes().iter().filter(|r| !of_bone(r)).collect();
+        let (last, old) = saved.split_last().unwrap();
         assert!(
-            makes(last) && !old.iter().any(makes),
+            makes(last) && !old.iter().any(|r| makes(r)),
             "after all saved ones"
         );
     }

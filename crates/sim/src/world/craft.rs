@@ -15,6 +15,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::bones::BUTCHER_BONES;
 use super::haul::{Pile, Waiting};
 use super::items::Quality;
 use super::{Citizen, CitizenId, Fetch, Furniture, ItemFetch, ItemId, ItemKind, World};
@@ -282,6 +283,16 @@ const CARPENTER: &[Recipe] = &[
     Recipe::item(material::WOOD, 1, 40, ItemKind::Arrow),
     Recipe::item(material::WOOD, 2, 60, ItemKind::BallistaBolt),
     Recipe::item(material::WOOD, 3, 90, ItemKind::Coffin),
+    Recipe::item(material::BONE, 1, 40, ItemKind::Arrow),
+    Recipe::item(material::BONE, 1, 40, ItemKind::Bolt),
+    Recipe::bulk(material::BONE, 2, 80, material::BONE_CARVING, 1),
+    Recipe::item(material::BONE, 2, 80, ItemKind::Helm),
+    Recipe::item(material::BONE, 6, 120, ItemKind::Mail),
+    Recipe::item(material::BONE, 4, 100, ItemKind::Greaves),
+    Recipe::bulk(material::BEAST_BONE, 1, 80, material::BEAST_CARVING, 1),
+    Recipe::item(material::BEAST_BONE, 1, 80, ItemKind::Helm),
+    Recipe::item(material::BEAST_BONE, 3, 120, ItemKind::Mail),
+    Recipe::item(material::BEAST_BONE, 2, 100, ItemKind::Greaves),
 ];
 /// The metals a forge order can name, besides any metal.
 const METALS: [MaterialId; 5] = [
@@ -713,7 +724,12 @@ impl LineKinds {
 pub fn takes_kinds(input: MaterialId) -> bool {
     matches!(
         input,
-        material::STONE | material::ORE | material::BLOCK | material::WOOD | material::PLANKS
+        material::STONE
+            | material::ORE
+            | material::BLOCK
+            | material::WOOD
+            | material::PLANKS
+            | material::BEAST_BONE
     )
 }
 
@@ -2780,6 +2796,7 @@ impl World {
                 self.drop_goods(shop, material, makes);
                 if recipe.input == material::CARCASS {
                     self.drop_goods(shop, material::HIDE, 1);
+                    self.drop_goods(shop, material::BONE, BUTCHER_BONES);
                 }
                 self.events.push(Event::Crafted {
                     at: shop,
@@ -4007,8 +4024,8 @@ mod tests {
     }
 
     #[test]
-    fn only_the_butcher_gets_a_hide_from_its_work() {
-        for (kind, input, hide) in [
+    fn only_the_butcher_gets_a_hide_and_a_bone_from_its_work() {
+        for (kind, input, by_work) in [
             (WorkshopKind::Butcher, material::CARCASS, 1),
             (WorkshopKind::Smelter, material::ORE, 0),
         ] {
@@ -4026,13 +4043,11 @@ mod tests {
                 w.work_craft(c);
             }
             assert!(w.citizens.get(c).unwrap().craft.is_none());
-            let hides: u32 = w
-                .piles
-                .values()
-                .filter(|pile| pile.material == material::HIDE)
-                .map(|pile| u32::from(pile.amount))
-                .sum();
-            assert_eq!(hides, hide, "{kind:?}");
+            for m in [material::HIDE, material::BONE] {
+                let piles = w.piles.values().filter(|pile| pile.material == m);
+                let got: u32 = piles.map(|pile| u32::from(pile.amount)).sum();
+                assert_eq!(got, by_work, "{kind:?}");
+            }
         }
     }
 

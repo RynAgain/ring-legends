@@ -1807,6 +1807,8 @@ mod tests {
         let arrow = w.workshops[&at]
             .recipe_for(|r| r.product == Product::Item(ItemKind::Arrow))
             .expect("arrows");
+        let input = w.workshops[&at].kind.recipes()[usize::from(arrow)].input;
+        assert_eq!(input, crate::material::WOOD, "not of bone");
         let mut out = Vec::new();
         plan_ammo(&w, &mut out);
         assert_eq!(

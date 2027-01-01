@@ -3,8 +3,8 @@
 
 mod coins;
 
-use super::wood;
 use super::{Goods, MechLook, PlotLook, Rgb, TreeLook};
+use super::{bone_art, wood};
 use sim::TreePart;
 use sim::{
     BeastKind, CropKind, DigKind, Furniture, MaterialId, MechKind, MonsterBreed, Piece, Species,
@@ -210,6 +210,15 @@ pub fn goods_color(m: MaterialId) -> Rgb {
         material::RUBY => [224, 32, 62],
         material::DIAMOND => [232, 246, 255],
         material::OBSIDIAN => [88, 70, 112],
+        material::BONE => [232, 222, 196],
+        material::BEAST_BONE => [196, 184, 204],
+        material::WYRM_BONE => [190, 204, 160],
+        material::GIANT_BONE => [222, 186, 156],
+        material::ROC_BONE => [188, 206, 226],
+        material::HYDRA_BONE => [150, 198, 190],
+        material::TITAN_BONE => [224, 200, 130],
+        material::BONE_CARVING => [240, 224, 180],
+        material::BEAST_CARVING => [216, 204, 240],
         m => scale(material_color(m), 1.3),
     }
 }
@@ -509,6 +518,9 @@ pub fn zone_color(kind: ZoneKind) -> Rgb {
 pub(super) fn goods_pixel(goods: Goods, px: i32, py: i32) -> Option<Rgb> {
     if material::is_coins(goods.material) {
         return coins::coin_pixel(goods, px, py);
+    }
+    if bone_art::is_bony(goods.material) {
+        return bone_art::bone_pixel(goods, px, py);
     }
     let last = GOODS_SIDE - 1;
     GOODS_SLOTS[..usize::from(goods.fill)]

@@ -40,6 +40,16 @@ Status: in. `World::lost`, `Event::ColonyLost` at the last death and `Command::S
 - Grief, in mood lost and days from the death: for kin 12 for up to 20 days while the body lies, 6 for up to 10 in a grave, 5 in a coffin; for a friend 8 for up to 12, then 4 for up to 6, or 3 in a coffin. A burial replaces the grief of the death and never adds to it.
 - The auto fort lays out its tomb as before and makes no coffins.
 
+## Bones
+
+- The butcher gives a bone with each carcass (`BUTCHER_BONES`). A big animal leaves more carcasses, so it gives more: a burrowhop 1, a fernstag 3, a tuskhog 4, a gloomback 8.
+- A carcass rots into bones, one for each unit lost. One still lying off the stockpiles after 10 days (`CARCASS_PASSES`) is all bones.
+- A slain great beast of flesh leaves 12 bones of its own kind (wyrm, giant, roc, hydra, titan, or beast bone for a forgotten beast). Demons, cave animals and beasts of ice, smoke and the like leave none.
+- The carpenter works bone into arrows, bolts, carvings, helms, mail and greaves. Armour of bone is as strong as wood, of beast bone as copper: both are weaker than iron. Carvings are for trade and wealth.
+- The colony keeps 80 plain bones (`BONES_KEPT`). Every 2 days half of those over it crumble, into the compost bin if there is one. Beast bones and carvings never crumble.
+- A citizen's body is not goods: it never rots, is never butchered and leaves no bones.
+- The auto fort orders nothing of bone.
+
 ## Jobs
 
 - A **job board** of open jobs (dig, haul, craft, cook, write, ...). Each job has requirements, a location and a priority.

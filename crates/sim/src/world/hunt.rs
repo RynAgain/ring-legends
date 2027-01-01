@@ -23,9 +23,11 @@
 //! Carcasses and raw meat rot on the ground. Every [`ROT_PERIOD`] ticks a
 //! pile of them ages, and once older than [`FRESH_PASSES`] it loses a
 //! share of its free units each pass. Goods hauled to a pile bring their
-//! age along. Cured meat keeps.
+//! age along. Cured meat keeps. A rotted carcass leaves bones (see
+//! [`super::bones`]).
 
 use super::animals::{AnimalId, AnimalOrder, Species};
+use super::bones::CARCASS_PASSES;
 use super::husbandry::TEND_TICKS;
 use super::{ASSIGN_PERIOD, CitizenId, World};
 use crate::{Event, Labors, MaterialId, Pos, Shape, material};
@@ -389,13 +391,19 @@ impl World {
             if pile.age <= FRESH_PASSES {
                 continue;
             }
-            let lost = (pile.amount / ROT_SHARE)
-                .max(1)
-                .min(pile.amount - pile.reserved);
+            let bare = pile.material == material::CARCASS
+                && pile.age >= CARCASS_PASSES
+                && !self.stockpile.contains(&p);
+            let share = if bare {
+                pile.amount
+            } else {
+                pile.amount / ROT_SHARE
+            };
+            let lost = share.max(1).min(pile.amount - pile.reserved);
             if lost > 0 {
                 pile.amount -= lost;
                 emptied.push(p);
-                rotted.push((p, lost));
+                rotted.push((p, pile.material, lost));
             }
         }
         if !emptied.is_empty() {
@@ -404,9 +412,13 @@ impl World {
         for p in emptied {
             self.prune(p);
         }
-        for (p, lost) in rotted {
+        for (p, material, lost) in rotted {
             self.leave_scraps(p, lost);
+            if material == material::CARCASS {
+                self.drop_goods(p, material::BONE, lost);
+            }
         }
+        self.crumble_bones();
     }
 
     /// Hunters and their animals point at each other, and orders fit

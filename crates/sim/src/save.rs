@@ -15,7 +15,8 @@ pub(crate) const MAGIC: &[u8; 4] = b"RLSV";
 /// 90: the dead without a grave; the debug mark once more after the world.
 /// 91: the realm whose capital the colony is.
 /// 92: the fort's name and who struck which coins, last in the world.
-pub const SAVE_VERSION: u32 = 92;
+/// 93: bones, no change of shape: an older game has no name for them.
+pub const SAVE_VERSION: u32 = 93;
 /// The oldest save still read; its labor experience counts on the old
 /// curve.
 pub(crate) const OLD_CURVE_VERSION: u32 = 74;
@@ -276,6 +277,15 @@ impl Atlas {
 mod tests {
     use super::*;
     use crate::{Map, Rng};
+
+    #[test]
+    fn saves_of_the_last_versions_before_bones_load_unchanged() {
+        let w = World::new(Map::layered(1, 1, 1, 5, &mut Rng::new(3)));
+        for version in [DEBUG_VERSION, REMAINS_VERSION, RULER_VERSION, COINS_VERSION] {
+            let old = World::load_bytes(&w.save_bytes_as(version)).expect("an old save loads");
+            assert_eq!(old.state_hash(), w.state_hash(), "version {version}");
+        }
+    }
 
     #[test]
     fn a_save_from_before_material_picks_loads() {

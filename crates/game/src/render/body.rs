@@ -11,7 +11,7 @@ mod worn;
 use super::pixel::{SPRITE, goods_color, scale};
 use super::{CitizenLook, Facing, Folk, LifeStage, Outfit, Rgb};
 use hair::Skull;
-use sim::{BodyPart, Dye, Face, FaceMark, Hair, HairStyle, Sex};
+use sim::{BodyPart, Dye, Face, FaceMark, Hair, HairStyle, MaterialId, Sex};
 
 const S: i32 = SPRITE as i32;
 const CLEAR: [u8; 4] = [0; 4];
@@ -464,6 +464,19 @@ pub(super) struct Stance {
 const CHAIR_TOP: Rgb = [168, 126, 82];
 const CHAIR_SIDE: Rgb = [128, 92, 58];
 const CHAIR_EDGE: Rgb = [58, 40, 28];
+
+/// A long bone held across, from column `x0` to `x1`.
+fn long_bone(f: &mut Frame, (x0, x1): (i32, i32), top: i32, m: MaterialId) {
+    let c = goods_color(m);
+    let mut k = Part::default();
+    k.rect(x0 + 1, x1 - 1, top + 2, top + 2, scale(c, 1.1));
+    k.rect(x0 + 1, x1 - 1, top + 3, top + 3, scale(c, 0.75));
+    for x in [x0, x1 - 2] {
+        k.rect(x, x + 2, top, top + 1, scale(c, 1.1));
+        k.rect(x, x + 2, top + 4, top + 5, scale(c, 0.75));
+    }
+    k.stamp(f, OUTLINE);
+}
 
 /// A look standing at rest.
 pub(super) fn citizen_sprite(look: CitizenLook) -> Vec<u8> {
@@ -1313,6 +1326,9 @@ impl Person {
     }
 
     fn crate_box(&self, f: &mut Frame, x0: i32, x1: i32, top: i32) {
+        if let Some(m) = self.look.bones {
+            return long_bone(f, (x0 - 2, x1 + 2), top, m);
+        }
         let bottom = (top + 5).min(SOLE - 1);
         let mut k = Part::default();
         k.rect(x0, x1, top, bottom, CRATE);
@@ -1446,13 +1462,17 @@ impl Person {
             let mut a = Part::default();
             a.line(shoulder, (x1, ctop + 3), 2, c.tunic);
             a.stamp(f, OUTLINE);
-            let mut k = Part::default();
-            k.rect(x1 + 1, x1 + 7, ctop, bottom, CRATE);
-            k.rect(x1 + 1, x1 + 7, ctop, ctop, CRATE_LIGHT);
-            k.rect(x1 + 1, x1 + 7, bottom - 1, bottom, CRATE_DARK);
-            k.rect(x1 + 4, x1 + 4, ctop + 1, bottom, CRATE_DARK);
-            k.stamp(f, OUTLINE);
-            self.coin_heap(f, x1 + 1, x1 + 7, ctop);
+            if let Some(m) = self.look.bones {
+                long_bone(f, (x1, x1 + 10), ctop, m);
+            } else {
+                let mut k = Part::default();
+                k.rect(x1 + 1, x1 + 7, ctop, bottom, CRATE);
+                k.rect(x1 + 1, x1 + 7, ctop, ctop, CRATE_LIGHT);
+                k.rect(x1 + 1, x1 + 7, bottom - 1, bottom, CRATE_DARK);
+                k.rect(x1 + 4, x1 + 4, ctop + 1, bottom, CRATE_DARK);
+                k.stamp(f, OUTLINE);
+                self.coin_heap(f, x1 + 1, x1 + 7, ctop);
+            }
             let mut hand = Part::default();
             hand.rect(x1, x1 + 2, ctop + 3, ctop + 4, c.skin);
             hand.stamp(f, OUTLINE);
