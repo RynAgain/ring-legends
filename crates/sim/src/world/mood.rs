@@ -8,7 +8,7 @@
 //! and smash the nearest piece of furniture.
 
 use super::bonds::BOND_PERIOD;
-use super::{CitizenId, Furniture, World};
+use super::{CitizenId, Furniture, World, Worth, ZoneKind};
 use crate::{Attribute, DAY_TICKS, Event, Facet, Folk, LifeStage, Pos, Rng, TraitEffect};
 
 use super::needs::{Need, Stage};
@@ -46,6 +46,11 @@ fn meal_mood(tier: u8) -> i32 {
 
 /// Room value from which sleeping in one's own room feels fine.
 pub const FINE_ROOM: u32 = 12;
+/// Mood being in a fine place and in a grand one lift, for a day.
+pub const FINE_PLACE_MOOD: i32 = 1;
+pub const GRAND_PLACE_MOOD: i32 = 2;
+/// Days from one such gladness to the next at the soonest.
+pub const GLAD_EVERY_DAYS: u64 = 3;
 pub const STRESS_MAX: u16 = 1_000;
 /// From here on work goes slower.
 pub const STRAINED_AT: u16 = 400;
@@ -141,6 +146,10 @@ pub enum ThoughtKind {
     FriendCoffined,
     /// The dead kin lies in a coffin.
     KinCoffined,
+    /// Was in a fine place, or stood by something finely made.
+    FinePlace,
+    /// Was in a grand place or a finer one.
+    GrandPlace,
 }
 
 impl ThoughtKind {
@@ -168,6 +177,8 @@ impl ThoughtKind {
             ThoughtKind::KinBuried => -6,
             ThoughtKind::FriendCoffined => -3,
             ThoughtKind::KinCoffined => -5,
+            ThoughtKind::FinePlace => FINE_PLACE_MOOD,
+            ThoughtKind::GrandPlace => GRAND_PLACE_MOOD,
             ThoughtKind::NoOffice => -2,
             ThoughtKind::SoakedInRain | ThoughtKind::Cold => -1,
             ThoughtKind::Prayed => 3,
@@ -209,6 +220,7 @@ impl ThoughtKind {
             | ThoughtKind::SleptInOwnRoom
             | ThoughtKind::SleptInFineRoom => 2 * DAY_TICKS,
             ThoughtKind::SleptInDormitory => DAY_TICKS,
+            ThoughtKind::FinePlace | ThoughtKind::GrandPlace => DAY_TICKS,
             ThoughtKind::SleptOnGround => 2 * DAY_TICKS,
             ThoughtKind::SawDeath => 4 * DAY_TICKS,
             ThoughtKind::LostControl | ThoughtKind::TalkedWithFriend => DAY_TICKS,
@@ -266,6 +278,8 @@ impl ThoughtKind {
             ThoughtKind::KinBuried => "mourning family, at peace with the grave",
             ThoughtKind::FriendCoffined => "mourning a friend, at peace with the coffin",
             ThoughtKind::KinCoffined => "mourning family, at peace with the coffin",
+            ThoughtKind::FinePlace => "glad of a fine place",
+            ThoughtKind::GrandPlace => "glad of a grand place",
             ThoughtKind::NoOffice => "has no office for the post",
             ThoughtKind::SoakedInRain => "soaked by the rain",
             ThoughtKind::Cold => "cold in the snow",
@@ -490,6 +504,7 @@ impl World {
                 continue;
             }
             self.feel_state(cid, now);
+            self.feel_place(cid, now);
             self.ring_feelings(cid, now);
             self.strain(cid, now);
         }
@@ -646,6 +661,41 @@ impl World {
             c.feelings.think(ThoughtKind::Ragged, now);
         }
         c.feelings.thoughts.retain(|t| t.until > now);
+    }
+
+    /// Gladness of a beautiful place, on one day in [`GLAD_EVERY_DAYS`]
+    /// of each citizen's own. It never crowds out another thought.
+    pub(super) fn feel_place(&mut self, cid: CitizenId, now: u64) {
+        if !(now / DAY_TICKS + u64::from(cid.index())).is_multiple_of(GLAD_EVERY_DAYS)
+            || self.asleep(cid)
+        {
+            return;
+        }
+        let c = self.citizens.get(cid).expect("live");
+        let thoughts = &c.feelings.thoughts;
+        let glad = |t: &Thought| matches!(t.kind, ThoughtKind::FinePlace | ThoughtKind::GrandPlace);
+        if thoughts.len() >= MAX_THOUGHTS || thoughts.iter().any(glad) {
+            return;
+        }
+        let kind = match self.place_worth(c.pos, cid) {
+            Worth::Plain => return,
+            Worth::Fine => ThoughtKind::FinePlace,
+            Worth::Grand | Worth::Splendid => ThoughtKind::GrandPlace,
+        };
+        let c = self.citizens.get_mut(cid).expect("live");
+        c.feelings.think(kind, now);
+    }
+
+    /// How fine the place at `p` is to `cid`: the room there, or else the
+    /// statues and engravings close by. One's own bedroom is thought of on
+    /// waking, and a cell or a pasture is no sight.
+    fn place_worth(&self, p: Pos, cid: CitizenId) -> Worth {
+        match self.zone_at(p) {
+            Some((_, z)) if matches!(z.kind, ZoneKind::Jail | ZoneKind::Pasture) => Worth::Plain,
+            Some((_, z)) if z.houses(cid) => Worth::Plain,
+            Some((_, z)) => Worth::of(self.room_value(z)),
+            None => Worth::of(self.beauty_near(p)),
+        }
     }
 
     /// Builds or eases stress, and acts on how high it is.

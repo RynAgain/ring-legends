@@ -169,3 +169,74 @@ fn points_rise_with_the_material_and_with_the_cut() {
         .to_vec();
     assert!(cuts[0] < cuts[1]);
 }
+
+/// What `who` thinks of the place at each look over `days` from now on.
+fn glad_days(w: &mut World, who: crate::CitizenId, days: u64) -> Vec<crate::ThoughtKind> {
+    use crate::ThoughtKind::{FinePlace, GrandPlace};
+    let mut found = Vec::new();
+    let mut held = false;
+    let from = w.tick;
+    for tick in (from..from + days * crate::DAY_TICKS).step_by(25) {
+        w.tick = tick;
+        let feelings = &mut w.citizens.get_mut(who).unwrap().feelings;
+        feelings.thoughts.retain(|t| t.until > tick);
+        w.feel_place(who, tick);
+        let thoughts = &w.citizens.get(who).unwrap().feelings.thoughts;
+        let now = (thoughts.iter()).find(|t| matches!(t.kind, FinePlace | GrandPlace));
+        if let Some(t) = now.filter(|_| !held) {
+            found.push(t.kind);
+        }
+        held = now.is_some();
+    }
+    found
+}
+
+#[test]
+fn a_fine_place_gladdens_a_little_and_once_in_three_days() {
+    use crate::ThoughtKind::{FinePlace, GrandPlace};
+    let mut w = testkit::hall();
+    let who = testkit::citizen(&mut w, 6, 6);
+    zone_of(&mut w, crate::ZoneKind::Tavern);
+    assert_eq!(glad_days(&mut w, who, 9), [], "a plain tavern");
+    let shows = Likeness::Beast(BeastKind::Giant);
+    w.put_statue_for_tests(at(4, 4), material::SYLUVEL, shows, 0);
+    w.put_statue_for_tests(at(8, 4), material::SYLUVEL, shows, 0);
+    assert_eq!(glad_days(&mut w, who, 9), [FinePlace; 3]);
+    for x in 3..=9 {
+        w.put_statue_for_tests(at(x, 9), material::SYLUVEL, shows, 0);
+    }
+    assert_eq!(glad_days(&mut w, who, 9), [GrandPlace; 3]);
+    assert_eq!((FinePlace.weight(), GrandPlace.weight()), (1, 2));
+}
+
+#[test]
+fn passing_statues_outside_a_room_gladdens_and_sleep_or_a_full_mind_does_not() {
+    use crate::ThoughtKind::FinePlace;
+    let mut w = testkit::hall();
+    let who = testkit::citizen(&mut w, 20, 6);
+    assert_eq!(glad_days(&mut w, who, 3), []);
+    let shows = Likeness::Beast(BeastKind::Giant);
+    w.put_statue_for_tests(at(18, 4), material::SYLUVEL, shows, 0);
+    w.put_statue_for_tests(at(22, 4), material::SYLUVEL, shows, 0);
+    assert_eq!(glad_days(&mut w, who, 3), [FinePlace]);
+    w.citizens.get_mut(who).unwrap().pos = at(25, 6);
+    assert_eq!(glad_days(&mut w, who, 3), [], "too far to see");
+    w.citizens.get_mut(who).unwrap().pos = at(20, 6);
+    let c = w.citizens.get_mut(who).unwrap();
+    c.errand = Some(crate::Errand {
+        need: crate::Need::Sleep,
+        at: c.pos,
+    });
+    assert!(w.asleep(who));
+    assert_eq!(glad_days(&mut w, who, 3), [], "asleep");
+}
+
+#[test]
+fn a_room_is_called_by_its_value() {
+    use crate::{FINE_ROOM, GRAND_ROOM, SPLENDID_ROOM, Worth};
+    let words =
+        [0, FINE_ROOM - 1, FINE_ROOM, GRAND_ROOM - 1, GRAND_ROOM].map(|v| Worth::of(v).word());
+    assert_eq!(words, ["plain", "plain", "fine", "fine", "grand"]);
+    assert_eq!(Worth::of(SPLENDID_ROOM - 1), Worth::Grand);
+    assert_eq!(Worth::of(SPLENDID_ROOM), Worth::Splendid);
+}

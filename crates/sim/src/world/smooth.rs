@@ -10,6 +10,12 @@ use crate::{Area, Labors, MaterialId, Pos, Shape, material};
 
 /// Ticks of work to smooth one tile.
 pub const SMOOTH_TICKS: u32 = 20;
+/// Room points of an engraving before its cut.
+pub(super) const CUT_POINTS: u32 = 3;
+/// Room value from which a room is called grand, and splendid. From
+/// [`super::FINE_ROOM`] on it is fine.
+pub const GRAND_ROOM: u32 = 60;
+pub const SPLENDID_ROOM: u32 = 150;
 /// Smoothers one assignment pass sends out.
 const SMOOTH_TRIPS_PER_PASS: usize = 4;
 
@@ -19,6 +25,35 @@ pub struct Smooth {
     pub at: Pos,
     pub stand: Pos,
     pub progress: u32,
+}
+
+/// What a room's value is called.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Worth {
+    Plain,
+    Fine,
+    Grand,
+    Splendid,
+}
+
+impl Worth {
+    pub fn of(value: u32) -> Worth {
+        match value {
+            SPLENDID_ROOM.. => Worth::Splendid,
+            GRAND_ROOM.. => Worth::Grand,
+            super::FINE_ROOM.. => Worth::Fine,
+            _ => Worth::Plain,
+        }
+    }
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Worth::Plain => "plain",
+            Worth::Fine => "fine",
+            Worth::Grand => "grand",
+            Worth::Splendid => "splendid",
+        }
+    }
 }
 
 impl World {
@@ -79,7 +114,10 @@ impl World {
             .room_box(zone)
             .positions()
             .map(|p| {
-                let cut = self.engravings.get(&p).map_or(0, |e| 3 + e.quality as u32);
+                let cut = self
+                    .engravings
+                    .get(&p)
+                    .map_or(0, |e| CUT_POINTS + e.quality as u32);
                 let door = self
                     .door_material(p)
                     .map_or(0, |m| material::finish(m).saturating_sub(1));

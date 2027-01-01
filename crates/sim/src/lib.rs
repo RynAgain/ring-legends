@@ -201,6 +201,9 @@ pub use world::{
 };
 pub use world::{DISTRICT_NAME_MAX, DISTRICT_SPARE_MAX, DistrictBeds};
 pub use world::{DebugAction, DebugEvent};
+pub use world::{
+    FINE_PLACE_MOOD, FINE_ROOM, GLAD_EVERY_DAYS, GRAND_PLACE_MOOD, GRAND_ROOM, SPLENDID_ROOM, Worth,
+};
 pub use world::{FLOOD_WARNING, NEAR_MAGMA, StampPlan, StepCounts};
 pub use world::{FORT_TIMEOUT, FORT_TREE_HOLDS, FortFit, FortHold, FortRun};
 pub use world::{FRAYED_AT, Feelings, Mood, STRAINED_AT, STRESS_MAX, Thought, ThoughtKind};

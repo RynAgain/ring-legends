@@ -2,6 +2,7 @@
 //! level. Beauty, danger and room value are worked out when asked; traffic
 //! is a decayed count of steps, saved and hashed.
 
+use super::smooth::CUT_POINTS;
 use super::{Furniture, STATUE_REACH, World};
 use crate::Pos;
 use std::collections::BTreeMap;
@@ -61,7 +62,7 @@ impl World {
             spread(*p, 1);
         }
         for (p, e) in self.engravings.iter().filter(|(p, _)| p.z == z) {
-            spread(*p, 3 + e.quality as u32);
+            spread(*p, CUT_POINTS + e.quality as u32);
         }
         for (p, f) in self.furniture.iter().filter(|(p, _)| p.z == z) {
             if matches!(f, Furniture::Chair | Furniture::Table | Furniture::Bookcase) {
@@ -75,6 +76,17 @@ impl World {
             }
         }
         sums.into_iter().map(|v| (v * 8).min(255) as u8).collect()
+    }
+
+    /// Points of the statues and engravings within [`STATUE_REACH`] of `p`.
+    pub(super) fn beauty_near(&self, p: Pos) -> u32 {
+        around(p, STATUE_REACH)
+            .map(|near| {
+                let cut = self.engravings.get(&near);
+                let cut = cut.map_or(0, |e| CUT_POINTS + e.quality as u32);
+                cut + self.statue_worth(near)
+            })
+            .sum()
     }
 
     /// Nearness to what can hurt on level `z`: raiders and sneaks in

@@ -241,7 +241,10 @@ pub use mechanism::{
     Arm, BRIDGE_RETRY, Bridge, Held, Lever, Mech, MechKind, PISTON_REACH, Piston, Plate,
     SENSOR_FULL, SENSOR_LEVEL, SENSOR_RANGE, Sensor, TRAP_DAMAGE, TRAP_RESET, TRAP_SPENT, Trap,
 };
-pub use mood::{FRAYED_AT, Feelings, Mood, STRAINED_AT, STRESS_MAX, Thought, ThoughtKind};
+pub use mood::{
+    FINE_PLACE_MOOD, FINE_ROOM, FRAYED_AT, Feelings, GLAD_EVERY_DAYS, GRAND_PLACE_MOOD, Mood,
+    STRAINED_AT, STRESS_MAX, Thought, ThoughtKind,
+};
 pub use needs::{Errand, NEEDS, Need, NeedDef, Needs, REST_PER_TICK, Stage};
 pub use needs_report::{
     BedsRow, DayCount, HISTORY_DAYS, MachinesRow, NeedsLog, NeedsReport, SeatsRow, StockRow,
@@ -270,7 +273,7 @@ pub use ring::{RingMark, RingWish, TheOne, WornStage};
 pub use ring_world::{GIVE_STANDING, REFUSE_STANDING, RING_DEMAND_DAYS, RingDemand, RingWord};
 pub use roles::{MAX_ROLES, Role, RoleId};
 pub use rooms::{BED_REST_PER_TICK, Furniture, WAREHOUSE_TILES, Zone, ZoneId, ZoneKind, ZoneNeed};
-pub use smooth::{SMOOTH_TICKS, Smooth};
+pub use smooth::{GRAND_ROOM, SMOOTH_TICKS, SPLENDID_ROOM, Smooth, Worth};
 pub use spells::TEACH_PERIOD;
 pub use squads::{
     Arms, Duty, MAX_MEMBERS, MAX_SQUADS, Order, SLOTS, SQUAD_FLEE_AT, Schedule, Squad, Want, Worn,
