@@ -2,6 +2,8 @@
 //! pointer and who is selected, and the side panels.
 
 use super::*;
+use crate::land::Lands;
+use crate::render::flora;
 use crate::systems::wet_digs;
 use sim::{Citizen, FLOOD_WARNING, NEAR_MAGMA, RingWish, Tile};
 
@@ -2031,7 +2033,10 @@ pub(crate) fn need_word(need: Need, stage: Stage) -> &'static str {
 /// whether its fruit is ripe, and whether it is picked by climbing (in
 /// the Gather zone) or falls in autumn.
 pub(crate) fn plant_text(world: &World, at: sim::Pos, plant: &sim::Plant) -> String {
-    let mut s = format!(", {}", plant.kind.name());
+    let map = world.map();
+    let (wide, tall, _) = map.size();
+    let (land, wet) = Lands::of(world.world_map(), (wide, tall)).round(map, at);
+    let mut s = format!(", {}", flora::name(plant.kind, land, wet));
     if !plant.grown() {
         return s + ", young";
     }

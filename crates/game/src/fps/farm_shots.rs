@@ -297,6 +297,8 @@ fn sheets_of_every_plant() {
             season,
             marked,
             form,
+            land: crate::land::Land::Meadow,
+            wet: false,
         }),
         ..default()
     };

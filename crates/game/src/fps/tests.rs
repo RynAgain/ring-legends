@@ -919,6 +919,8 @@ fn no_plant_stops_a_step_or_the_aim() {
             season: sim::Season::Summer,
             marked: false,
             form: 0,
+            land: crate::land::Land::Meadow,
+            wet: false,
         }),
         ..default()
     });

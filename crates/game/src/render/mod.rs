@@ -31,7 +31,7 @@ pub use frames::{Pose, citizen_frames, citizen_strip};
 pub(crate) use pixel::{trunk_half, trunk_side};
 /// Side of a great beast's drawing.
 pub const BEAST_SIDE: usize = pixel::BIG;
-use crate::land::{Corners, Lands};
+use crate::land::{Corners, Land, Lands};
 pub use pixel::{BED_GHOST, MonsterLook, dig_color, piece_color, zone_color};
 pub(crate) use pixel::{FELL_MARK, FURROW, SPROUT, crop_color, mix, noise, scale};
 use shapes::{Part, Thing};
@@ -460,8 +460,11 @@ pub struct PlantLook {
     pub season: sim::Season,
     /// A fruit tree marked for felling.
     pub marked: bool,
-    /// Which of its looks a fruit tree has, see [`tree_form`]; 0 otherwise.
+    /// Which of its looks it has, see [`tree_form`].
     pub form: u8,
+    pub land: Land,
+    /// In a wetland, beside open water.
+    pub wet: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

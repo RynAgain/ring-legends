@@ -1,10 +1,11 @@
-//! Wild plants: grass tufts, shrubs, berry bushes and fruit trees, drawn
-//! by the season. Grass browns and bushes go bare in winter, berries show
+//! Wild plants: grass, shrubs, berry bushes and fruit trees, drawn by the
+//! season and, all but the trees, by the land they grow in. Grass browns and bushes go bare in winter, berries show
 //! pale until ripe and red when ripe, and a fruit tree shows its fruit.
 
-use super::pixel::{PX, scale};
+use super::pixel::{PX, mix, scale};
 use super::wood;
 use super::{PlantLook, Rgb};
+use crate::land::Land;
 use sim::{PlantKind, Season};
 
 pub(crate) const GRASS: Rgb = [92, 156, 64];
@@ -24,6 +25,15 @@ pub(crate) const APPLE_RIPE: Rgb = [208, 52, 44];
 pub(crate) const PEAR_RIPE: Rgb = [214, 204, 76];
 pub(crate) const FRUIT_GREEN: Rgb = [140, 176, 88];
 const BARK: Rgb = [96, 66, 40];
+pub(crate) const FERN: Rgb = [96, 158, 66];
+const REED: Rgb = [136, 158, 84];
+pub(crate) const REED_HEAD: Rgb = [110, 68, 40];
+const SEDGE: Rgb = [118, 138, 78];
+const STRAW: Rgb = [204, 180, 100];
+const STRAW_EAR: Rgb = [226, 204, 138];
+const COTTON: Rgb = [240, 240, 232];
+pub(crate) const BRUSH: Rgb = [132, 98, 62];
+const HEATHER: Rgb = [176, 112, 178];
 pub(crate) const CAP: Rgb = [132, 118, 168];
 pub(crate) const CAP_RIPE: Rgb = [178, 150, 214];
 pub(crate) const STALK: Rgb = [214, 208, 196];
@@ -34,9 +44,12 @@ pub(super) fn plant_pixel(look: PlantLook, px: i32, py: i32) -> Option<Rgb> {
         return Some(mark);
     }
     let winter = look.season == Season::Winter;
+    // Half of them stand the other way round.
+    let turned = look.form == 1 && look.kind.wood().is_none();
+    let px = if turned { PX - 1 - px } else { px };
     match look.kind {
         PlantKind::Grass => grass(look, winter, px, py),
-        PlantKind::Shrub => round(look, winter, (SHRUB, SHRUB_DARK), 7, px, py),
+        PlantKind::Shrub => shrub(look, winter, px, py),
         PlantKind::Berrybush => berry_bush(look, winter, px, py),
         PlantKind::Apple | PlantKind::Pear => fruit_tree(look, winter, px, py).map(|c| {
             // The trunk shows the bark of the wood it gives.
@@ -60,38 +73,242 @@ fn dimcap(look: PlantLook, px: i32, py: i32) -> Option<Rgb> {
     stalk.then_some(STALK)
 }
 
-/// Blades standing in the lower half of the tile, shorter when young.
+/// A stroke from one point to another, and how many pixels wide.
+type Stroke = ((f32, f32), (f32, f32), f32);
+
+fn on((a, b, wide): Stroke, px: i32, py: i32) -> bool {
+    let (px, py) = (px as f32 - a.0, py as f32 - a.1);
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let along = ((px * dx + py * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+    (px - dx * along).hypot(py - dy * along) <= wide / 2.0
+}
+
+/// The blades of a land: their colour, that of their tips if it differs, and
+/// where each stands and how high.
+pub(crate) fn blades(land: Land, wet: bool) -> (Rgb, Option<Rgb>, &'static [(i32, i32)]) {
+    const MEADOW: [(i32, i32); 6] = [(5, 9), (10, 6), (15, 11), (20, 7), (25, 10), (28, 5)];
+    match land {
+        Land::Wetland if wet => (
+            REED,
+            Some(REED_HEAD),
+            &[(3, 17), (8, 24), (14, 20), (19, 26), (25, 21), (29, 14)],
+        ),
+        Land::Wetland => (
+            SEDGE,
+            None,
+            &[(3, 10), (7, 14), (12, 16), (17, 13), (22, 15), (27, 11)],
+        ),
+        Land::Steppe => (
+            STRAW,
+            Some(STRAW_EAR),
+            &[(3, 13), (8, 18), (13, 15), (18, 20), (23, 16), (28, 12)],
+        ),
+        Land::Desert => (STRAW, None, &[(12, 6), (15, 9), (19, 7)]),
+        Land::Tundra => (
+            [124, 132, 88],
+            Some(COTTON),
+            &[(6, 8), (12, 12), (18, 9), (24, 11)],
+        ),
+        Land::Hills => (
+            [136, 150, 72],
+            None,
+            &[(4, 7), (8, 9), (13, 6), (17, 10), (22, 7), (27, 8)],
+        ),
+        Land::Mountains => ([132, 146, 92], None, &[(11, 7), (15, 9), (19, 6)]),
+        Land::Meadow | Land::Forest => (GRASS, None, &MEADOW),
+    }
+}
+
+/// Dry grass in winter, of the land's own hue.
+pub(crate) fn dried(c: Rgb, winter: bool) -> Rgb {
+    if winter { mix(c, GRASS_DRY, 0.85) } else { c }
+}
+
+/// Blades standing in the lower part of the tile, shorter when young.
 fn grass(look: PlantLook, winter: bool, px: i32, py: i32) -> Option<Rgb> {
-    let blades = [(5, 9), (10, 6), (15, 11), (20, 7), (25, 10), (28, 5)];
-    let color = if winter { GRASS_DRY } else { GRASS };
-    blades.into_iter().find_map(|(x, h)| {
+    if look.land == Land::Forest {
+        return fern(look, winter, px, py);
+    }
+    let (color, tip, blades) = blades(look.land, look.wet);
+    let color = if color == GRASS && winter {
+        GRASS_DRY
+    } else {
+        dried(color, winter)
+    };
+    blades.iter().find_map(|&(x, h)| {
+        // Not all in one row, or the rows show over a whole field.
+        let foot = PX - 1 - (x * 5 + i32::from(look.form) * 4) % 9;
         let h = if look.grown { h } else { h / 2 };
-        let lean = (py - (PX - 1 - h)).max(0) / 5;
-        let on = (px == x + lean || px == x + 1 + lean) && py >= PX - 1 - h && py < PX - 3;
-        on.then_some(color)
+        let lean = (py - (foot - h)).max(0) / 5;
+        if let Some(tip) = tip.filter(|_| look.grown) {
+            let (wide, long) = match look.land {
+                Land::Wetland => (1, 6),
+                Land::Tundra => (1, 3),
+                _ => (0, 5),
+            };
+            let above = py - (foot - h);
+            if (0..long).contains(&above) && (x - wide..=x + 1).contains(&px) {
+                return Some(tip);
+            }
+        }
+        let on = (px == x + lean || px == x + 1 + lean) && py >= foot - h && py < foot - 2;
+        // Darker at the foot where many stand, or they are lost in a pale
+        // ground.
+        let deep = h > 11 && py > foot - h / 3;
+        on.then(|| if deep { scale(color, 0.72) } else { color })
     })
 }
 
-/// A round bush `r` pixels across the middle of the lower tile.
-fn round(look: PlantLook, winter: bool, hues: (Rgb, Rgb), r: i32, px: i32, py: i32) -> Option<Rgb> {
-    let r = if look.grown { r } else { r / 2 };
-    let (dx, dy) = (px - 15, py - (PX - 1 - r - 4));
-    let d2 = dx * dx + dy * dy;
-    if d2 > r * r {
+/// Fronds from one foot, with leaflets down both sides.
+fn fern(look: PlantLook, winter: bool, px: i32, py: i32) -> Option<Rgb> {
+    let size = if look.grown { 1.0 } else { 0.5 };
+    let foot = (15.0, 27.0);
+    let tips = [
+        (-12.0, -7.0),
+        (-8.0, -15.0),
+        (0.0, -19.0),
+        (8.0, -14.0),
+        (12.0, -6.0),
+    ];
+    let hue = dried(FERN, winter);
+    tips.into_iter().enumerate().find_map(|(i, (tx, ty))| {
+        let tip = (foot.0 + tx * size, foot.1 + ty * size);
+        let (dx, dy) = ((tip.0 - foot.0) / 7.0, (tip.1 - foot.1) / 7.0);
+        let shade = if i % 2 == 0 { 1.0 } else { 0.82 };
+        (1..7)
+            .find_map(|k| {
+                let at = (foot.0 + dx * k as f32, foot.1 + dy * k as f32);
+                let long = 0.95 * (7 - k) as f32 / 6.0 + 0.35;
+                [-1.0, 1.0].into_iter().find_map(|side| {
+                    let end = (
+                        at.0 + (dx * 0.7 - dy * side) * long,
+                        at.1 + (dy * 0.7 + dx * side) * long,
+                    );
+                    on((at, end, 1.3), px, py).then(|| scale(hue, shade))
+                })
+            })
+            .or_else(|| on((foot, tip, 1.2), px, py).then(|| scale(hue, shade * 0.7)))
+    })
+}
+
+/// Bare stems fanning out of one foot, forked at the ends.
+fn brush(look: PlantLook, hue: Rgb, px: i32, py: i32) -> Option<Rgb> {
+    let size = if look.grown { 1.0 } else { 0.5 };
+    let foot = (15.0, 27.0);
+    (0..9).find_map(|k| {
+        let lean = k as f32 / 4.0 - 1.0;
+        let high = (15.0 - 5.0 * lean * lean - (k % 3) as f32 * 2.0) * size;
+        let tip = (foot.0 + lean * 12.0 * size, foot.1 - high);
+        let fork = (foot.0 + (tip.0 - foot.0) * 0.6, foot.1 - high * 0.6);
+        let side = (fork.0 + (2.5 - lean * 2.0) * size, fork.1 - 4.5 * size);
+        let shade = [1.0, 0.72, 0.86][k % 3];
+        (on((foot, tip, 1.3), px, py) || on((fork, side, 1.1), px, py)).then(|| scale(hue, shade))
+    })
+}
+
+/// The leaves of a shrub and their shade, and how wide and high it is; the
+/// last is what flowers on it.
+pub(crate) fn shrub_look(land: Land) -> (Rgb, Rgb, (i32, i32), Option<Rgb>) {
+    match land {
+        Land::Meadow => (SHRUB, SHRUB_DARK, (7, 7), None),
+        Land::Forest => ([98, 126, 58], [66, 90, 44], (8, 7), None),
+        Land::Wetland => ([132, 148, 104], [92, 108, 76], (8, 9), None),
+        Land::Steppe => ([148, 156, 122], [112, 120, 94], (7, 6), None),
+        Land::Desert => (BRUSH, scale(BRUSH, 0.72), (8, 7), None),
+        Land::Tundra => ([128, 124, 66], [96, 104, 58], (9, 5), None),
+        Land::Hills => ([96, 100, 64], [74, 78, 52], (9, 5), Some(HEATHER)),
+        Land::Mountains => ([74, 102, 80], [52, 76, 62], (9, 5), None),
+    }
+}
+
+/// Flowers stay on, brown, in winter.
+pub(crate) fn bloom(c: Rgb, winter: bool) -> Rgb {
+    if winter { mix(c, TWIG, 0.7) } else { c }
+}
+
+fn shrub(look: PlantLook, winter: bool, px: i32, py: i32) -> Option<Rgb> {
+    if look.land == Land::Desert {
+        return brush(look, BRUSH, px, py);
+    }
+    let (leaf, dark, size, bloom) = shrub_look(look.land);
+    let size = if look.grown {
+        size
+    } else {
+        (size.0 / 2, size.1 / 2)
+    };
+    // Juniper keeps its needles, and heather its dry heads.
+    let bare = winter && !matches!(look.land, Land::Mountains | Land::Hills);
+    let base = mound(size, bare, (leaf, dark), px, py);
+    let Some(bloom) = bloom else {
+        return base;
+    };
+    let bloom = self::bloom(bloom, winter);
+    // Spikes of it stand over the whole mound.
+    let (x, high) = (px - 15, size.1 * 2);
+    let top = PX - 5 - high + x * x * high / (size.0 * size.0).max(1) / 2;
+    let spike = px % 3 == 0 && x.abs() < size.0 && (top - 3 - px % 2..PX - 8).contains(&py);
+    if spike && (py - top) % 5 != 3 {
+        return Some(if py % 2 == 0 {
+            bloom
+        } else {
+            scale(bloom, 0.84)
+        });
+    }
+    base
+}
+
+/// A bush `size` pixels from its middle to its sides and its top.
+fn mound((rx, ry): (i32, i32), bare: bool, hues: (Rgb, Rgb), px: i32, py: i32) -> Option<Rgb> {
+    let (dx, dy) = (px - 15, py - (PX - 1 - ry - 4));
+    let within = |rx: i32, ry: i32| dx * dx * ry * ry + dy * dy * rx * rx <= rx * rx * ry * ry;
+    if !within(rx, ry) {
         return None;
     }
-    if winter {
+    if bare {
         return ((px + py) % 3 == 0 || (px - py) % 5 == 0).then_some(TWIG);
     }
-    Some(if d2 > (r - 2) * (r - 2) {
-        hues.1
-    } else {
+    Some(if within((rx - 2).max(0), (ry - 2).max(0)) {
         hues.0
+    } else {
+        hues.1
     })
+}
+
+/// The leaves of a berry bush: always a plain green that its berries show
+/// on, a little drier where the land is.
+pub(crate) fn bush_hues(land: Land) -> (Rgb, Rgb) {
+    let dry = match land {
+        Land::Steppe | Land::Desert => 0.35,
+        Land::Tundra | Land::Mountains | Land::Hills => 0.2,
+        _ => 0.0,
+    };
+    (
+        mix(BUSH, [110, 122, 62], dry),
+        mix(BUSH_DARK, [78, 88, 46], dry),
+    )
+}
+
+/// What a wild plant is called where it grows.
+pub(crate) fn name(kind: PlantKind, land: Land, wet: bool) -> &'static str {
+    match (kind, land) {
+        (PlantKind::Grass, Land::Forest) => "fern",
+        (PlantKind::Grass, Land::Wetland) if wet => "reeds",
+        (PlantKind::Grass, Land::Wetland) => "sedge",
+        (PlantKind::Grass, Land::Steppe) => "tall grass",
+        (PlantKind::Grass, Land::Tundra) => "cotton grass",
+        (PlantKind::Shrub, Land::Wetland) => "willow shrub",
+        (PlantKind::Shrub, Land::Steppe) => "sagebrush",
+        (PlantKind::Shrub, Land::Desert) => "dry brush",
+        (PlantKind::Shrub, Land::Tundra) => "dwarf birch",
+        (PlantKind::Shrub, Land::Hills) => "heather",
+        (PlantKind::Shrub, Land::Mountains) => "juniper",
+        _ => kind.name(),
+    }
 }
 
 fn berry_bush(look: PlantLook, winter: bool, px: i32, py: i32) -> Option<Rgb> {
-    let base = round(look, winter, (BUSH, BUSH_DARK), 9, px, py)?;
+    let r = if look.grown { 9 } else { 4 };
+    let base = mound((r, r), winter, bush_hues(look.land), px, py)?;
     if winter || !look.grown || look.season == Season::Spring {
         return Some(base);
     }
@@ -201,6 +418,8 @@ mod tests {
             season,
             marked: false,
             form: 0,
+            land: Land::Meadow,
+            wet: false,
         }
     }
 
@@ -236,5 +455,67 @@ mod tests {
         assert!(apple.contains(&Some(APPLE_RIPE)));
         let pear = seen(look(PlantKind::Pear, Season::Summer, true));
         assert!(pear.contains(&Some(PEAR_RIPE)));
+    }
+
+    /// Where a plant grows, with a wetland's shore apart.
+    fn places() -> impl Iterator<Item = (Land, bool)> {
+        let dry = Land::ALL.into_iter().map(|land| (land, false));
+        dry.chain([(Land::Wetland, true)])
+    }
+
+    #[test]
+    fn grass_and_shrubs_look_their_own_in_every_land() {
+        for season in [Season::Summer, Season::Winter] {
+            for kind in [PlantKind::Grass, PlantKind::Shrub] {
+                let mut seen_by = Vec::new();
+                for (land, wet) in places() {
+                    let look = PlantLook {
+                        land,
+                        wet,
+                        ..look(kind, season, false)
+                    };
+                    let picture = seen(look);
+                    assert!(
+                        picture.iter().flatten().count() > 12,
+                        "{kind:?} in {land:?}"
+                    );
+                    seen_by.push(picture);
+                }
+                if kind == PlantKind::Shrub {
+                    seen_by.pop();
+                }
+                let count = seen_by.len();
+                seen_by.sort();
+                seen_by.dedup();
+                // Bushes of one size are bare alike in winter.
+                let alike = if season == Season::Winter { 2 } else { 0 };
+                assert!(seen_by.len() + alike >= count, "{kind:?} {season:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn ripe_berries_stand_out_in_every_land_and_nothing_else_has_them() {
+        let far = |a: Rgb, b: Rgb| (0..3).map(|i| a[i].abs_diff(b[i]) as u32).sum::<u32>();
+        for (land, wet) in places() {
+            let of = |kind| PlantLook {
+                land,
+                wet,
+                ..look(kind, Season::Summer, true)
+            };
+            let bush = seen(of(PlantKind::Berrybush));
+            let ripe = bush.iter().filter(|&&c| c == Some(BERRY_RIPE)).count();
+            assert!(ripe >= 10, "{ripe} in {land:?}");
+            let (leaf, dark) = bush_hues(land);
+            assert!(
+                far(leaf, BERRY_RIPE) > 150 && far(dark, BERRY_RIPE) > 130,
+                "{land:?}"
+            );
+            for kind in [PlantKind::Grass, PlantKind::Shrub] {
+                let close = seen(of(kind)).into_iter().flatten();
+                let close = close.filter(|&c| far(c, BERRY_RIPE) < 60).count();
+                assert_eq!(close, 0, "{kind:?} in {land:?}");
+            }
+        }
     }
 }

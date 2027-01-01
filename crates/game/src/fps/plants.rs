@@ -5,6 +5,7 @@
 use super::atlas::{Atlas, Tex, uv};
 use super::mesh::Quads;
 use super::scene::LEVEL;
+use crate::land::Land;
 use crate::render::flora::{self, orchard_heads, orchard_look};
 use crate::render::{FELL_MARK, FURROW, PlantLook, PlotStage, Rgb, SPROUT, TreeLook};
 use crate::render::{crop_color, mix, scale};
@@ -502,55 +503,25 @@ pub fn wild(kit: &mut Kit, p: Pos, room: f32, look: PlantLook) {
     let middle = [p.x as f32 + 0.5, floor, p.y as f32 + 0.5];
     let winter = look.season == Season::Winter;
     match look.kind {
-        PlantKind::Grass => {
-            let base = if winter {
-                flora::GRASS_DRY
-            } else {
-                flora::GRASS
-            };
-            let hues = [0.82, 1.0].map(|f| kit.hue(scale(base, f), scale(base, f * 0.86)));
-            for tuft in 0..3 {
-                let at = [
-                    middle[0] + span(rng, -0.34, 0.34),
-                    floor,
-                    middle[2] + span(rng, -0.34, 0.34),
-                ];
-                let size = span(rng, 0.75, 1.25) * if look.grown { 1.0 } else { 0.5 };
-                kit.stand(at, size, rng);
-                let (blades, wide) = if kit.far { (2, 0.06) } else { (5, 0.032) };
-                for k in 0..blades {
-                    let (sin, cos) = (k as f32 * 1.3).sin_cos();
-                    let out = 0.04 + 0.028 * k as f32;
-                    let from = [cos * 0.02, -0.01, sin * 0.02];
-                    let to = [cos * out, 0.33 - 0.035 * k as f32, sin * out];
-                    kit.leaf(hues[(tuft + k) % 2], from, to, wide);
-                }
-            }
+        PlantKind::Grass if look.land == Land::Forest => {
+            let size = if look.grown { 1.0 } else { 0.5 };
+            kit.stand(middle, size * span(rng, 0.85, 1.1), rng);
+            fern(kit, flora::dried(flora::FERN, winter));
         }
+        PlantKind::Grass => grass(kit, middle, rng, look, winter),
         PlantKind::Shrub => {
             let size = if look.grown { 1.0 } else { 0.5 };
             kit.stand(middle, size * span(rng, 0.9, 1.1), rng);
-            if winter {
-                return twigs(kit, 0.42);
-            }
-            let leaves = [
-                kit.hue(flora::SHRUB, flora::SHRUB_DARK),
-                kit.hue(flora::SHRUB_DARK, flora::SHRUB),
-            ];
-            kit.clump(leaves, 6, [0.02, 0.16, 0.0], 0.19, 0.24, false);
-            kit.clump(leaves, 5, [-0.15, 0.1, 0.08], 0.14, 0.15, false);
-            kit.clump(leaves, 5, [0.13, 0.09, -0.11], 0.13, 0.14, false);
+            shrub(kit, look.land, winter);
         }
         PlantKind::Berrybush => {
             let size = if look.grown { 1.0 } else { 0.5 };
             kit.stand(middle, size * span(rng, 0.92, 1.08), rng);
             if winter {
-                return twigs(kit, 0.52);
+                return twigs(kit, flora::TWIG, 0.52);
             }
-            let leaves = [
-                kit.hue(flora::BUSH, flora::BUSH_DARK),
-                kit.hue(flora::BUSH_DARK, flora::BUSH),
-            ];
+            let (leaf, dark) = flora::bush_hues(look.land);
+            let leaves = [kit.hue(leaf, dark), kit.hue(dark, leaf)];
             let lumps = [
                 ([0.0, 0.23, 0.0], 0.24, 0.31),
                 ([-0.19, 0.12, -0.08], 0.16, 0.19),
@@ -595,9 +566,158 @@ pub fn wild(kit: &mut Kit, p: Pos, room: f32, look: PlantLook) {
     }
 }
 
+/// Blades in tufts, with what stands on top of them.
+fn grass(kit: &mut Kit, middle: [f32; 3], rng: &mut Rng, look: PlantLook, winter: bool) {
+    let (base, tip, _) = flora::blades(look.land, look.wet);
+    let base = if base == flora::GRASS && winter {
+        flora::GRASS_DRY
+    } else {
+        flora::dried(base, winter)
+    };
+    // How many tufts and blades, how high they are and how far they lean.
+    let (tufts, blades, high, lean) = match look.land {
+        Land::Wetland if look.wet => (3, 4, 0.78, 0.7),
+        Land::Wetland => (3, 5, 0.5, 1.6),
+        Land::Steppe => (3, 3, 0.56, 1.3),
+        Land::Desert => (1, 5, 0.24, 1.4),
+        Land::Tundra => (2, 4, 0.3, 1.0),
+        Land::Hills => (3, 4, 0.26, 1.0),
+        Land::Mountains => (2, 4, 0.22, 1.2),
+        Land::Meadow | Land::Forest => (3, 5, 0.33, 1.0),
+    };
+    let hues = [0.82, 1.0].map(|f| kit.hue(scale(base, f), scale(base, f * 0.86)));
+    let top = tip.map(|c| kit.hue(c, scale(c, 0.84)));
+    let wide = if look.wet && look.land == Land::Wetland {
+        1.4
+    } else {
+        1.0
+    };
+    for tuft in 0..tufts {
+        let at = [
+            middle[0] + span(rng, -0.34, 0.34),
+            middle[1],
+            middle[2] + span(rng, -0.34, 0.34),
+        ];
+        let size = span(rng, 0.75, 1.25) * if look.grown { 1.0 } else { 0.5 };
+        kit.stand(at, size, rng);
+        let (blades, wide) = if kit.far {
+            (2, 0.06)
+        } else {
+            (blades, 0.032 * wide)
+        };
+        let ears = match look.land {
+            _ if kit.far => 1,
+            Land::Steppe | Land::Tundra => 2,
+            _ => 3,
+        };
+        for k in 0..blades {
+            let (sin, cos) = (k as f32 * 1.3).sin_cos();
+            let out = (0.04 + 0.028 * k as f32) * lean;
+            let from = [cos * 0.02, -0.01, sin * 0.02];
+            let to = [cos * out, high * (1.0 - 0.106 * k as f32), sin * out];
+            kit.leaf(hues[(tuft + k) % 2], from, to, wide);
+            let Some(top) = top.filter(|_| look.grown && k < ears) else {
+                continue;
+            };
+            let side = [cos * 0.2, sin * 0.2];
+            match look.land {
+                Land::Wetland => kit.spindle(top, 3, to, side, 0.022, [-0.1, 0.0, 0.07]),
+                Land::Tundra => kit.spindle(top, 4, to, side, 0.034, [-0.03, 0.01, 0.045]),
+                _ => {
+                    let end = [to[0] + side[0] * 0.5, to[1] + 0.15, to[2] + side[1] * 0.5];
+                    kit.leaf(top, to, end, wide * 0.5);
+                }
+            }
+        }
+    }
+}
+
+/// Fronds bowing out from one foot.
+fn fern(kit: &mut Kit, base: Rgb) {
+    let hues = [0.84, 1.0].map(|f| kit.hue(scale(base, f), scale(base, f * 0.84)));
+    let fronds = if kit.far { 4 } else { 6 };
+    for i in 0..fronds {
+        let (sin, cos) = (TAU * i as f32 / fronds as f32 + 0.3 * (i % 2) as f32).sin_cos();
+        let (long, high) = [(0.42, 0.3), (0.34, 0.42)][i % 2];
+        let on = |t: f32| {
+            let up = high * (1.0 - (1.5 * t - 1.0) * (1.5 * t - 1.0));
+            [cos * long * t, up, sin * long * t]
+        };
+        if kit.far {
+            kit.leaf(hues[i % 2], [0.0; 3], on(0.9), 0.14);
+            continue;
+        }
+        kit.leaf(hues[i % 2], [0.0; 3], on(0.6), 0.025);
+        kit.leaf(hues[i % 2], on(0.55), on(1.0), 0.07);
+        for k in 0..3 {
+            let t = 0.3 + 0.17 * k as f32;
+            let half = 0.11 - 0.022 * k as f32;
+            let at = on(t);
+            let [a, b] = [-half, half].map(|s| [at[0] - sin * s, at[1] - 0.01, at[2] + cos * s]);
+            kit.leaf(hues[(i + k) % 2], a, b, 0.07);
+        }
+    }
+}
+
+fn shrub(kit: &mut Kit, land: Land, winter: bool) {
+    let (leaf, dark, _, bloom) = flora::shrub_look(land);
+    // Each heap of leaves: where it is, how wide and how high.
+    let lumps = match land {
+        Land::Desert => return twigs(kit, flora::BRUSH, 0.44),
+        Land::Meadow => [
+            ([0.02, 0.16, 0.0], 0.19, 0.24),
+            ([-0.15, 0.1, 0.08], 0.14, 0.15),
+            ([0.13, 0.09, -0.11], 0.13, 0.14),
+        ],
+        Land::Forest => [
+            ([0.02, 0.22, 0.0], 0.21, 0.3),
+            ([-0.16, 0.14, 0.1], 0.16, 0.2),
+            ([0.15, 0.12, -0.12], 0.15, 0.18),
+        ],
+        Land::Wetland => [
+            ([0.0, 0.3, 0.0], 0.16, 0.36),
+            ([-0.15, 0.2, 0.1], 0.12, 0.26),
+            ([0.14, 0.18, -0.1], 0.12, 0.24),
+        ],
+        Land::Steppe => [
+            ([0.03, 0.14, 0.0], 0.17, 0.16),
+            ([-0.17, 0.1, 0.1], 0.13, 0.12),
+            ([0.13, 0.08, -0.15], 0.12, 0.11),
+        ],
+        Land::Tundra | Land::Hills | Land::Mountains => [
+            ([0.06, 0.07, 0.0], 0.24, 0.13),
+            ([-0.18, 0.05, 0.12], 0.17, 0.1),
+            ([0.12, 0.05, -0.19], 0.16, 0.09),
+        ],
+    };
+    if winter && !matches!(land, Land::Hills | Land::Mountains) {
+        let high = 1.05 * (lumps[0].0[1] + lumps[0].2);
+        return twigs(kit, flora::TWIG, high);
+    }
+    let leaves = [kit.hue(leaf, dark), kit.hue(dark, leaf)];
+    for (i, (at, r, h)) in lumps.into_iter().enumerate() {
+        kit.clump(leaves, 6 - i.min(1), at, r, h, false);
+    }
+    let Some(bloom) = bloom else {
+        return;
+    };
+    let bloom = flora::bloom(bloom, winter);
+    let hues = [0.84, 1.0].map(|f| kit.hue(scale(bloom, f), scale(bloom, f * 0.82)));
+    for ([x, y, z], r, h) in lumps {
+        let spikes = if kit.far { 3 } else { 9 };
+        for k in 0..spikes {
+            let (sin, cos) = (k as f32 * 2.4).sin_cos();
+            let out = r * (k as f32 / spikes as f32).sqrt();
+            let foot = [x + cos * out, y + h * 0.5, z + sin * out];
+            let to = [foot[0] + cos * 0.03, y + h + 0.13, foot[2] + sin * 0.03];
+            kit.leaf(hues[k % 2], foot, to, if kit.far { 0.12 } else { 0.05 });
+        }
+    }
+}
+
 /// A bare bush.
-fn twigs(kit: &mut Kit, high: f32) {
-    let bark = kit.hue(flora::TWIG, scale(flora::TWIG, 0.8));
+fn twigs(kit: &mut Kit, bark: Rgb, high: f32) {
+    let bark = kit.hue(bark, scale(bark, 0.8));
     for k in 0..7 {
         let (sin, cos) = (k as f32 * 2.4).sin_cos();
         let (out, up) = (0.35 + 0.1 * (k % 3) as f32, high * (1.0 - 0.07 * k as f32));
@@ -796,7 +916,9 @@ mod tests {
 
     #[test]
     fn every_wild_plant_has_a_shape_in_every_season() {
-        for kind in PlantKind::ALL {
+        let lands = Land::ALL.into_iter().flat_map(|l| [(l, false), (l, true)]);
+        let kinds = lands.flat_map(|at| PlantKind::ALL.map(|kind| (kind, at)));
+        for (kind, (land, wet)) in kinds {
             for season in Season::ALL {
                 let high = [false, true].map(|grown| {
                     let look = PlantLook {
@@ -806,6 +928,8 @@ mod tests {
                         season,
                         marked: false,
                         form: 0,
+                        land,
+                        wet,
                     };
                     let [quads, far] = [false, true]
                         .map(|far| drawn(true, far, |kit| wild(kit, P, f32::MAX, look)));
@@ -814,7 +938,10 @@ mod tests {
                     assert!(past < 0.3, "{kind:?} reaches {past} past its tile");
                     high
                 });
-                assert!(high[0] > 0.05 && high[1] > high[0], "{kind:?} {season:?}");
+                assert!(
+                    high[0] > 0.05 && high[1] > high[0],
+                    "{kind:?} {land:?} {season:?}"
+                );
             }
         }
     }
@@ -830,6 +957,8 @@ mod tests {
                 season: Season::Summer,
                 marked: true,
                 form,
+                land: Land::Meadow,
+                wet: false,
             };
             let quads = drawn(true, false, |kit| wild(kit, P, room, look));
             let (high, _) = reach(&quads);

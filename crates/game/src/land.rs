@@ -3,7 +3,7 @@
 //! It is for drawing alone: to the sim it is all soil.
 
 use crate::render::noise;
-use sim::{Biome, WorldMap};
+use sim::{Biome, Map, Pos, Shape, WorldMap};
 use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -152,6 +152,21 @@ impl Lands {
         let w = self.key.size.0 + 1;
         [(0, 0), (1, 0), (0, 1), (1, 1)]
             .map(|(dx, dy)| self.corners[((y + dy) * w + x + dx) as usize])
+    }
+
+    /// The land a plant at `p` grows in, and whether that is a wetland with
+    /// open water within two tiles, level with it or a step down.
+    pub fn round(&self, map: &Map, p: Pos) -> (Land, bool) {
+        let land = self.at(p.x, p.y)[0].land;
+        let wet = land == Land::Wetland
+            && (-2..=2)
+                .flat_map(|dy| (-2..=2).map(move |dx| p.offset(dx, dy, 0)))
+                .filter_map(|q| match map.get(q)? {
+                    t if t.shape() == Shape::Open => map.get(q.down()),
+                    t => Some(t),
+                })
+                .any(|t| t.revealed() && t.shape() == Shape::Liquid);
+        (land, wet)
     }
 }
 

@@ -1660,6 +1660,8 @@ pub mod dump {
                             season: world.season(),
                             marked: world.orchard().contains_key(&p),
                             form: crate::render::tree_form(p),
+                            land: crate::land::Land::Meadow,
+                            wet: false,
                         };
                         (p, look)
                     }),
@@ -1885,6 +1887,8 @@ pub mod dump {
                     season: sim::Season::Summer,
                     marked: false,
                     form: 0,
+                    land: crate::land::Land::Meadow,
+                    wet: false,
                 };
                 level[at(0)].plant = Some(look);
                 level[at(2)].plant = Some(look);

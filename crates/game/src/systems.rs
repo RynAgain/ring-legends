@@ -1172,14 +1172,18 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
     render::lay_plants(
         map,
         &mut marks,
-        world.plants().iter().map(|(&p, plant)| {
+        (world.plants().iter().filter(|(p, _)| p.z == z)).map(|(&p, plant)| {
+            let form = render::tree_form(p);
+            let (land, wet) = lands.round(map, p);
             let look = PlantLook {
                 kind: plant.kind,
                 grown: plant.grown(),
                 ripe: plant.ripe,
                 season: world.season(),
                 marked: world.orchard().contains_key(&p),
-                form: plant.kind.wood().map_or(0, |_| render::tree_form(p)),
+                form: plant.kind.wood().map_or(form % 2, |_| form),
+                land,
+                wet,
             };
             (p, look)
         }),

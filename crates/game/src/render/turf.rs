@@ -525,8 +525,8 @@ fn share([nw, ne, sw, se]: [f32; 4], x: i32, y: i32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render::{Art, Baked, Decor};
-    use sim::{Map, Pos, Shape, Tile, material};
+    use crate::render::{Art, Baked, Decor, Ghost, Mark, PlantLook, PlotLook, PlotStage};
+    use sim::{DigKind, Map, Pos, Priority, Shape, Tile, ZoneKind, material};
 
     /// A tile of soil as it is drawn, under the sky or a roof.
     fn tile(art: &Baked, decor: Decor, sky: bool) -> Vec<Rgb> {
@@ -579,6 +579,116 @@ mod tests {
             assert_eq!(tile(&art, on(land, 0), false), roofed, "{land:?}");
             assert_ne!(tile(&art, on(land, 0), true), roofed, "{land:?}");
         }
+    }
+
+    /// `RL_LANDS=round1`: every ground down the side and everything that is
+    /// drawn over ground along the top.
+    #[test]
+    #[ignore = "a picture to look at"]
+    fn dump_the_marks() {
+        let art = Baked::new();
+        let plot = |crop, stage, fed, soil| Decor {
+            plot: Some(PlotLook {
+                crop,
+                stage,
+                fed,
+                soil,
+            }),
+            ..Decor::default()
+        };
+        let grain = Some(sim::CropKind::Goldgrain);
+        let none = Decor::default();
+        let mut over = vec![
+            none,
+            plot(None, PlotStage::Tilled, false, false),
+            plot(None, PlotStage::Tilled, true, false),
+            plot(grain, PlotStage::Sprout, false, false),
+            plot(grain, PlotStage::Ripe, false, false),
+            plot(None, PlotStage::Planned, false, true),
+            Decor {
+                stockpile: true,
+                ..none
+            },
+            Decor {
+                burrow: true,
+                ..none
+            },
+            Decor {
+                gather: true,
+                ..none
+            },
+            Decor {
+                ghost: Some(Ghost::Wall),
+                ..none
+            },
+            Decor {
+                ghost: Some(Ghost::Plan),
+                ..none
+            },
+            Decor { up: true, ..none },
+            Decor { down: true, ..none },
+        ];
+        for zone in [
+            ZoneKind::Pasture,
+            ZoneKind::Temple,
+            ZoneKind::Jail,
+            ZoneKind::Office,
+        ] {
+            over.push(Decor {
+                zone: Some(zone),
+                ..none
+            });
+        }
+        for kind in [DigKind::Floor, DigKind::Channel, DigKind::Ramp] {
+            over.push(Decor {
+                mark: Some(Mark {
+                    kind,
+                    priority: Priority::DEFAULT,
+                    blueprint: false,
+                    unreachable: false,
+                }),
+                ..none
+            });
+        }
+        let plants = [
+            (sim::PlantKind::Grass, false),
+            (sim::PlantKind::Grass, true),
+            (sim::PlantKind::Shrub, false),
+            (sim::PlantKind::Berrybush, false),
+        ];
+        let seasons = [sim::Season::Summer, sim::Season::Winter];
+        let (px, grounds) = (PX as usize, Land::ALL.len() * 3);
+        let wide = over.len() + plants.len() * 2;
+        let mut sheet = crate::render::preview::Canvas::new(wide * px, grounds * px);
+        for row in 0..grounds {
+            let (land, patch) = (Land::ALL[row / 3], (row % 3) as u8);
+            let grown = seasons.into_iter().flat_map(|season| {
+                plants.map(|(kind, wet)| Decor {
+                    plant: Some(PlantLook {
+                        kind,
+                        grown: true,
+                        ripe: season == sim::Season::Summer,
+                        season,
+                        marked: false,
+                        form: 0,
+                        land,
+                        wet,
+                    }),
+                    ..none
+                })
+            });
+            for (column, decor) in over.iter().copied().chain(grown).enumerate() {
+                let turf = on(land, patch).turf;
+                let tile = tile(&art, Decor { turf, ..decor }, true);
+                let rgba: Vec<u8> = tile.iter().flat_map(|&[r, g, b]| [r, g, b, 255]).collect();
+                sheet.blit((column * px, row * px), &rgba, px, 1, false);
+            }
+        }
+        let home = std::env::var("HOME").expect("home");
+        let round = std::env::var("RL_LANDS").expect("RL_LANDS");
+        let dir = format!("{home}/.aki/reports/ring-legends-lands/{round}");
+        std::fs::create_dir_all(&dir).expect("a folder");
+        sheet.save(std::path::Path::new(&format!("{dir}/marks.png")));
     }
 
     fn mean(turf: Turf) -> [f32; 3] {
