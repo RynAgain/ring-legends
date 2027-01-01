@@ -248,6 +248,69 @@ impl Search {
         Some((map.pos_of(end), (rank, r)))
     }
 
+    /// The way to the tile `score` rates highest, told how many steps off
+    /// each one is. Nought is no goal; of equals, the nearest. `most` is the
+    /// best any tile that many steps off or further could rate, and ends
+    /// the search once nothing can beat what was found.
+    pub fn richest(
+        &mut self,
+        map: &Map,
+        start: Pos,
+        path: &mut Vec<Pos>,
+        mut score: impl FnMut(Pos, u32) -> u64,
+        most: impl Fn(u32) -> u64,
+    ) -> Option<Pos> {
+        path.clear();
+        self.exhausted = false;
+        self.queue.clear();
+        self.current = self.current.wrapping_add(1);
+        if self.current == 0 {
+            self.stamp.fill(0);
+            self.current = 1;
+        }
+        let start_index = map.index(start)?;
+        self.stamp[start_index] = self.current;
+        self.start = start_index;
+        self.queue.push_back(start_index as u32);
+        let (mut best, mut end) = (0, None);
+        let (mut steps, mut left, mut popped) = (0, 1, 0u32);
+        while let Some(i) = self.queue.pop_front() {
+            popped += 1;
+            let p = map.pos_of(i as usize);
+            let found = score(p, steps);
+            if found > best {
+                (best, end) = (found, Some(p));
+            }
+            let (stamp, parent, queue, current) = (
+                &mut self.stamp,
+                &mut self.parent,
+                &mut self.queue,
+                self.current,
+            );
+            for_each_step(map, p, |n| {
+                let ni = map.index(n).expect("steps stay inside the map");
+                if stamp[ni] != current {
+                    stamp[ni] = current;
+                    parent[ni] = i;
+                    queue.push_back(ni as u32);
+                }
+            });
+            left -= 1;
+            if left == 0 {
+                (steps, left) = (steps + 1, self.queue.len());
+                if end.is_some() && best >= most(steps) {
+                    break;
+                }
+            }
+        }
+        if self.recording {
+            self.visits.push(popped);
+        }
+        self.exhausted = self.queue.is_empty();
+        self.path_to(map, end?, path);
+        end
+    }
+
     /// The cheapest way to the nearest-by-cost tile where `goal` holds,
     /// where each step costs 1 plus whatever `extra` says entering that
     /// tile costs. Slower than [`Search::best`], so used only when some

@@ -140,20 +140,25 @@ impl World {
         self.send_band(from, adults, size)
     }
 
-    /// Goods, loose things and people a raider would walk to.
+    /// Goods and loose things worth a raid, and people a raider would walk to.
     fn prizes(&self) -> BTreeSet<Pos> {
         let used = self.items_in_use();
         let mut out: BTreeSet<Pos> = self
             .piles
             .iter()
-            .filter(|(_, p)| p.amount > p.reserved && super::wealth::unit_value(p.material) > 0)
+            .filter(|(_, p)| {
+                p.amount > p.reserved && super::raid::raid_goods(p.material, 1).is_some()
+            })
             .map(|(&at, _)| at)
             .collect();
         out.extend(
             self.items
                 .iter()
                 .filter(|(i, it)| {
-                    it.carrier.is_none() && it.kind != crate::ItemKind::Book && !used.contains(i)
+                    it.carrier.is_none()
+                        && it.kind != crate::ItemKind::Book
+                        && !used.contains(i)
+                        && self.raid_item(*i).is_some()
                 })
                 .map(|(_, it)| it.at),
         );

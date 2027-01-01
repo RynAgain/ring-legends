@@ -8,10 +8,10 @@
 //! for the map edge once loaded, hurt, outnumbered, routed or out of
 //! time. A raider who dies drops what they carried.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::blows::{BOW_RANGE, DOWN_AT, Stats, Strike, Who, resolve};
-use super::raid::{LORE_DREAD, Loot, RAID_GRACE, RAID_LOAD};
+use super::raid::{LORE_DREAD, Loot, RAID_GRACE, RAID_LOAD, WALK_BASE, raid_goods};
 use super::{AlertLevel, CitizenId, LIFT_TICKS, MOVE_TICKS, RaiderId, World};
 use crate::atlas::hash;
 use crate::lore::Cause;
@@ -38,6 +38,24 @@ const RAIDER_THINK: u64 = 5;
 const RAIDER_SLAIN_STANDING: i8 = 1;
 /// An unsquadded citizen with this much harm runs rather than fights.
 const LIGHT_WOUND: u8 = 2;
+/// What a raider may pick up where they stand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Take {
+    /// Only what is worth a raid.
+    Worthy,
+    /// Anything of value: nothing better is in reach.
+    Any,
+    Nothing,
+}
+
+/// What lies on a tile for a raider: its best load worth a raid (nought
+/// when there is none) and how many raiders it can load.
+#[derive(Default)]
+struct Spot {
+    worth: u64,
+    loads: usize,
+}
+
 const BOOK_SALT: u64 = 0x1f83_d9ab_fb41_bd6b;
 const BLOW_SALT: u64 = 0x5be0_cd19_137e_2179;
 
@@ -549,11 +567,11 @@ impl World {
                 self.head_for_edge(id, age >= stay + RAID_GRACE);
             } else if let Some(s) = sneak {
                 self.sneak_hunt(id, s.threat);
-            } else if (seeker || !self.take_loot(id))
-                && self.raiders.get(id).expect("live").path.is_empty()
-            {
-                self.pick_target(id);
-                if self.raiders.get(id).expect("live").path.is_empty() {
+            } else if self.raiders.get(id).expect("live").path.is_empty() {
+                let take = self.pick_target(id);
+                if self.raiders.get(id).expect("live").path.is_empty()
+                    && (seeker || !self.take_loot(id, take))
+                {
                     self.siege_raider_pulls(id);
                 }
             }
@@ -613,43 +631,70 @@ impl World {
         }
     }
 
-    /// Picks up what lies where the raider stands, goods before items.
-    fn take_loot(&mut self, id: RaiderId) -> bool {
+    /// Picks up the best of what lies where the raider stands.
+    fn take_loot(&mut self, id: RaiderId, take: Take) -> bool {
         let r = self.raiders.get(id).expect("live");
         let pos = r.pos;
-        if r.loot.is_some() {
+        if r.loot.is_some() || take == Take::Nothing {
             return false;
         }
         if self.raider_takes_ring(id) {
             return true;
         }
-        let loot = if let Some(pile) = self.piles.get_mut(&pos)
-            && pile.amount > pile.reserved
-            && super::wealth::unit_value(pile.material) > 0
-        {
-            let amount = (pile.amount - pile.reserved).min(RAID_LOAD);
-            pile.amount -= amount;
-            let material = pile.material;
-            self.prune(pos);
-            self.goods_version += 1;
-            Loot::Goods { material, amount }
-        } else if let Some(item) =
-            self.free_item_at(pos, &self.items_in_use(), self.takes_books(id))
-        {
-            let i = *self.items.get(item).expect("live");
-            if let Some(book) = i.book {
-                self.lose_book(book, crate::LossReason::Raid);
-            } else {
-                self.lift_item(item);
-                self.items.remove(item);
+        // Worth a raid ranks first, then what it is worth.
+        let goods = self
+            .piles
+            .get(&pos)
+            .filter(|p| p.amount > p.reserved)
+            .and_then(|p| {
+                let amount = (p.amount - p.reserved).min(RAID_LOAD);
+                let value = super::wealth::unit_value(p.material) * u64::from(amount);
+                let worthy = raid_goods(p.material, amount).is_some();
+                (value > 0).then_some((worthy, value))
+            });
+        let (used, books) = (self.items_in_use(), self.takes_books(id));
+        let item =
+            self.items_at(pos)
+                .iter()
+                .copied()
+                .filter(|&i| {
+                    self.items.get(i).is_some_and(|it| {
+                        it.carrier.is_none() && (books || it.kind != ItemKind::Book)
+                    }) && !used.contains(&i)
+                })
+                .map(|i| match self.raid_item(i) {
+                    Some(value) => ((true, value), i),
+                    None => ((false, self.item_worth(i)), i),
+                })
+                .max_by_key(|&(rank, i)| (rank, std::cmp::Reverse(i)));
+        let wanted = |rank: &(bool, u64)| rank.0 || take == Take::Any;
+        let goods = goods.filter(wanted);
+        let item = item.filter(|(rank, _)| wanted(rank));
+        let loot = match (goods, item) {
+            (Some(g), i) if i.is_none_or(|(rank, _)| g >= rank) => {
+                let pile = self.piles.get_mut(&pos).expect("checked");
+                let amount = (pile.amount - pile.reserved).min(RAID_LOAD);
+                pile.amount -= amount;
+                let material = pile.material;
+                self.prune(pos);
+                self.goods_version += 1;
+                Loot::Goods { material, amount }
             }
-            Loot::Piece {
-                kind: i.kind,
-                material: i.material,
-                quality: i.quality,
+            (_, Some((_, item))) => {
+                let i = *self.items.get(item).expect("live");
+                if let Some(book) = i.book {
+                    self.lose_book(book, crate::LossReason::Raid);
+                } else {
+                    self.lift_item(item);
+                    self.items.remove(item);
+                }
+                Loot::Piece {
+                    kind: i.kind,
+                    material: i.material,
+                    quality: i.quality,
+                }
             }
-        } else {
-            return false;
+            _ => return false,
         };
         let r = self.raiders.get_mut(id).expect("live");
         r.loot = Some(loot);
@@ -663,37 +708,38 @@ impl World {
         hash(BOOK_SALT, 47, i64::from(id.index()), 0).is_multiple_of(4)
     }
 
-    fn free_item_at(
-        &self,
-        p: Pos,
-        used: &BTreeSet<crate::ItemId>,
-        books: bool,
-    ) -> Option<crate::ItemId> {
-        self.items_at(p).iter().copied().find(|i| {
-            self.items
-                .get(*i)
-                .is_some_and(|it| it.carrier.is_none() && (books || it.kind != ItemKind::Book))
-                && !used.contains(i)
-        })
+    /// Every tile with something a raider would carry off.
+    fn loot_spots(&self, books: bool) -> BTreeMap<Pos, Spot> {
+        let used = self.items_in_use();
+        let mut spots: BTreeMap<Pos, Spot> = BTreeMap::new();
+        for (&at, pile) in &self.piles {
+            let free = pile.amount.saturating_sub(pile.reserved);
+            if free > 0 && super::wealth::unit_value(pile.material) > 0 {
+                let spot = spots.entry(at).or_default();
+                spot.worth = raid_goods(pile.material, free).unwrap_or(0);
+                spot.loads = usize::from(free.div_ceil(RAID_LOAD));
+            }
+        }
+        for (id, it) in self.items.iter() {
+            if it.carrier.is_none() && (books || it.kind != ItemKind::Book) && !used.contains(&id) {
+                let spot = spots.entry(it.at).or_default();
+                spot.worth = spot.worth.max(self.raid_item(id).unwrap_or(0));
+                spot.loads += 1;
+            }
+        }
+        spots
     }
 
-    /// The nearest loot they can reach, or failing that the nearest
-    /// citizen.
-    pub(super) fn pick_target(&mut self, id: RaiderId) {
-        let pos = self.raiders.get(id).expect("live").pos;
-        let used = self.items_in_use();
-        let books = self.takes_books(id);
+    /// The load worth most for its walk that no one else is on the way
+    /// to; with nothing worth a raid in reach a small band takes the
+    /// nearest of the rest; failing that the nearest citizen. Half of an
+    /// army at war goes for the citizens first.
+    pub(super) fn pick_target(&mut self, id: RaiderId) -> Take {
+        let r = self.raiders.get(id).expect("live");
+        let (pos, band, person) = (r.pos, r.band, r.person);
+        let dread = self.dreaded_by(band);
+        let seeker = self.person_seeks(person);
         let mut path = Vec::new();
-        let loose: BTreeSet<Pos> = self
-            .items
-            .iter()
-            .filter(|(i, it)| {
-                it.carrier.is_none() && (books || it.kind != ItemKind::Book) && !used.contains(i)
-            })
-            .map(|(_, it)| it.at)
-            .collect();
-        let dread = self.dreaded_by(self.raiders.get(id).expect("live").band);
-        let seeker = self.person_seeks(self.raiders.get(id).expect("live").person);
         if !seeker && let Some((goal, worn)) = self.raider_ring_goal(id) {
             let found = route_search(&mut self.search, &self.map, pos, &mut path, &dread, |p| {
                 p == goal
@@ -702,31 +748,94 @@ impl World {
                 path.remove(0);
             }
             self.raiders.get_mut(id).expect("live").path = path;
-            return;
+            return Take::Worthy;
         }
-        let (piles, map) = (&self.piles, &self.map);
-        let found = !seeker
-            && route_search(&mut self.search, map, pos, &mut path, &dread, |p| {
-                let goods = piles.get(&p).is_some_and(|pile| {
-                    pile.amount > pile.reserved && super::wealth::unit_value(pile.material) > 0
-                });
-                goods || loose.contains(&p)
+        let band = self.bands.iter().find(|b| b.party == band);
+        let army = band.is_some_and(|b| b.siege.is_some());
+        let at_war = army
+            && band.is_some_and(|b| {
+                self.at_war_with(self.world_map.settlements[usize::from(b.from)].faction)
             });
-        if !found {
-            let folk: BTreeSet<Pos> = self
-                .citizens
-                .iter()
-                .filter(|(_, c)| !c.perch.is_some_and(|p| p.out_of_reach()))
-                .map(|(_, c)| c.pos)
-                .collect();
-            let found = route_search(&mut self.search, &self.map, pos, &mut path, &dread, |p| {
-                folk.contains(&p)
-            });
-            if found && !path.is_empty() {
-                path.remove(0);
+        if at_war && id.index().is_multiple_of(2) && self.walk_to_folk(id, &dread) {
+            return Take::Nothing;
+        }
+        if !seeker {
+            let spots = self.loot_spots(self.takes_books(id));
+            let mut claims: BTreeMap<Pos, usize> = BTreeMap::new();
+            for (other, r) in self.raiders.iter() {
+                if other != id
+                    && !r.leaving
+                    && let Some(&goal) = r.path.first()
+                {
+                    *claims.entry(goal).or_default() += 1;
+                }
+            }
+            const WORTHY: u64 = 1 << 62;
+            let mut worth_in_reach = false;
+            let richest = spots.values().map(|s| s.worth).max().unwrap_or(0);
+            let rate = |worth: u64, steps: u64| WORTHY + worth * 1024 / (steps + WALK_BASE);
+            let most = |steps: u32| match richest {
+                0 => WORTHY - 1 - u64::from(steps),
+                _ => rate(richest, u64::from(steps)),
+            };
+            let score = |p: Pos, steps: u32| {
+                let Some(spot) = spots.get(&p) else {
+                    return 0;
+                };
+                let steps = u64::from(steps);
+                if spot.worth > 0 {
+                    worth_in_reach = true;
+                    if claims.get(&p).is_some_and(|&n| n >= spot.loads) {
+                        return 0;
+                    }
+                    rate(spot.worth, steps)
+                } else if army {
+                    0
+                } else {
+                    WORTHY - 1 - steps
+                }
+            };
+            let goal = self.search.richest(&self.map, pos, &mut path, score, most);
+            if let Some(goal) = goal {
+                let worthy = spots[&goal].worth > 0;
+                if worthy || !worth_in_reach {
+                    if !dread.is_empty() {
+                        route_search(&mut self.search, &self.map, pos, &mut path, &dread, |p| {
+                            p == goal
+                        });
+                    }
+                    self.raiders.get_mut(id).expect("live").path = path;
+                    return if worthy { Take::Worthy } else { Take::Any };
+                }
             }
         }
-        self.raiders.get_mut(id).expect("live").path = path;
+        if !self.walk_to_folk(id, &dread) {
+            self.raiders.get_mut(id).expect("live").path = Vec::new();
+        }
+        Take::Worthy
+    }
+
+    /// Sets the way to beside the nearest citizen. False when none can be
+    /// reached.
+    fn walk_to_folk(&mut self, id: RaiderId, dread: &BTreeSet<Pos>) -> bool {
+        let pos = self.raiders.get(id).expect("live").pos;
+        let folk: BTreeSet<Pos> = self
+            .citizens
+            .iter()
+            .filter(|(_, c)| !c.perch.is_some_and(|p| p.out_of_reach()))
+            .map(|(_, c)| c.pos)
+            .collect();
+        let mut path = Vec::new();
+        let found = route_search(&mut self.search, &self.map, pos, &mut path, dread, |p| {
+            folk.contains(&p)
+        });
+        if found {
+            if !path.is_empty() {
+                path.remove(0);
+            }
+            self.raiders.get_mut(id).expect("live").path = path;
+        }
+        found
     }
 
     fn raiders_move(&mut self) {
@@ -1923,6 +2032,176 @@ pub(super) mod tests {
         assert_eq!(path, Some(ring));
         let (path, ring) = goal(crate::Folk::Orc);
         assert_ne!(path, Some(ring));
+    }
+
+    /// Goods laid on the one-level scene.
+    fn lay(w: &mut World, at: Pos, material: crate::MaterialId, amount: u16) {
+        w.submit(Command::AddGoods {
+            at,
+            material,
+            amount,
+        });
+        w.step();
+    }
+
+    /// The raider alone walks and decides until they hold something.
+    fn walk_until_loaded(w: &mut World, id: RaiderId) -> Option<Loot> {
+        for _ in 0..600 {
+            w.tick += 1;
+            w.raiders_decide();
+            w.raiders_move();
+            let loot = w.raiders.get(id).and_then(|r| r.loot);
+            if loot.is_some() {
+                return loot;
+            }
+        }
+        None
+    }
+
+    /// Walls round the tiles beside `at`, with no way in.
+    fn shut_in(w: &mut World, at: Pos) {
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                if (dx, dy) != (0, 0) {
+                    let stone = crate::Tile::new(material::STONE, crate::Shape::Wall);
+                    w.map.set(at.offset(dx, dy, 0), stone);
+                }
+            }
+        }
+        w.reach.rebuild(&w.map);
+    }
+
+    #[test]
+    fn raiders_pass_logs_by_and_go_in_for_the_gold() {
+        let mut w = scene(0, 1);
+        let rid = w.raiders.id_at(0).unwrap();
+        w.raiders.get_mut(rid).unwrap().pos = Pos::new(1, M, Z);
+        lay(&mut w, Pos::new(4, M, Z), material::WOOD, 40);
+        lay(&mut w, Pos::new(M + 6, M, Z), material::GOLD, 10);
+        let loot = walk_until_loaded(&mut w, rid);
+        assert_eq!(
+            loot,
+            Some(Loot::Goods {
+                material: material::GOLD,
+                amount: 10
+            })
+        );
+    }
+
+    #[test]
+    fn shut_out_a_band_takes_the_logs_and_an_army_besieges() {
+        let set = |army: bool| {
+            let mut w = scene(0, 1);
+            let rid = w.raiders.id_at(0).unwrap();
+            w.raiders.get_mut(rid).unwrap().pos = Pos::new(1, M, Z);
+            let gold = Pos::new(M + 6, M, Z);
+            lay(&mut w, gold, material::GOLD, 10);
+            shut_in(&mut w, gold);
+            lay(&mut w, Pos::new(4, M, Z), material::WOOD, 40);
+            if army {
+                w.bands[0].siege = Some(w.begin_siege(Pos::new(0, M, Z)));
+                w.bands[0].army.set_plan(ArmyPlan::Siege);
+            }
+            (w, rid)
+        };
+        let (mut w, rid) = set(false);
+        assert!(matches!(
+            walk_until_loaded(&mut w, rid),
+            Some(Loot::Goods {
+                material: material::WOOD,
+                ..
+            })
+        ));
+        assert!(w.raiders.get(rid).is_none_or(|r| r.leaving));
+        let (mut w, rid) = set(true);
+        w.siege_tick();
+        assert_eq!(w.bands[0].army.plan, ArmyPlan::Siege);
+        assert_eq!(walk_until_loaded(&mut w, rid), None);
+    }
+
+    #[test]
+    fn a_richer_load_is_worth_a_longer_walk_only_so_far() {
+        let goal = |cloth: u16, gold: u16| {
+            let mut w = scene(0, 1);
+            let rid = w.raiders.id_at(0).unwrap();
+            w.raiders.get_mut(rid).unwrap().pos = Pos::new(1, M, Z);
+            let (near, far) = (Pos::new(5, M, Z), Pos::new(15, M, Z));
+            lay(&mut w, near, material::CLOTH, cloth);
+            lay(&mut w, far, material::GOLD, gold);
+            w.pick_target(rid);
+            w.raiders.get(rid).unwrap().path.first() == Some(&far)
+        };
+        assert!(goal(2, 10), "a far heap of gold");
+        assert!(!goal(20, 1), "not one bit of gold past a load of cloth");
+    }
+
+    #[test]
+    fn two_raiders_do_not_make_for_the_same_single_load() {
+        let mut w = scene(0, 2);
+        let (a, b) = (w.raiders.id_at(0).unwrap(), w.raiders.id_at(1).unwrap());
+        lay(&mut w, Pos::new(M + 6, M, Z), material::GOLD, 10);
+        lay(&mut w, Pos::new(M + 7, M, Z), material::CLOTH, 10);
+        w.pick_target(a);
+        w.pick_target(b);
+        let goal = |id| w.raiders.get(id).unwrap().path.first().copied();
+        assert_eq!(goal(a), Some(Pos::new(M + 6, M, Z)));
+        assert_eq!(goal(b), Some(Pos::new(M + 7, M, Z)));
+    }
+
+    #[test]
+    fn half_an_army_at_war_goes_for_the_people_first() {
+        let goals = |war: bool| {
+            let mut w = scene(1, 2);
+            let gold = Pos::new(M + 6, M, Z);
+            lay(&mut w, gold, material::GOLD, 40);
+            w.bands[0].siege = Some(w.begin_siege(Pos::new(0, M, Z)));
+            if war {
+                w.start_war(w.world_map.settlements[1].faction);
+            }
+            [0, 1].map(|i| {
+                let id = w.raiders.id_at(i).unwrap();
+                w.pick_target(id);
+                w.raiders.get(id).unwrap().path.first() == Some(&gold)
+            })
+        };
+        assert_eq!(goals(false), [true, true]);
+        assert_eq!(goals(true), [false, true]);
+    }
+
+    /// What one raid beat of picking targets costs in a big fort.
+    #[test]
+    #[ignore]
+    fn cost_of_picking_targets() {
+        let mut w = World::new(Map::layered(12, 12, 1, Z, &mut Rng::new(1)));
+        let base = scene(0, 12);
+        w.set_world_map(base.world_map.clone());
+        w.set_people(base.people.clone());
+        for (_, r) in base.raiders.iter() {
+            let mut r = r.clone();
+            r.pos = Pos::new(1, 1, Z);
+            w.raiders.insert(r);
+        }
+        w.bands = base.bands.clone();
+        let side = w.map.size().0;
+        for i in 0..600 {
+            let at = Pos::new(side / 2 + i % 30, side / 2 + i / 30, Z);
+            let m = [material::WOOD, material::CLOTH, material::IRON_BAR][i as usize % 3];
+            w.drop_goods(at, m, 20);
+        }
+        let ids: Vec<_> = w.raiders.iter().map(|(id, _)| id).collect();
+        let from = std::time::Instant::now();
+        for _ in 0..50 {
+            for &id in &ids {
+                w.raiders.get_mut(id).unwrap().path.clear();
+                w.pick_target(id);
+            }
+        }
+        assert_eq!((w.piles.len(), ids.len()), (600, 12));
+        let took = from.elapsed();
+        println!(
+            "map {side}x{side}, 600 piles, 12 raiders: {:?} a pick",
+            took / 600
+        );
     }
 
     #[test]

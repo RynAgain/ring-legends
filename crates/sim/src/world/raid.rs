@@ -41,6 +41,21 @@ pub const RAID_STAY: u64 = 4 * DAY_TICKS;
 pub const RAID_GRACE: u64 = DAY_TICKS;
 /// Units of goods one raider carries off.
 pub const RAID_LOAD: u16 = 20;
+/// A material worth this much a unit is worth a raid: cloth, metal, gems
+/// and coins are, wood, stone, hay, seeds and plain food are not. An item
+/// must be worth this much times the units in one.
+const RAID_WORTH: u64 = 4;
+/// What an artifact, a book or a magic thing draws a raider as, at least.
+const TREASURE_LURE: u64 = 500;
+/// Steps added to every walk when loads are weighed against it, so a
+/// short walk does not beat a far richer load.
+pub(super) const WALK_BASE: u64 = 40;
+
+/// What a load of the goods is worth to a raider, when worth a raid.
+pub(super) fn raid_goods(material: MaterialId, amount: u16) -> Option<u64> {
+    let unit = unit_value(material);
+    (unit >= RAID_WORTH).then(|| unit * u64::from(amount.min(RAID_LOAD)))
+}
 
 /// How long a faction remembers a tile that hurt its raiders.
 pub const LORE_SPAN: u64 = 3 * YEAR_TICKS;
@@ -109,6 +124,18 @@ impl Raider {
     /// Too hurt to fight: they run for the edge.
     pub fn down(&self) -> bool {
         self.body.harm() >= super::blows::DOWN_AT
+    }
+}
+
+impl World {
+    /// What an item is worth to a raider, when worth a raid.
+    pub(super) fn raid_item(&self, id: crate::ItemId) -> Option<u64> {
+        let item = self.items.get(id)?;
+        let worth = self.item_worth(id);
+        if item.artifact.is_some() || item.book.is_some() || item.magic.is_some() {
+            return Some(worth.max(TREASURE_LURE));
+        }
+        (worth >= item_value(crate::material::WOOD, Quality::Plain) * RAID_WORTH).then_some(worth)
     }
 }
 
