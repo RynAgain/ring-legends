@@ -104,6 +104,7 @@ mod rulers;
 mod seats;
 mod siege;
 mod smooth;
+mod snow;
 mod spells;
 mod squads;
 mod stamp_plan;
@@ -284,6 +285,7 @@ pub use ring_world::{GIVE_STANDING, REFUSE_STANDING, RING_DEMAND_DAYS, RingDeman
 pub use roles::{MAX_ROLES, Role, RoleId};
 pub use rooms::{BED_REST_PER_TICK, Furniture, WAREHOUSE_TILES, Zone, ZoneId, ZoneKind, ZoneNeed};
 pub use smooth::{GRAND_ROOM, SMOOTH_TICKS, SPLENDID_ROOM, Smooth, Worth};
+pub use snow::SNOW_MOST;
 pub use spells::TEACH_PERIOD;
 pub use squads::{
     Arms, Duty, MAX_MEMBERS, MAX_SQUADS, Order, SLOTS, SQUAD_FLEE_AT, Schedule, Squad, Want, Worn,
@@ -992,6 +994,9 @@ pub struct World {
     /// [`World::save_bytes`].
     #[serde(skip)]
     pub(crate) strangers: pits::Strangers,
+    /// Behind the strangers in a save.
+    #[serde(skip)]
+    pub(crate) snow: snow::Snow,
 }
 
 impl World {
@@ -1067,6 +1072,7 @@ impl World {
             librarian: Default::default(),
             wishes: Default::default(),
             strangers: Default::default(),
+            snow: Default::default(),
             housing: Housing::default(),
             roles: roles::starter_roles(),
             next_role: roles::starter_roles().len() as RoleId,
@@ -1328,6 +1334,7 @@ impl World {
         if self.tick.is_multiple_of(BLEED_PERIOD) {
             self.bleed();
         }
+        self.run_snow();
         self.fire_engines();
         self.run_machines();
         self.run_belts();
@@ -3105,6 +3112,11 @@ impl World {
         h.write(u64::from(self.ice.frozen));
         for &p in &self.ice.tiles {
             h.pos(p);
+        }
+        h.write(u64::from(self.snow.depth));
+        for (&p, &less) in &self.snow.taken {
+            h.pos(p);
+            h.write(u64::from(less));
         }
         if let Some(c) = self.world_map.climate {
             h.write(c.temperature as u64);

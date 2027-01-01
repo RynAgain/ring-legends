@@ -29,10 +29,12 @@ pub(crate) const MAGIC: &[u8; 4] = b"RLSV";
 /// world.
 /// 102: two new history records, of the First Star's blessing; no change of
 /// shape, but an older game has no name for them.
-/// 104, 105: taken by other work.
+/// 104, 105: never used.
 /// 106: strangers' bodies and burial pits behind the rings, a last zone
 /// kind and thought, and the ash of demons among the materials.
-pub const SAVE_VERSION: u32 = 106;
+/// 107: taken by other work.
+/// 108: lying snow, last of all before the debug mark.
+pub const SAVE_VERSION: u32 = 108;
 /// The oldest save still read; its labor experience counts on the old
 /// curve.
 pub(crate) const OLD_CURVE_VERSION: u32 = 74;
@@ -84,6 +86,8 @@ const OWN_BOOKS_VERSION: u32 = 101;
 const RINGS_VERSION: u32 = 103;
 /// The first version that saves strangers' bodies, behind the rings.
 const STRANGERS_VERSION: u32 = 106;
+/// The first version that saves lying snow, behind the strangers.
+const SNOW_VERSION: u32 = 108;
 pub(crate) const HEADER: usize = MAGIC.len() + 4;
 const ATLAS_MAGIC: &[u8; 4] = b"RLWD";
 pub const ATLAS_VERSION: u32 = 26;
@@ -130,7 +134,8 @@ impl World {
         out.extend_from_slice(&SAVE_VERSION.to_le_bytes());
         let out = postcard::to_extend(self, out).expect("a world always serializes");
         let out = postcard::to_extend(&self.people().rings, out).expect("rings always serialize");
-        let mut out = postcard::to_extend(&self.strangers, out).expect("bodies always serialize");
+        let out = postcard::to_extend(&self.strangers, out).expect("bodies always serialize");
+        let mut out = postcard::to_extend(&self.snow, out).expect("snow always serializes");
         out.push(u8::from(self.debug_used()));
         out
     }
@@ -141,6 +146,12 @@ impl World {
     pub(crate) fn save_bytes_as(&self, version: u32) -> Vec<u8> {
         let mut bytes = self.save_bytes();
         bytes[MAGIC.len()..HEADER].copy_from_slice(&version.to_le_bytes());
+        if version < SNOW_VERSION {
+            let mark = bytes.pop().expect("the debug mark");
+            let snow = bytes.split_off(bytes.len() - 2);
+            assert_eq!(snow, [0, 0], "no snow lies");
+            bytes.push(mark);
+        }
         if version < STRANGERS_VERSION {
             let mark = bytes.pop().expect("the debug mark");
             let none = bytes.split_off(bytes.len() - 2);
@@ -369,10 +380,21 @@ impl World {
             world.strangers = strangers;
             rest
         };
+        let rest = if version < SNOW_VERSION {
+            rest
+        } else {
+            let (snow, rest) =
+                postcard::take_from_bytes(rest).map_err(|e| LoadError::Corrupt(e.to_string()))?;
+            world.snow = snow;
+            rest
+        };
         if !rest.is_empty() {
             return Err(LoadError::Corrupt(format!("{} trailing bytes", rest.len())));
         }
         world.rebuild_scratch();
+        if version < SNOW_VERSION {
+            world.snow_from_days_before();
+        }
         world.weigh_star();
         world.drop_hauler_guild();
         world.play(None);
@@ -443,6 +465,7 @@ mod tests {
             LIBRARIAN_VERSION - 1,
             OWN_BOOKS_VERSION - 1,
             RINGS_VERSION,
+            STRANGERS_VERSION,
         ] {
             let old = World::load_bytes(&w.save_bytes_as(version)).expect("an old save loads");
             assert_eq!(old.state_hash(), w.state_hash(), "version {version}");
