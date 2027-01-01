@@ -328,7 +328,17 @@ fn time_the_bake() {
             let mut bytes = 0;
             for (cx, cy) in (0..CHUNKS.0).flat_map(|x| (0..CHUNKS.1).map(move |y| (x, y))) {
                 let chunk = (cx, cy);
-                bytes += bake_layer(&art, &yard.map, &decor, &stamps, frame, chunk, (Z, Z)).bytes();
+                bytes += bake_layer(
+                    &art,
+                    &yard.map,
+                    &decor,
+                    &stamps,
+                    frame,
+                    chunk,
+                    (Z, Z),
+                    false,
+                )
+                .bytes();
             }
             (t.elapsed(), bytes)
         };
@@ -416,7 +426,7 @@ fn a_planned_bench_is_a_broken_outline_on_the_floor() {
     }
     let shapes = |decor: &[Decor]| {
         let (stamps, frame) = (Stamps::new(0, art.px()), Frame::new(0, (16, 16)));
-        let layer = bake_layer(&art, &map, decor, &stamps, frame, (0, 0), (Z, Z));
+        let layer = bake_layer(&art, &map, decor, &stamps, frame, (0, 0), (Z, Z), false);
         let all = layer.pieces.iter();
         all.filter(|p| p.kind == Kind::Shape).count()
     };
@@ -445,7 +455,7 @@ fn benches_walls_and_people_hide_each_other_in_order() {
     for rot in 0..4 {
         let frame = Frame::new(rot, (16, 16));
         let stamps = Stamps::new(rot, art.px());
-        let layer = bake_layer(&art, &map, &decor, &stamps, frame, (0, 0), (Z, Z));
+        let layer = bake_layer(&art, &map, &decor, &stamps, frame, (0, 0), (Z, Z), false);
         let depth = |p: Pos, kind: Kind| {
             let piece = layer.pieces.iter().find(|q| q.at == p && q.kind == kind);
             layer.depth(frame, piece.expect("drawn"), levels)

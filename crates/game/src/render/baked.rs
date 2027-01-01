@@ -47,6 +47,8 @@ enum Ground {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Layer {
     Shore(u8),
+    /// The wet bank alone, where foam is drawn apart.
+    Bank(u8),
     Stockpile,
     Burrow,
     Gather,
@@ -68,7 +70,10 @@ enum Layer {
     Mark(Mark),
     Roof,
     Ghost(Ghost),
-    Elsewhere { up: bool, down: bool },
+    Elsewhere {
+        up: bool,
+        down: bool,
+    },
 }
 
 /// The pixels a layer changes: index, colour and how much of it to blend
@@ -141,9 +146,16 @@ impl Baked {
         }
     }
 
-    fn water(&self, map: &Map, p: Pos, out: &mut [Rgb]) {
-        self.copy_ground(Ground::Water, p, out);
+    fn water(&self, map: &Map, p: Pos, fill: Option<Rgb>, out: &mut [Rgb]) {
         let banks = shore_banks(map, p);
+        if let Some(c) = fill {
+            out.fill(c);
+            if banks != 0 {
+                apply(out, &self.layer(Layer::Bank(banks)));
+            }
+            return;
+        }
+        self.copy_ground(Ground::Water, p, out);
         if banks != 0 {
             apply(out, &self.layer(Layer::Shore(banks)));
         }
@@ -175,7 +187,7 @@ impl Baked {
 
     /// What shows through open air from the open level `below`: unknown
     /// rock dimly, a wall's colour, water or the floor, dimmed.
-    fn seen_below(&self, map: &Map, below: Tile, p: Pos, out: &mut [Rgb]) {
+    fn seen_below(&self, map: &Map, below: Tile, p: Pos, fill: Option<Rgb>, out: &mut [Rgb]) {
         if !below.revealed() {
             self.copy_ground(Ground::Unknown, p, out);
             blend_all(out, [0; 3], 102);
@@ -184,7 +196,7 @@ impl Baked {
         match below.shape() {
             Shape::Wall => out.fill(scale(material_color(below.material()), 0.42)),
             Shape::Liquid => {
-                self.water(map, p, out);
+                self.water(map, p, fill, out);
                 blend_all(out, OPEN_DARK, 115);
             }
             Shape::Open => out.fill(OPEN_DARK),
@@ -202,14 +214,14 @@ impl Baked {
     /// Open air over more open air: the first thing seen within
     /// [`FAR_LEVELS`] levels down, darker the further it is, so a cliff or
     /// valley floor is not a black void.
-    fn far_floor(&self, map: &Map, p: Pos, out: &mut [Rgb]) {
+    fn far_floor(&self, map: &Map, p: Pos, fill: Option<Rgb>, out: &mut [Rgb]) {
         let mut q = p.down();
         for depth in 2..=FAR_LEVELS {
             q = q.down();
             match map.get(q) {
                 Some(t) if t.revealed() && t.shape() == Shape::Open => {}
                 Some(t) => {
-                    self.seen_below(map, t, q, out);
+                    self.seen_below(map, t, q, fill, out);
                     blend_all(out, OPEN_DARK, (25 * depth).min(200) as u8);
                     return;
                 }
@@ -219,17 +231,18 @@ impl Baked {
         out.fill(OPEN_DARK);
     }
 
-    /// The tile itself, before anything over it.
-    fn base(&self, map: &Map, tile: Tile, p: Pos, out: &mut [Rgb]) {
+    /// The tile itself, before anything over it. `fill` stands in for open
+    /// water, when given.
+    fn base(&self, map: &Map, tile: Tile, p: Pos, fill: Option<Rgb>, out: &mut [Rgb]) {
         if !tile.revealed() {
             return self.copy_ground(Ground::Unknown, p, out);
         }
         match tile.shape() {
             Shape::Open => match map.get(p.down()) {
                 Some(below) if below.revealed() && below.shape() == Shape::Open => {
-                    self.far_floor(map, p, out)
+                    self.far_floor(map, p, fill, out)
                 }
-                Some(below) => self.seen_below(map, below, p.down(), out),
+                Some(below) => self.seen_below(map, below, p.down(), fill, out),
                 None => out.fill(OPEN_DARK),
             },
             Shape::Wall => {
@@ -237,23 +250,15 @@ impl Baked {
                 self.copy_ground(Ground::Rock(m), p, out);
                 apply_shade(out, &self.lips[side_bits(Around::of(map, p))]);
             }
-            Shape::Liquid => self.water(map, p, out),
+            Shape::Liquid => self.water(map, p, fill, out),
             _ => self.ground(tile, p, Around::of(map, p), out),
         }
     }
-}
 
-impl Art for Baked {
-    fn px(&self) -> i32 {
-        PX
-    }
-
-    /// Unrevealed tiles are unknown rock and open tiles a dim view of what
-    /// is below. Over the tile come, in order: stockpile hatching, zone
-    /// tint, plot, tree, furniture, site, goods, item and designation.
-    fn paint(&self, map: &Map, decor: Decor, p: Pos, out: &mut [Rgb]) {
+    /// Paints the tile at `p`, over water all of the colour `fill` if given.
+    fn paint_over(&self, map: &Map, decor: Decor, p: Pos, fill: Option<Rgb>, out: &mut [Rgb]) {
         let tile = map.get(p).expect("inside the map");
-        self.base(map, tile, p, out);
+        self.base(map, tile, p, fill, out);
         if is_roof(map, tile, p) {
             apply(out, &self.layer(Layer::Roof));
         }
@@ -283,8 +288,46 @@ impl Art for Baked {
             }),
         ];
         for layer in layers.into_iter().flatten() {
-            apply(out, &self.layer(layer));
+            match (layer, fill) {
+                (Layer::Flood(depth), Some(fill)) => {
+                    let (c, cover) = flood(depth);
+                    let c = [0, 1, 2].map(|i| {
+                        let (c, still) = (f32::from(c[i]), f32::from(STILL[i]));
+                        let rest = (c - STILL_SHARE * still).max(0.0);
+                        (rest + STILL_SHARE * f32::from(fill[i])).round() as u8
+                    });
+                    blend_all(out, c, cover);
+                }
+                _ => apply(out, &self.layer(layer)),
+            }
         }
+    }
+}
+
+impl Art for Baked {
+    fn px(&self) -> i32 {
+        PX
+    }
+
+    /// Unrevealed tiles are unknown rock and open tiles a dim view of what
+    /// is below. Over the tile come, in order: stockpile hatching, zone
+    /// tint, plot, tree, furniture, site, goods, item and designation.
+    fn paint(&self, map: &Map, decor: Decor, p: Pos, out: &mut [Rgb]) {
+        self.paint_over(map, decor, p, None, out);
+    }
+
+    fn part_water(&self, map: &Map, decor: Decor, p: Pos, out: &mut [[u8; 4]]) -> bool {
+        if decor.water == 0 && !shows_water(map, p) {
+            return false;
+        }
+        let (mut dark, mut light) = (vec![[0; 3]; out.len()], vec![[0; 3]; out.len()]);
+        self.paint_over(map, decor, p, Some([0; 3]), &mut dark);
+        self.paint_over(map, decor, p, Some([255; 3]), &mut light);
+        for ((o, d), l) in out.iter_mut().zip(dark).zip(light) {
+            let share = u16::from(l[1].saturating_sub(d[1]));
+            *o = [d[0], d[1], d[2], 255 - (share * 254 / 255) as u8];
+        }
+        true
     }
 
     fn sprite_px(&self) -> usize {
@@ -376,7 +419,7 @@ fn shape(
 
 fn bake_layer(layer: Layer) -> Overlay {
     match layer {
-        Layer::Shore(banks) => shore(banks),
+        Layer::Shore(banks) => shore(banks, true),
         Layer::Stockpile => overlay(|x, y| ((x + y) % 8 < 2).then_some((STOCKPILE_HATCH, 128))),
         Layer::Burrow => overlay(|x, y| ((x + 8 - y % 8) % 8 < 2).then_some(([90, 200, 120], 140))),
         Layer::Gather => {
@@ -391,14 +434,8 @@ fn bake_layer(layer: Layer) -> Overlay {
             let flame = (x * 3 + y * 5) % 7 < 3;
             Some((if flame { [255, 190, 40] } else { [220, 70, 20] }, 170))
         }),
-        Layer::Flood(depth) => overlay(move |_, _| {
-            // The colour falls faster than the cover rises, so each depth
-            // is darker than the last over any floor, light or dark.
-            Some((
-                [60 - 7 * depth, 140 - 16 * depth, 235 - 25 * depth],
-                150 + 15 * depth,
-            ))
-        }),
+        Layer::Bank(banks) => shore(banks, false),
+        Layer::Flood(depth) => overlay(move |_, _| Some(flood(depth))),
         Layer::Lava(depth) => overlay(move |_, _| Some(([230, 90, 20], 100 + 20 * depth))),
         Layer::Zone(kind) => overlay(|_, _| Some((zone_color(kind), 64))),
         Layer::Plot(look) => overlay(|dx, dy| plot_pixel(look, dx, dy).map(|c| (c, 255))),
@@ -501,7 +538,7 @@ fn bake_layer(layer: Layer) -> Overlay {
 /// A narrow wet bank, broken foam and a band of shallow water. The
 /// repeating pattern wraps across tile edges. Diagonal banks soften the
 /// inside corners where two tiles of open water meet a bend in the shore.
-fn shore(banks: u8) -> Overlay {
+fn shore(banks: u8, foam: bool) -> Overlay {
     overlay(|x, y| {
         let sides = [y, PX - 1 - x, PX - 1 - y, x];
         let along = [x, y, x, y];
@@ -521,11 +558,35 @@ fn shore(banks: u8) -> Overlay {
         match distance {
             0 => Some(([75, 93, 84], 228)),
             1..=2 => Some(([145, 157, 123], 193)),
+            _ if !foam => None,
             3..=4 if grain < 5 => Some(([184, 220, 200], 158)),
             3..=10 => Some(([56, 145, 151], (11 - distance) as u8 * 20)),
             _ => None,
         }
     })
+}
+
+/// The colour and cover of water 1 to 7 deep. The colour falls faster than
+/// the cover rises, so each depth is darker than the last over any floor,
+/// light or dark.
+fn flood(depth: u8) -> (Rgb, u8) {
+    (
+        [60 - 7 * depth, 140 - 16 * depth, 235 - 25 * depth],
+        150 + 15 * depth,
+    )
+}
+
+/// How much of a flood's colour is moving water, and that water's colour
+/// when it stands still, as `water.wesl` has it.
+const STILL_SHARE: f32 = 0.12;
+const STILL: Rgb = [60, 110, 170];
+
+/// Whether open water shows at `p`: there, or down through open air.
+fn shows_water(map: &Map, p: Pos) -> bool {
+    (0..=FAR_LEVELS)
+        .map_while(|d| map.get(p.offset(0, 0, -d)).filter(|t| t.revealed()))
+        .find(|t| t.shape() != Shape::Open)
+        .is_some_and(|t| t.shape() == Shape::Liquid)
 }
 
 fn to_shade(f: f32) -> u16 {
@@ -719,7 +780,7 @@ mod tests {
         let map = Map::new(1, 1, 1, water);
         let (art, p) = (Baked::new(), Pos::new(3, 3, 3));
         let mut out = vec![[0; 3]; AREA];
-        art.base(&map, water, p, &mut out);
+        art.base(&map, water, p, None, &mut out);
         let mut sheet = vec![[0; 3]; AREA];
         art.copy_ground(Ground::Water, p, &mut sheet);
         assert_eq!(out, sheet);
@@ -737,7 +798,7 @@ mod tests {
         map.set(p, water);
         let paint = |map: &Map, tile, at| {
             let mut out = vec![[0; 3]; AREA];
-            art.base(map, tile, at, &mut out);
+            art.base(map, tile, at, None, &mut out);
             out
         };
         let deep = paint(&map, water, p);
@@ -855,7 +916,7 @@ mod tests {
         let map = Map::new(1, 1, 1, floor);
         let p = Pos::new(3, 3, 3);
         let mut base = vec![[0; 3]; AREA];
-        art.base(&map, floor, p, &mut base);
+        art.base(&map, floor, p, None, &mut base);
         let shades: Vec<u32> = (1..=7)
             .map(|depth| {
                 let mut out = base.clone();
@@ -876,7 +937,7 @@ mod tests {
             let mut map = Map::new(1, 1, 1, open);
             map.set(top.offset(0, 0, -levels), floor);
             let mut out = vec![[0; 3]; AREA];
-            art.base(&map, open, top, &mut out);
+            art.base(&map, open, top, None, &mut out);
             out
         };
         let void = vec![OPEN_DARK; AREA];

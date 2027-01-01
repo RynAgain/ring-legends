@@ -46,6 +46,12 @@ pub trait Art: Send + Sync {
     fn px(&self) -> i32;
     /// Paints the tile at `p` into `tile`, `px` by `px` pixels, top row first.
     fn paint(&self, map: &Map, decor: Decor, p: Pos, tile: &mut [Rgb]);
+    /// Where the tile at `p` shows water, paints it for that water to be
+    /// drawn apart, as it moves: each pixel without it, and 255 less the
+    /// share of it to add.
+    fn part_water(&self, _map: &Map, _decor: Decor, _p: Pos, _out: &mut [[u8; 4]]) -> bool {
+        false
+    }
     /// Pixels per creature image edge.
     fn sprite_px(&self) -> usize;
     /// RGBA pixels, `sprite_px` square, transparent around the figure.
@@ -1084,6 +1090,47 @@ pub fn draw_chunk(
     let tiles = (0..CHUNK)
         .flat_map(|ly| (0..CHUNK).map(move |lx| (cx * CHUNK + lx, cy * CHUNK + ly, lx, ly)));
     draw_tiles(art, map, decor, (z, deep), tiles, row, out);
+}
+
+/// Leaves room in a chunk drawn by [`draw_chunk`] for moving water, as
+/// [`Art::part_water`] does in a tile; false where there is none.
+pub fn part_chunk_water(
+    art: &dyn Art,
+    map: &Map,
+    decor: &[Decor],
+    (z, deep): (i32, bool),
+    (cx, cy): (i32, i32),
+    out: &mut [u8],
+) -> bool {
+    let (sx, px) = (map.size().0, art.px() as usize);
+    let row = CHUNK as usize * px;
+    let mut tile = vec![[0; 4]; px * px];
+    let mut any = false;
+    for i in 0..CHUNK * CHUNK {
+        let (lx, ly) = (i % CHUNK, i / CHUNK);
+        let (x, y) = (cx * CHUNK + lx, cy * CHUNK + ly);
+        let p = Pos::new(x, y, z);
+        let (from, marks, shade) = match deep.then(|| deep_target(map, p)).flatten() {
+            Some((far, depth)) => (far, Decor::default(), DEEP_SHADE[depth - 1]),
+            None => (p, decor[(y * sx + x) as usize], 100),
+        };
+        if !art.part_water(map, marks, from, &mut tile) {
+            continue;
+        }
+        any = true;
+        for (i, c) in tile.iter().enumerate() {
+            let (dx, dy) = (lx as usize * px + i % px, ly as usize * px + i / px);
+            let o = (dy * row + dx) * 4;
+            out[o..o + 4].copy_from_slice(&dimmed(*c, shade));
+        }
+    }
+    any
+}
+
+/// `percent` of a pixel as bright, and of the water to add to it.
+pub(crate) fn dimmed([r, g, b, a]: [u8; 4], percent: u32) -> [u8; 4] {
+    let part = |v: u8| (u32::from(v) * percent / 100) as u8;
+    [part(r), part(g), part(b), 255 - part(255 - a)]
 }
 
 /// How many levels down the deep view looks through open air, and what

@@ -45,8 +45,10 @@ mod undo;
 mod units;
 mod view;
 mod watch;
+// Nothing but its tests asks for a single tile yet.
 #[allow(dead_code)]
 mod water;
+mod water_draw;
 #[cfg(test)]
 mod water_shots;
 mod worlds;
@@ -226,6 +228,7 @@ fn game(app: &mut App) {
         .init_resource::<IsoArt>()
         .init_resource::<rain::Rain>()
         .init_resource::<water::Survey>()
+        .add_plugins(water_draw::plugin)
         .init_resource::<Canopy>()
         .init_resource::<IsoBox>()
         .add_systems(Update, apply_ui_scale)
@@ -241,11 +244,12 @@ fn game(app: &mut App) {
                 pointer.run_if(fps::in_fort),
                 step_sim,
                 (
+                    rain::pass,
                     water::survey,
+                    water_draw::resurvey,
                     draw_map,
                     draw_iso,
                     canopy,
-                    rain::pass,
                     rain::draw,
                 )
                     .chain(),

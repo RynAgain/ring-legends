@@ -525,3 +525,48 @@ fn a_quad_shows_its_art_unscaled_and_writes_depth_the_camera_can_tell_apart() {
         assert_eq!(pixels.len() as i32, (x1 - x0) * (y1 - y0) * 4);
     }
 }
+
+#[test]
+fn waves_bake_no_layer_and_move_only_where_there_is_water() {
+    use crate::rain::Rain;
+    use crate::water::Survey;
+    use bevy::render::storage::ShaderBuffer;
+    let map = crate::water::tests::ground(|x, _| x >= 40);
+    let mut sim = Sim::running(World::new(map));
+    sim.paused = false;
+    let at = Pos::new(32, 32, SURFACE);
+    let mut app = iso_app(sim, at.z, at, (3200, 2000));
+    app.init_resource::<Survey>()
+        .init_resource::<Rain>()
+        .init_resource::<Assets<ShaderBuffer>>()
+        .init_resource::<Assets<Above>>()
+        .add_systems(
+            Update,
+            (crate::rain::pass, crate::water::survey)
+                .chain()
+                .before(draw_iso),
+        );
+    settle(&mut app);
+    let clock = |app: &App| {
+        let all = app.world().resource::<Assets<ShaderBuffer>>();
+        app.world().resource::<Survey>().told(all)
+    };
+    let before = clock(&app);
+    for _ in 0..5 {
+        app.world_mut().resource_mut::<Sim>().world.step();
+        assert_eq!(frame(&mut app).baked, 0);
+    }
+    assert_ne!(clock(&app), before);
+    let art = app.world().resource::<IsoArt>();
+    let mut moving = 0;
+    for (&(cx, _, z), layer) in &art.layers {
+        let Some((_, look)) = &layer.quads else {
+            continue;
+        };
+        // The open water begins in the third chunk.
+        let wet = z == SURFACE && (cx + 1) * CHUNK > 40;
+        assert_eq!(matches!(look, Look::Water(_)), wet, "{cx} on {z}");
+        moving += usize::from(wet);
+    }
+    assert!(moving > 0);
+}

@@ -191,9 +191,9 @@ fn scale(c: Rgb, percent: u32) -> Rgb {
     c.map(|v| (u32::from(v) * percent / 100) as u8)
 }
 
-fn average(art: &[Rgb]) -> Rgb {
+fn average<const N: usize>(art: &[[u8; N]]) -> [u8; N] {
     let n = art.len() as u32;
-    [0, 1, 2].map(|i| (art.iter().map(|c| u32::from(c[i])).sum::<u32>() / n) as u8)
+    std::array::from_fn(|i| (art.iter().map(|c| u32::from(c[i])).sum::<u32>() / n) as u8)
 }
 
 /// What a pixel of a block shows: a pixel of the tile's art or its
@@ -411,6 +411,8 @@ pub struct Layer {
     pub h: usize,
     pub rgba: Vec<u8>,
     pub pieces: Vec<Piece>,
+    /// Water shows in it, and its pixels leave room for it.
+    pub water: bool,
     /// Where each piece's pixels are, by slot: left, top, width, height.
     rects: Vec<(u32, u32, u32, u32)>,
     px: i32,
@@ -514,7 +516,7 @@ pub fn tree_place(frame: Frame, p: Pos, px: i32, levels: i32) -> (f32, f32, f32)
 /// furniture.
 type Cell = (
     Piece,
-    Vec<Rgb>,
+    Vec<[u8; 4]>,
     Option<Vec<u8>>,
     Shape,
     Option<(i32, i32)>,
@@ -532,7 +534,9 @@ fn along(map: &Map, p: Pos) -> bool {
 }
 
 /// Bakes level `z` of chunk `chunk` for a view cut at `view`. `decor` is
-/// that level's, as the top-down view draws it.
+/// that level's, as the top-down view draws it. With `apart` the pixels
+/// leave room for water, as [`Art::part_water`] does.
+#[allow(clippy::too_many_arguments)]
 pub fn bake_layer(
     art: &dyn Art,
     map: &Map,
@@ -541,8 +545,10 @@ pub fn bake_layer(
     frame: Frame,
     chunk: (i32, i32),
     (z, view): (i32, i32),
+    apart: bool,
 ) -> Layer {
     let (sx, _, _) = map.size();
+    let mut water = false;
     let px = art.px();
     let mut tile = vec![[0; 3]; (px * px) as usize];
     let mut bare = tile.clone();
@@ -624,7 +630,8 @@ pub fn bake_layer(
                 }
                 rgba
             });
-            let mut face = bare.clone();
+            let mut face: Vec<_> = bare.iter().map(|&[r, g, b]| [r, g, b, 255]).collect();
+            water |= apart && art.part_water(map, flat, p, &mut face);
             if shape == Shape::Ramp {
                 clear_marks(&mut face);
             }
@@ -663,6 +670,7 @@ pub fn bake_layer(
         h: h as usize,
         rgba: vec![0; (w * h) as usize * 4],
         pieces: Vec::with_capacity(slots),
+        water,
         rects: Vec::with_capacity(slots),
         px,
     };
@@ -698,9 +706,10 @@ pub fn bake_layer(
                         MEAN => mean,
                         i => art_px[i as usize],
                     };
-                    let c = scale(c, u32::from(texel.shade));
+                    let [r, g, b] = scale([c[0], c[1], c[2]], u32::from(texel.shade));
+                    let water = scale([255 - c[3]; 3], u32::from(texel.shade))[0];
                     let o = ((t as usize + sy) * layer.w + l as usize + sx) * 4;
-                    layer.rgba[o..o + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+                    layer.rgba[o..o + 4].copy_from_slice(&[r, g, b, 255 - water.min(254)]);
                 }
             }
             layer.pieces.push(piece);
@@ -735,9 +744,9 @@ pub fn bake_layer(
 
 /// Replaces the pale chevron a ramp's art carries with the tile's own
 /// colour, so a slope seen in iso is a clean slope and not a striped one.
-fn clear_marks(art: &mut [Rgb]) {
+fn clear_marks<const N: usize>(art: &mut [[u8; N]]) {
     let mean = average(art);
-    let light = |c: &Rgb| c.iter().map(|&v| u32::from(v)).sum::<u32>();
+    let light = |c: &[u8; N]| c[..3].iter().map(|&v| u32::from(v)).sum::<u32>();
     let limit = light(&mean) + 90;
     for c in art.iter_mut().filter(|c| light(c) > limit) {
         *c = mean;
@@ -1048,13 +1057,13 @@ mod tests {
         let decor = blanks(&map);
         let frame = Frame::new(1, (32, 32));
         let stamps = Stamps::new(1, art.px());
-        let bake = || bake_layer(&art, &map, &decor, &stamps, frame, (0, 0), (4, 4));
+        let bake = || bake_layer(&art, &map, &decor, &stamps, frame, (0, 0), (4, 4), false);
         let (a, b) = (bake(), bake());
         assert_eq!(a.rgba, b.rgba);
         assert_eq!(a.pieces.len(), 256, "a floor on every tile of the chunk");
-        let rock = bake_layer(&art, &map, &decor, &stamps, frame, (0, 0), (2, 4));
+        let rock = bake_layer(&art, &map, &decor, &stamps, frame, (0, 0), (2, 4), false);
         assert!(rock.pieces.len() < 256, "buried rock is not baked");
-        let air = bake_layer(&art, &map, &decor, &stamps, frame, (0, 0), (5, 5));
+        let air = bake_layer(&art, &map, &decor, &stamps, frame, (0, 0), (5, 5), false);
         assert!(air.pieces.is_empty() && air.bytes() == 0);
     }
 
@@ -1217,7 +1226,7 @@ mod tests {
         let art = Baked::new();
         let stamps = Stamps::new(0, art.px());
         let frame = Frame::new(0, (32, 32));
-        let layer = bake_layer(&art, &map, &decor, &stamps, frame, (0, 0), (4, 5));
+        let layer = bake_layer(&art, &map, &decor, &stamps, frame, (0, 0), (4, 5), false);
         let mut seen: Vec<(u32, u32, u32, u32)> = Vec::new();
         for piece in &layer.pieces {
             let r = layer.rect(piece);
@@ -1272,6 +1281,7 @@ mod tests {
             Frame::new(0, (32, 32)),
             (0, 0),
             (4, 4),
+            false,
         );
         let old = 16 * (W + 2 * GUTTER) * 16 * (STAMP_H + 2 * GUTTER) * 4;
         assert!(
@@ -1456,6 +1466,7 @@ pub mod dump {
                         frame,
                         (cx, cy),
                         (z, view),
+                        false,
                     ));
                 }
             }

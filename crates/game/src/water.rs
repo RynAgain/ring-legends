@@ -11,6 +11,7 @@
 //! the nearest sea or lake lies.
 
 use super::*;
+use bevy::render::storage::ShaderBuffer;
 use sim::{Biome, WorldMap};
 use std::collections::VecDeque;
 
@@ -495,13 +496,49 @@ pub(crate) struct Survey {
     pub(crate) waters: Waters,
     /// [`Waters::picture`] as the shaders read it.
     pub(crate) picture: Handle<Image>,
+    /// Seconds of play, which the shaders move the water by: it stands
+    /// still when the game does.
+    pub(crate) clock: Handle<ShaderBuffer>,
+    secs: f32,
+}
+
+/// The clock the shaders read starts over after this long, before its
+/// numbers get too coarse to move by.
+const ROUND: f64 = 36_000.0;
+
+impl Survey {
+    /// The seconds the shaders were last told, out of the buffer itself.
+    #[cfg(test)]
+    pub(crate) fn told(&self, buffers: &Assets<ShaderBuffer>) -> Vec<u8> {
+        use bevy::render::storage::ShaderBufferData;
+        match &buffers.get(&self.clock).expect("a clock").data {
+            ShaderBufferData::Initialized { data, .. } => data.to_vec(),
+            _ => panic!("no seconds"),
+        }
+    }
+
+    fn tell(&mut self, secs: f64, buffers: &mut Assets<ShaderBuffer>) {
+        let secs = (secs % ROUND) as f32;
+        let told = || ShaderBuffer::new(vec![secs], RenderAssetUsages::RENDER_WORLD);
+        if self.clock == Handle::default() {
+            self.clock = buffers.add(told());
+        } else if self.secs != secs {
+            let _ = buffers.insert(&self.clock, told());
+        }
+        self.secs = secs;
+    }
 }
 
 pub(crate) fn survey(
     sim: Res<Sim>,
     mut survey: ResMut<Survey>,
+    rain: Option<Res<crate::rain::Rain>>,
     images: Option<ResMut<Assets<Image>>>,
+    buffers: Option<ResMut<Assets<ShaderBuffer>>>,
 ) {
+    if let Some(mut buffers) = buffers {
+        survey.tell(rain.map_or(0.0, |r| r.secs), &mut buffers);
+    }
     let map = sim.world.map();
     let now = (sim.era, map.version());
     if survey.of == Some(now) {
@@ -544,4 +581,4 @@ fn image(waters: &Waters) -> Image {
 
 #[cfg(test)]
 #[path = "water_tests.rs"]
-mod tests;
+pub(crate) mod tests;

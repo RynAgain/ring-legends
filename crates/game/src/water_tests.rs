@@ -122,3 +122,35 @@ fn looking_over_the_water_again_waits_for_its_shore_to_change() {
     dig(&mut app, on(40, 20));
     assert_ne!(picture(&app), first);
 }
+
+#[test]
+fn water_stands_still_when_the_game_does() {
+    use bevy::render::storage::ShaderBuffer;
+    let mut app = App::new();
+    let mut sim = Sim::running(crate::rain::tests::yard().world);
+    sim.world = World::new(ground(|x, _| x >= 40));
+    app.insert_resource(sim)
+        .init_resource::<Survey>()
+        .init_resource::<crate::rain::Rain>()
+        .init_resource::<Assets<Image>>()
+        .init_resource::<Assets<ShaderBuffer>>()
+        .add_systems(Update, (crate::rain::pass, survey).chain());
+    let mut frame = |paused: bool| {
+        let mut sim = app.world_mut().resource_mut::<Sim>();
+        sim.paused = paused;
+        if !paused {
+            sim.world.step();
+        }
+        app.update();
+        let all = app.world().resource::<Assets<ShaderBuffer>>();
+        let survey = app.world().resource::<Survey>();
+        (survey.told(all), survey.picture.clone())
+    };
+    let first = frame(false);
+    let second = frame(false);
+    assert_ne!(first.0, second.0, "water moves in play");
+    assert_eq!(first.1, second.1, "and nothing else is made again for it");
+    assert_eq!(frame(true), second);
+    assert_eq!(frame(true), second);
+    assert_ne!(frame(false).0, second.0);
+}

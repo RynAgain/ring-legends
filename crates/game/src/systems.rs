@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::people_art::{self, PeopleArt};
+use crate::water_draw::{POOL_Z, Pool, Pools};
 
 /// Wheel notches in one frame's scroll. A mouse wheel reports lines (one
 /// per notch); a macOS trackpad reports pixels, many per frame.
@@ -1228,6 +1229,10 @@ pub(crate) fn draw_map(
     view: Res<View>,
     mut art: ResMut<MapArt>,
     mut images: ResMut<Assets<Image>>,
+    mut commands: Commands,
+    meshes: Option<ResMut<Assets<Mesh>>>,
+    mut water: Pools,
+    pools: Query<(Entity, &Pool)>,
 ) {
     if view.iso {
         return;
@@ -1240,12 +1245,39 @@ pub(crate) fn draw_map(
     }
     let marks = level_decor(world, view.z, view.feel.other_plans == 1);
     let art = &mut *art;
+    let mut meshes = meshes.filter(|_| water.ready());
     for (cx, cy) in art.cache.dirty_chunks(map, &marks, view.z, view.deep) {
-        let handle = &art.chunks[(cy * art.chunks_wide + cx) as usize];
+        let chunk = (cy * art.chunks_wide + cx) as usize;
+        let handle = &art.chunks[chunk];
+        let mut wet = false;
         if let Some(mut image) = images.get_mut(handle)
             && let Some(data) = &mut image.data
         {
             render::draw_chunk(&*art.art, map, &marks, view.z, view.deep, (cx, cy), data);
+            let level = (view.z, view.deep);
+            wet = meshes.is_some()
+                && render::part_chunk_water(&*art.art, map, &marks, level, (cx, cy), data);
+        }
+        let pool = pools.iter().find(|(_, pool)| pool.0 == chunk);
+        let Some(meshes) = meshes.as_mut().filter(|_| wet) else {
+            if let Some((pool, _)) = pool {
+                commands.entity(pool).despawn();
+            }
+            continue;
+        };
+        let size = map.size();
+        if pool.is_none()
+            && let Some(sheet) = water.sheet(handle.clone(), (false, 0), size, (0.0, 1.0))
+        {
+            let (x, y) = render::chunk_center(size, cx, cy);
+            commands.spawn((
+                Pool(chunk),
+                Mesh2d(meshes.add(Rectangle::from_length((CHUNK * TILE) as f32))),
+                MeshMaterial2d(sheet),
+                Transform::from_xyz(x, y, POOL_Z),
+                TopDown,
+                DespawnOnExit(Screen::Playing),
+            ));
         }
     }
     art.drawn = Some(key);

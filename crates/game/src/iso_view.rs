@@ -7,6 +7,7 @@ use super::*;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::sprite_render::AlphaMode2d;
 use render::iso::{self, Frame, Stamps};
+use water_draw::{Above, Pools};
 
 /// The top-down chunk sprites, hidden while the iso view is on.
 #[derive(Component)]
@@ -62,7 +63,14 @@ struct Baked {
     bytes: usize,
     pieces: usize,
     /// The mesh and its material, if the layer has anything to show.
-    quads: Option<(Entity, Handle<ColorMaterial>)>,
+    quads: Option<(Entity, Look)>,
+}
+
+/// What a layer's mesh is drawn with.
+enum Look {
+    Still(Handle<ColorMaterial>),
+    /// With moving water in it.
+    Water(Handle<Above>),
 }
 
 /// What the last pass did, for the debug line and the tests.
@@ -350,6 +358,7 @@ pub(crate) fn draw_iso(
     meshes: Option<ResMut<Assets<Mesh>>>,
     materials: Option<ResMut<Assets<ColorMaterial>>>,
     mut top: Query<&mut Visibility, With<TopDown>>,
+    mut water: Pools,
 ) {
     let shown = if view.iso {
         Visibility::Hidden
@@ -486,10 +495,14 @@ pub(crate) fn draw_iso(
             b.seen = seen;
             if b.fade != fade {
                 b.fade = fade;
-                if let Some((_, handle)) = &b.quads
-                    && let Some(mut material) = materials.get_mut(handle)
-                {
-                    material.color = Color::srgb(fade, fade, fade);
+                match &b.quads {
+                    Some((_, Look::Still(handle))) => {
+                        if let Some(mut material) = materials.get_mut(handle) {
+                            material.color = Color::srgb(fade, fade, fade);
+                        }
+                    }
+                    Some((_, Look::Water(sheet))) => water.light(sheet, fade),
+                    None => {}
                 }
             }
             continue;
@@ -507,6 +520,7 @@ pub(crate) fn draw_iso(
             frame,
             (cx, cy),
             (z, view.z),
+            water.ready(),
         );
         spent += started.elapsed();
         art.stats.baked += 1;
@@ -527,6 +541,16 @@ pub(crate) fn draw_iso(
             images.add(image)
         });
         let quads = image.map(|texture| {
+            let mesh = meshes.add(quad_mesh(&layer, frame, size.2));
+            let mut quads = commands.spawn((Mesh2d(mesh), Transform::default(), IsoPiece));
+            let turned = (true, view.rot);
+            let level = (level_up(z), fade);
+            if layer.water
+                && let Some(sheet) = water.sheet(texture.clone(), turned, size, level)
+            {
+                quads.insert(MeshMaterial2d(sheet.clone()));
+                return (quads.id(), Look::Water(sheet));
+            }
             let material = materials.add(ColorMaterial {
                 color: Color::srgb(fade, fade, fade),
                 // Art is wholly clear or wholly solid; masked meshes write
@@ -535,14 +559,8 @@ pub(crate) fn draw_iso(
                 texture: Some(texture),
                 ..default()
             });
-            let mesh = meshes.add(quad_mesh(&layer, frame, size.2));
-            let e = commands.spawn((
-                Mesh2d(mesh),
-                MeshMaterial2d(material.clone()),
-                Transform::default(),
-                IsoPiece,
-            ));
-            (e.id(), material)
+            quads.insert(MeshMaterial2d(material.clone()));
+            (quads.id(), Look::Still(material))
         });
         art.layers.insert(
             key,
