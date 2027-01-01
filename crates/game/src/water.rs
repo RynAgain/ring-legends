@@ -191,6 +191,25 @@ impl Waters {
         mid.iter().sum::<f32>() / 4.0
     }
 
+    /// The shore's distance and the swell at a spot of the map, as the
+    /// shaders find them in [`Waters::picture`].
+    pub(crate) fn sample(&self, at: Vec2) -> (f32, f32) {
+        let fine = at * FINE as f32 - 0.5;
+        let (from, part) = (fine.floor(), fine - fine.floor());
+        let point = |dx: i32, dy: i32| {
+            let edge = |v: f32, n: usize| (v as i32).clamp(0, (n * FINE) as i32 - 1) as usize;
+            let (x, y) = (
+                edge(from.x + dx as f32, self.wide),
+                edge(from.y + dy as f32, self.tall),
+            );
+            let swell = self.swell[y / FINE * self.wide + x / FINE];
+            Vec2::new(self.off[y * self.wide * FINE + x], swell)
+        };
+        let north = point(0, 0).lerp(point(1, 0), part.x);
+        let south = point(0, 1).lerp(point(1, 1), part.x);
+        north.lerp(south, part.y).into()
+    }
+
     /// Settles which water each tile is, and which way the rivers run.
     fn name(&mut self, world: &WorldMap) {
         let n = self.level.len();
@@ -504,7 +523,7 @@ pub(crate) struct Survey {
 
 /// The clock the shaders read starts over after this long, before its
 /// numbers get too coarse to move by.
-const ROUND: f64 = 36_000.0;
+pub(crate) const ROUND: f64 = 36_000.0;
 
 impl Survey {
     /// The seconds the shaders were last told, out of the buffer itself.

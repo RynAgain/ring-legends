@@ -27,7 +27,6 @@ pub enum Tex {
     /// after tile.
     Wall(MaterialId, u8),
     Unknown,
-    Water(u8, u8),
     Magma,
     /// A part of a piece with a shape of its own.
     Stuff(Stuff, MaterialId),
@@ -231,18 +230,6 @@ fn paint(art: &dyn Art, tex: Tex) -> Vec<[u8; 4]> {
             let p = Pos::new(8 + i32::from(variant), 8, 8);
             opaque(painted_at(art, p, Shape::Wall, m, false, none))
         }
-        // Under open air: rock overhead would count as a bank.
-        Tex::Water(x, y) => {
-            let p = Pos::new(8 + i32::from(x), 8 + i32::from(y), 8);
-            opaque(painted_at(
-                art,
-                p,
-                Shape::Liquid,
-                material::WATER,
-                true,
-                none,
-            ))
-        }
         Tex::Magma => flat(
             Shape::Floor,
             material::STONE,
@@ -335,18 +322,6 @@ fn paint(art: &dyn Art, tex: Tex) -> Vec<[u8; 4]> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn open_water_has_no_shore_round_each_tile() {
-        let art = crate::render::Baked::new();
-        let mean =
-            |px: &[[u8; 4]]| px.iter().map(|c| i32::from(c[0])).sum::<i32>() / px.len() as i32;
-        for x in 0..4 {
-            let tile = paint(&art, Tex::Water(x, 1));
-            let (edge, middle) = (&tile[..PX * 2], &tile[PX * 14..PX * 18]);
-            assert!((mean(edge) - mean(middle)).abs() < 12, "patch {x}");
-        }
-    }
 
     #[test]
     fn a_picture_is_cut_to_the_square_that_holds_it() {

@@ -11,13 +11,13 @@ pub(super) const GROUND: i32 = 4;
 const SIZE: i32 = 32;
 const UP: i32 = GROUND + 1;
 
-fn fill(map: &mut Map, (x0, x1): (i32, i32), (y0, y1): (i32, i32), z: i32, tile: Tile) {
+pub(super) fn fill(map: &mut Map, (x0, x1): (i32, i32), (y0, y1): (i32, i32), z: i32, tile: Tile) {
     for (x, y) in (x0..=x1).flat_map(|x| (y0..=y1).map(move |y| (x, y))) {
         map.set(Pos::new(x, y, z), tile.with_revealed(true));
     }
 }
 
-fn open_ground() -> Map {
+pub(super) fn open_ground() -> Map {
     let air = Tile::new(material::AIR, Shape::Open).with_revealed(true);
     let mut map = Map::new(2, 2, 1, air);
     let all = (0, SIZE - 1);
@@ -34,7 +34,7 @@ fn open_ground() -> Map {
     map
 }
 
-fn floor(m: MaterialId) -> Tile {
+pub(super) fn floor(m: MaterialId) -> Tile {
     Tile::new(m, Shape::Floor)
 }
 
@@ -234,7 +234,7 @@ fn a_bridge_shows_its_edges_over_the_channel_clear_of_the_water() {
     assert_eq!(rims(&grid, Pos::new(11, 15, GROUND)), [(1, 0)]);
     assert_eq!(rims(&grid, Pos::new(20, 14, GROUND)), [(-1, 0), (1, 0)]);
     let under = GROUND as f32 * LEVEL - SLAB;
-    let wet = faces(&grid, &[Layer::Liquid]);
+    let wet = faces(&grid, &[Layer::Water]);
     let wet: Vec<_> = wet.iter().filter(|(_, way)| *way == Vec3::Y).collect();
     assert!(!wet.is_empty());
     for (q, _) in wet {

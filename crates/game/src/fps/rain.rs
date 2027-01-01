@@ -3,8 +3,10 @@
 
 use super::scene::{BRIM, LAKE, LEVEL};
 use super::view::{Scenery, Session, eye_transform, outdoor_colour, sky_step};
+use super::waves;
 use crate::Sim;
 use crate::rain::{Life, Quads, Rain, Top, Tops, drops, ring, specks, style, wet};
+use crate::water::{ROUND, Survey, Waters};
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::prelude::*;
 use sim::{Pos, Shape, World};
@@ -45,7 +47,14 @@ fn surface(world: &World, p: Pos, top: Top) -> f32 {
 }
 
 /// Everything falling near `eye`, as offsets from it.
-fn falling(world: &World, tops: &mut Tops, eye: &Transform, secs: f64) -> Quads {
+/// `waters` has waves lift what lands on them.
+fn falling(
+    world: &World,
+    waters: Option<&Waters>,
+    tops: &mut Tops,
+    eye: &Transform,
+    secs: f64,
+) -> Quads {
     let mut out = Quads::default();
     let Some(style) = style(world.weather()) else {
         return out;
@@ -66,6 +75,12 @@ fn falling(world: &World, tops: &mut Tops, eye: &Transform, secs: f64) -> Quads 
             let p = Pos::new(x, y, top.z);
             let floor = surface(world, p, top);
             let water = wet(world, p, top.shape);
+            let waves = waters.filter(|_| top.shape == Shape::Liquid);
+            let lift = |x: f32, y: f32| {
+                waves.map_or(0.0, |w| {
+                    waves::lift(w, Vec2::new(x, y), (secs % ROUND) as f32)
+                })
+            };
             let height = HEIGHT.max((level + OVERHEAD - top.z) as f32 * LEVEL);
             // Slanting in, a drop must not pass through a roof or a wall.
             let mut clear = |at: Vec3| {
@@ -75,7 +90,8 @@ fn falling(world: &World, tops: &mut Tops, eye: &Transform, secs: f64) -> Quads 
                 })
             };
             drops(style, (x, y), height, 1.0, secs, |drop| {
-                let ground = Vec3::new(drop.at.0, floor, drop.at.1);
+                let (x, y) = drop.at;
+                let ground = Vec3::new(x, floor + lift(x, y), y);
                 let mut square = |middle: Vec3, side: f32, colour| {
                     let middle = middle - at;
                     let side = side.max(middle.length() * HAIR) / 2.0;
@@ -124,7 +140,10 @@ fn falling(world: &World, tops: &mut Tops, eye: &Transform, secs: f64) -> Quads 
                             }
                         }
                         if water {
-                            let place = |(x, y): (f32, f32)| ground - at + Vec3::new(x, 0.02, y);
+                            let place = |(x, y): (f32, f32)| {
+                                let on = Vec2::new(ground.x + x, ground.z + y);
+                                Vec3::new(on.x, floor + lift(on.x, on.y) + 0.02, on.y) - at
+                            };
                             let mut last: Option<[Vec3; 2]> = None;
                             for pair in ring(f) {
                                 let [inner, outer] = pair.map(place);
@@ -152,6 +171,7 @@ pub(super) fn rain(
     session: Option<ResMut<Session>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    survey: Res<Survey>,
 ) {
     let Some(mut session) = session else {
         return;
@@ -159,7 +179,13 @@ pub(super) fn rain(
     let rain = &mut *rain;
     rain.tops.follow(sim.era, sim.world.map());
     let eye = eye_transform(&session);
-    let quads = falling(&sim.world, &mut rain.tops, &eye, rain.secs);
+    let quads = falling(
+        &sim.world,
+        Some(&survey.waters),
+        &mut rain.tops,
+        &eye,
+        rain.secs,
+    );
     if quads.is_empty() {
         if let Some(shower) = session.shower.take() {
             commands.entity(shower.entity).despawn();

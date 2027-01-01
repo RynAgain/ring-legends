@@ -18,6 +18,9 @@ mod slots;
 mod sway;
 mod view;
 mod walk;
+mod waves;
+#[cfg(test)]
+mod waves_tests;
 
 #[cfg(test)]
 mod book_shots;

@@ -958,7 +958,7 @@ impl Stage {
                         (*x, *y, *z) = (*x + middle.x, *y + p.z as f32 * LEVEL, *z + middle.y);
                     }
                     let none = mesh::Quads::default;
-                    quads.extend([slab, none(), none(), none()]);
+                    quads.extend([slab, none(), none(), none(), none()]);
                 }
             }
         }
@@ -983,7 +983,7 @@ impl Stage {
         picture.sampler = bevy::image::ImageSampler::nearest();
         let picture = world.resource_mut::<Assets<Image>>().add(picture);
         for (i, q) in quads.into_iter().enumerate() {
-            if q.positions.is_empty() || i % 4 == 3 {
+            if q.positions.is_empty() || i % 5 == 3 {
                 continue;
             }
             let mesh = world.resource_mut::<Assets<Mesh>>().add(bevy_mesh(q));
@@ -992,7 +992,7 @@ impl Stage {
                 .add(StandardMaterial {
                     base_color_texture: Some(picture.clone()),
                     unlit: true,
-                    alpha_mode: if i % 4 < 2 {
+                    alpha_mode: if i % 5 < 2 {
                         AlphaMode::Mask(0.5)
                     } else {
                         AlphaMode::Blend

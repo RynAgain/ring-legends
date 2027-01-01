@@ -4,13 +4,14 @@ use super::atlas::{Atlas, SIDE, Tex, uv};
 use super::cards::{facing, frame, shows, side, spot};
 use super::hands::{Held, hands};
 use super::hud::{self, hud};
-use super::mesh::{self, Layer, Quads};
+use super::mesh::{self, Layer, Quads, ROOFED};
 use super::orders;
 use super::page;
 use super::scene::{self, Chunk, Grid, LEVEL};
 use super::slots;
 use super::sway::{self, Swaying};
 use super::walk::Eye;
+use super::waves::{self, Waving};
 use crate::action::{Action, dispatch};
 use crate::motion::Glide;
 use crate::render::{Art, Baked};
@@ -21,6 +22,7 @@ use crate::shell_spawn::{
 use crate::systems::{Looks, citizen_look, level_decor, raider_look, sim_time, sync_monsters};
 use crate::tools::{Category, Tool};
 use crate::view::View;
+use crate::water::Survey;
 use crate::{SPEEDS, Screen, Sim};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::VisibilityRange;
@@ -69,7 +71,8 @@ const STEPS: [KeyCode; 8] = [
 
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<crate::rain::Rain>();
-    app.add_plugins(sway::plugin);
+    app.init_resource::<Survey>();
+    app.add_plugins((sway::plugin, waves::plugin));
     app.add_systems(
         Update,
         (
@@ -158,6 +161,7 @@ pub(super) struct Session {
     /// One for each [`Layer`].
     pub(super) materials: [Handle<StandardMaterial>; 4],
     pub(super) plants: Handle<Swaying>,
+    pub(super) water: Handle<Waving>,
     card: Handle<Mesh>,
     /// Creatures' materials, asked for anew each frame.
     cards: HashMap<CardKey, Handle<StandardMaterial>>,
@@ -220,6 +224,8 @@ struct Stores<'w> {
     materials: ResMut<'w, Assets<StandardMaterial>>,
     images: ResMut<'w, Assets<Image>>,
     swaying: ResMut<'w, Assets<Swaying>>,
+    waving: ResMut<'w, Assets<Waving>>,
+    survey: Res<'w, Survey>,
 }
 
 fn read_level(world: &World, grid: &mut Grid, z: i32, dirty: &mut BTreeSet<Chunk>) {
@@ -395,6 +401,7 @@ fn start(commands: &mut Commands, sim: &Sim, who: CitizenId, stores: &mut Stores
         material(AlphaMode::Blend),
     ];
     let plants = stores.swaying.add(sway::material(picture.clone()));
+    let water = stores.waving.add(waves::material(&stores.survey));
     let camera = commands
         .spawn((
             Camera3d::default(),
@@ -477,6 +484,7 @@ fn start(commands: &mut Commands, sim: &Sim, who: CitizenId, stores: &mut Stores
         picture,
         materials,
         plants,
+        water,
         card: stores.meshes.add(Rectangle::new(1.0, 1.0)),
         cards: HashMap::new(),
         still: HashMap::new(),
@@ -712,6 +720,14 @@ pub(super) fn eye_transform(session: &Session) -> Transform {
     ))
 }
 
+fn under_water(session: &Session) -> bool {
+    let eye = eye_transform(session).translation;
+    let level = (eye.y / LEVEL).floor();
+    let at = Pos::new(eye.x as i32, eye.z as i32, level as i32);
+    let within = [eye.x - eye.x.floor(), eye.z - eye.z.floor()];
+    mesh::surface(&session.grid, at, within).is_some_and(|deep| eye.y < level * LEVEL + deep)
+}
+
 /// Reads the levels still unread, then one at a time in turn, so digging
 /// and building show without a pause in play.
 fn refresh(sim: Res<Sim>, session: Option<ResMut<Session>>) {
@@ -862,9 +878,11 @@ fn draw(mut commands: Commands, session: Option<ResMut<Session>>, mut stores: St
                 continue;
             }
             let mesh = stores.meshes.add(bevy_mesh(quads));
-            let material = session.materials[layer].clone();
-            let drawn_as = (Mesh3d(mesh), MeshMaterial3d(material), Scenery);
-            let mut entity = commands.spawn(drawn_as);
+            let mut entity = commands.spawn((Mesh3d(mesh), Scenery));
+            match session.materials.get(layer) {
+                Some(material) => entity.insert(MeshMaterial3d(material.clone())),
+                None => entity.insert(MeshMaterial3d(session.water.clone())),
+            };
             if layer == Layer::Areas as usize {
                 entity.insert((orders::Areas, Visibility::Hidden));
             }
@@ -1211,6 +1229,8 @@ fn light(
     session: Option<ResMut<Session>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut swaying: ResMut<Assets<Swaying>>,
+    mut waving: ResMut<Assets<Waving>>,
+    survey: Res<Survey>,
     mut camera: Query<(&mut Camera, &mut DistanceFog)>,
 ) {
     let Some(mut session) = session else {
@@ -1237,17 +1257,24 @@ fn light(
     {
         plants.base.base_color = white;
     }
+    waves::follow(&mut waving, &session.water, white, &survey);
     let Ok((mut camera, mut fog)) = camera.get_mut(session.camera) else {
         return;
     };
     let sky = sky_colour(day, sim.world.weather());
     camera.clear_color = ClearColorConfig::Custom(sky);
     let outside = session.grid.cell(session.eye.tile()).sky;
-    let (colour, start, end) = if outside {
+    let (colour, start, end) = if under_water(&session) {
+        let day = if outside { daylight(day) } else { ROOFED };
+        (Color::srgb(0.08 * day, 0.25 * day, 0.36 * day), -3.0, 7.0)
+    } else if outside {
         (sky, 18.0, 60.0)
     } else {
         (Color::srgb(0.02, 0.02, 0.03), 7.0, 28.0)
     };
+    if end < 10.0 {
+        camera.clear_color = ClearColorConfig::Custom(colour);
+    }
     fog.color = colour;
     fog.falloff = FogFalloff::Linear { start, end };
 }

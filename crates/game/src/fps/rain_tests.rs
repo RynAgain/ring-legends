@@ -15,7 +15,7 @@ fn corners(sim: &Sim, eye: &Transform) -> Vec<Vec3> {
     tops.follow(sim.era, sim.world.map());
     [0.1, 1.37, 9.02, 400.6]
         .into_iter()
-        .flat_map(|secs| falling(&sim.world, &mut tops, eye, secs).positions)
+        .flat_map(|secs| falling(&sim.world, None, &mut tops, eye, secs).positions)
         .map(|p| Vec3::from(p) + eye.translation)
         .collect()
 }

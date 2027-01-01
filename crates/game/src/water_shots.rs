@@ -93,9 +93,12 @@ fn bank(sim: &Sim) -> (Pos, Pos) {
     (best.1, best.2)
 }
 
-/// A river with a channel dug off it, as deep as the river, and a pit beside
-/// the channel that is only part full.
-fn channel(mut sim: Sim) -> (Sim, Pos, Pos) {
+/// Where to stand and where to look, for each picture of the dug water.
+type Looks = Vec<(&'static str, Pos, Pos, f32)>;
+
+/// A river with a channel dug beside it, and a pit one level lower that the
+/// channel runs over into.
+fn channel(mut sim: Sim) -> (Sim, Pos, Looks) {
     let (at, toward) = bank(&sim);
     let (dx, dy) = ((at.x - toward.x).signum(), (at.y - toward.y).signum());
     let mut map = sim.world.map().clone();
@@ -123,8 +126,11 @@ fn channel(mut sim: Sim) -> (Sim, Pos, Pos) {
     }
     for n in 5..11 {
         for side in 4..9 {
-            open(spot(n, side));
+            open(spot(n, side).down());
         }
+    }
+    for side in 2..4 {
+        open(spot(8, side));
     }
     let plan = founding::Plan::standard(sim.world.people(), 1);
     let world_map = sim.world.world_map().clone();
@@ -141,20 +147,27 @@ fn channel(mut sim: Sim) -> (Sim, Pos, Pos) {
     let people = sim.world.people().clone();
     sim = found(ground, people, &plan);
     sim.world.set_world_map(world_map);
-    for (n, sides) in [(3, 0..2), (9, 0..2), (5, 4..8), (6, 4..8)] {
-        for side in sides {
-            sim.world.submit(sim::Command::PourWater {
-                area: sim::Area::single(spot(n, side).down()),
-                on: true,
-            });
+    for _ in 0..12 {
+        for n in [5, 7, 9, 11] {
+            for side in 0..2 {
+                sim.world.submit(sim::Command::PourWater {
+                    area: sim::Area::single(spot(n, side).down()),
+                    on: true,
+                });
+            }
+        }
+        for _ in 0..40 {
+            sim.world.step();
         }
     }
-    for _ in 0..400 {
-        sim.world.step();
-    }
-    let brink = spot(3, 2);
-    let top = sim.world.map().top(brink.x, brink.y).expect("ground");
-    (sim, top, spot(8, 0))
+    let top = |p: Pos| sim.world.map().top(p.x, p.y).expect("ground");
+    let looks = vec![
+        ("out", top(spot(8, 9)), spot(8, 2), -0.6),
+        ("down", spot(8, 3).down(), spot(9, 0), -0.4),
+        ("within", spot(8, 7).down().down(), spot(8, 2), 0.15),
+        ("under", spot(11, 0).down(), spot(7, 0), 0.3),
+    ];
+    (sim, spot(8, 2), looks)
 }
 
 /// Takes the shaders as they lie in the folder `RL_SHADERS`, so that a
@@ -199,24 +212,28 @@ fn from_above(walk: &mut Walk, at: Pos, name: &str, far: bool) {
     }
 }
 
-fn from_within(walk: &mut Walk, (at, toward): (Pos, Pos), name: &str) {
-    let toward = Vec2::new(toward.x as f32 + 0.5, toward.y as f32 + 0.5);
-    for (how, pitch) in [("out", -0.12), ("down", -0.75)] {
+fn from_within(walk: &mut Walk, looks: &Looks, name: &str) {
+    for &(how, at, toward, pitch) in looks {
+        let toward = Vec2::new(toward.x as f32 + 0.5, toward.y as f32 + 0.5);
         moments(walk, &format!("{name}-fps-{how}"), |walk, file| {
             walk.picture(at, toward, pitch, file);
         });
     }
 }
 
-fn shots(mut sim: Sim, (at, toward): (Pos, Pos), over: Pos, name: &str) {
+fn shots(mut sim: Sim, over: Pos, looks: &Looks, name: &str) {
     while sim.world.tick() % sim::DAY_TICKS != sim::DAY_TICKS / 2 {
         sim.world.step();
     }
-    let mut walk = fort(sim, at, true);
+    let mut walk = fort(sim, over, true);
     reshade(&mut walk);
     from_above(&mut walk, over, name, true);
     walk.enter();
-    from_within(&mut walk, (at, toward), name);
+    from_within(&mut walk, looks, name);
+}
+
+fn from_bank((at, toward): (Pos, Pos)) -> Looks {
+    vec![("out", at, toward, -0.12), ("down", at, toward, -0.75)]
 }
 
 fn atlas() -> sim::Atlas {
@@ -229,15 +246,15 @@ fn pictures_of_water() {
     let atlas = atlas();
     let sea = place(&atlas, Water::Coast, 0.5);
     let view = bank(&sea);
-    shots(sea, view, view.0, "coast");
+    shots(sea, view.0, &from_bank(view), "coast");
     let lake = place(&atlas, Water::Lake, 0.5);
     let view = bank(&lake);
-    shots(lake, view, view.0, "lake");
+    shots(lake, view.0, &from_bank(view), "lake");
     let river = place(&atlas, Water::River, 0.05);
     let view = bank(&river);
-    shots(river, view, view.0, "river");
-    let (dug, at, toward) = channel(place(&atlas, Water::River, 0.05));
-    shots(dug, (at, toward), toward.down(), "channel");
+    shots(river, view.0, &from_bank(view), "river");
+    let (dug, over, looks) = channel(place(&atlas, Water::River, 0.05));
+    shots(dug, over.down(), &looks, "channel");
 }
 
 #[test]
@@ -251,7 +268,7 @@ fn pictures_of_water_by_night_and_in_rain() {
     reshade(&mut walk);
     from_above(&mut walk, view.0, "coast-rain", false);
     walk.enter();
-    from_within(&mut walk, view, "coast-rain");
+    from_within(&mut walk, &from_bank(view), "coast-rain");
     for (name, kind, share) in [
         ("coast-night", Water::Coast, 0.5),
         ("river-night", Water::River, 0.05),
@@ -265,7 +282,7 @@ fn pictures_of_water_by_night_and_in_rain() {
         reshade(&mut walk);
         from_above(&mut walk, view.0, name, false);
         walk.enter();
-        from_within(&mut walk, view, name);
+        from_within(&mut walk, &from_bank(view), name);
     }
 }
 

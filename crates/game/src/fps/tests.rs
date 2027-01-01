@@ -1603,6 +1603,41 @@ fn the_sky_and_its_haze_turn_grey_with_rain_and_darker_in_a_storm() {
     assert!(light(Weather::Storm) < light(Weather::Rain));
 }
 
+#[test]
+fn the_view_turns_deep_and_near_with_the_eye_under_water() {
+    let (mut app, ..) = app();
+    enter(&mut app);
+    app.update();
+    let haze = |app: &App| {
+        let eye = app.world().entity(app.world().resource::<Session>().camera);
+        eye.get::<DistanceFog>().expect("fog").clone()
+    };
+    let end = |fog: &DistanceFog| match fog.falloff {
+        FogFalloff::Linear { end, .. } => end,
+        _ => panic!("another fog"),
+    };
+    let dry = haze(&app);
+    app.world_mut()
+        .resource_scope(|world, mut session: Mut<Session>| {
+            let map = world.resource::<Sim>().world.map();
+            let (wide, tall, _) = map.size();
+            let wet = Decor {
+                water: 7,
+                ..default()
+            };
+            let z = session.eye.z;
+            session
+                .grid
+                .set_level(map, z, &vec![wet; (wide * tall) as usize]);
+        });
+    app.update();
+    let wet = haze(&app);
+    assert!(end(&wet) < end(&dry), "{wet:?}");
+    let colour = wet.color.to_srgba();
+    assert!(colour.blue > colour.green && colour.green > colour.red);
+    assert_ne!(wet.color, dry.color);
+}
+
 /// Where everything that falls is drawn, from the eye.
 fn falling(app: &mut App) -> Vec<[f32; 3]> {
     use bevy::camera::visibility::NoFrustumCulling;

@@ -6,7 +6,7 @@ use super::plants::{self, Kit};
 use super::scene::{BRIM, Cell, Grid, Kind, LAKE, LEVEL, SLAB};
 use crate::render::shapes::{Cube, LEAF, Part, Stuff, UNIT};
 use crate::render::{Decor, PlotLook, PlotStage, TreeLook, trunk_half};
-use bevy::math::Vec3;
+use bevy::math::{FloatExt, Vec3};
 use sim::{CHUNK, MaterialId, MechKind, Pos, TreePart, material};
 
 /// Which material a face is drawn with.
@@ -15,11 +15,19 @@ pub enum Layer {
     /// Lit by the sky, so it darkens at night.
     Outdoor,
     Indoor,
-    /// Water, and plans laid over what is there.
+    /// Magma, and plans laid over what is there.
     Liquid,
     /// Zones and stockpiles, shown while an order is in hand.
     Areas,
+    /// What `waves.wesl` moves.
+    Water,
 }
+
+/// How full a face of water is, as `waves.wesl` takes it, for open water,
+/// which waves lift.
+pub const LIFTED: f32 = -1.0;
+/// Parts a tile of open water has each way, for waves to bend it.
+const SPLIT: u8 = 2;
 
 #[derive(Default, Debug, PartialEq)]
 pub struct Quads {
@@ -27,8 +35,8 @@ pub struct Quads {
     pub uvs: Vec<[f32; 2]>,
     pub colors: Vec<[f32; 4]>,
     pub indices: Vec<u32>,
-    /// For plants under the sky alone: how far each corner blows, and its own
-    /// beat.
+    /// For plants under the sky: how far each corner blows, and its own
+    /// beat. For water: how full it is, and whether it lies under the sky.
     pub sway: Vec<[f32; 2]>,
 }
 
@@ -72,7 +80,7 @@ impl Patch {
 
 #[derive(Default, Debug, PartialEq)]
 pub struct ChunkMesh {
-    pub layers: [Quads; 4],
+    pub layers: [Quads; 5],
     pub patches: Vec<Patch>,
     pub cards: Vec<Card>,
     /// Doors, which move and so are drawn on their own.
@@ -90,7 +98,7 @@ struct Builder<'a> {
 }
 
 /// How bright a face under a roof is, next to one under the sky.
-const ROOFED: f32 = 0.55;
+pub const ROOFED: f32 = 0.55;
 /// How far plans are drawn off what they lie on.
 const LIFT: f32 = 0.02;
 /// How high in units a thing must hang for its underside to show.
@@ -695,15 +703,108 @@ impl Builder<'_> {
         }
     }
 
-    fn liquid(&mut self, p: Pos, tex: Tex, depth: f32, alpha: f32) {
-        let (_, mut tint) = self.light(p, 1.0);
-        if tex == Tex::Magma {
-            tint = [1.2, 1.2, 1.2, 1.0];
-        }
-        tint[3] = alpha;
+    fn magma(&mut self, p: Pos, depth: f32) {
+        let tint = [1.2, 1.2, 1.2, 1.0];
         let y = p.z as f32 * LEVEL + depth;
-        self.flat(Layer::Liquid, tex, p, y, true, tint);
-        self.flat(Layer::Liquid, tex, p, y, false, tint);
+        self.flat(Layer::Liquid, Tex::Magma, p, y, true, tint);
+        self.flat(Layer::Liquid, Tex::Magma, p, y, false, tint);
+    }
+
+    /// Where the side of water on `p` toward `q` ends: the height of a
+    /// floor, and how high over it water stands at the corners of `q`.
+    fn falls_to(&self, p: Pos, q: Pos) -> Option<(f32, [f32; 4])> {
+        let beside = self.grid.cell(q);
+        let floor = |p: Pos| p.z as f32 * LEVEL;
+        let (below, lake) = (q.down(), |p| self.grid.cell(p).kind == Kind::Liquid);
+        match (pooled(self.grid, q), pooled(self.grid, below)) {
+            _ if beside.solid() => None,
+            // The two meet at their corners.
+            (Some(_), _) if lake(p) == lake(q) => None,
+            (Some(_), _) => Some((floor(q), brims(self.grid, q))),
+            (None, Some(_)) if beside.kind == Kind::Open => {
+                Some((floor(below), brims(self.grid, below)))
+            }
+            _ => Some((floor(p), [0.0; 4])),
+        }
+    }
+
+    /// The water on `p`: its top, and its sides where less stands beside it.
+    fn water(&mut self, p: Pos, deep: f32) {
+        let (layer, tint) = self.light(p, 1.0);
+        let sky = f32::from(u8::from(layer == Layer::Outdoor));
+        let (x, y, z) = (p.x as f32, p.z as f32 * LEVEL, p.y as f32);
+        let open = self.grid.cell(p).kind == Kind::Liquid;
+        let parts = if open { SPLIT } else { 1 };
+        let high = brims(self.grid, p);
+        let full = |deep: f32| {
+            if open { LIFTED } else { (deep / BRIM).min(1.0) }
+        };
+        if deep < LEVEL {
+            for (i, j) in (0..parts).flat_map(|i| (0..parts).map(move |j| (i, j))) {
+                let face = CORNERS.map(|(a, b)| {
+                    let at = [i + a, j + b].map(|v| f32::from(v) / f32::from(parts));
+                    let (dx, dy) = (i32::from(a) * 2 - 1, i32::from(b) * 2 - 1);
+                    let shade = if open { 1.0 } else { self.corner(p, dx, dy) };
+                    let deep = between(high, at);
+                    ([x + at[0], y + deep, z + at[1]], [full(deep), sky], shade)
+                });
+                self.wave(face, false, tint);
+            }
+        }
+        let ends = ends([x, z], [x + 1.0, z + 1.0]);
+        for (i, (dx, dy)) in SIDES.into_iter().enumerate() {
+            let Some((ground, lands)) = self.falls_to(p, p.offset(dx, dy, 0)) else {
+                continue;
+            };
+            let (left, right, shade) = ends[i];
+            let falls = ground < y;
+            let (nx, nz) = (dx as f32, dy as f32);
+            let edge = |at: [f32; 2], foot: bool| {
+                let deep = between(high, [at[0] - x, at[1] - z]);
+                let top = y + deep;
+                let low = |far: f32| {
+                    let [u, v] = [at[0] - x - nx, at[1] - z - nz];
+                    (ground + between(lands, [u + nx * far, v + nz * far])).min(top)
+                };
+                // Clear of the rock it falls past.
+                let far = if falls && foot {
+                    0.01 + (top - low(0.0)) * 0.06
+                } else {
+                    0.0
+                };
+                let h = if foot { low(far) } else { top };
+                let full = full(deep);
+                // A fall's foot stays where it lands.
+                let full = if falls && foot { full.abs() } else { full };
+                let out = [at[0] + nx * far, h, at[1] + nz * far];
+                (out, [full, sky], shade)
+            };
+            let face = [
+                edge(left, false),
+                edge(right, false),
+                edge(right, true),
+                edge(left, true),
+            ];
+            if face[0].0[1] > face[3].0[1] + 0.001 || face[1].0[1] > face[2].0[1] + 0.001 {
+                self.wave(face, falls, tint);
+            }
+        }
+    }
+
+    /// A face of water, which needs no picture: what [`Quads::sway`] holds
+    /// of each corner stands in the picture's place.
+    fn wave(&mut self, face: Face, falls: bool, tint: [f32; 4]) {
+        let first = self.out.layers[Layer::Water as usize].sway.len();
+        let q = &mut self.out.layers[Layer::Water as usize];
+        for (at, sway, shade) in face {
+            q.positions.push(at);
+            q.uvs.push([f32::from(u8::from(falls)), 0.0]);
+            q.sway.push(sway);
+            q.colors
+                .push([tint[0] * shade, tint[1] * shade, tint[2] * shade, 1.0]);
+        }
+        q.indices
+            .extend([0, 2, 1, 0, 3, 2].map(|i| first as u32 + i));
     }
 
     /// Orders and areas on a tile that is not solid, lying on what is there.
@@ -829,9 +930,55 @@ pub fn jamb(grid: &Grid, p: Pos) -> Vec3 {
     }
 }
 
-/// The water over `p`, a patch of four by four tiles so its ripples run on.
-fn water(p: Pos) -> Tex {
-    Tex::Water((p.x & 3) as u8, (p.y & 3) as u8)
+/// How high `deep` parts in seven of water or magma stand in a tile.
+pub fn deepness(deep: u8) -> f32 {
+    f32::from(deep) / 7.0 * BRIM
+}
+
+/// How high the water on `p` stands over its floor.
+pub fn pooled(grid: &Grid, p: Pos) -> Option<f32> {
+    let (cell, over) = (grid.cell(p), grid.cell(p.up()));
+    match (cell.kind, cell.things.water) {
+        (Kind::Liquid, _) => Some(LAKE),
+        (_, 0) => None,
+        // One with the water right over it.
+        _ if over.kind == Kind::Open && over.things.water > 0 => Some(LEVEL),
+        (_, deep) => Some(deepness(deep)),
+    }
+}
+
+pub const CORNERS: [(u8, u8); 4] = [(0, 0), (1, 0), (1, 1), (0, 1)];
+
+/// How high water stands at each of the [`CORNERS`] of `p`. Tiles that share
+/// a corner agree on it, so no gap shows where more stands beside less.
+fn brims(grid: &Grid, p: Pos) -> [f32; 4] {
+    if grid.cell(p).kind == Kind::Liquid {
+        return [LAKE; 4];
+    }
+    CORNERS.map(|(a, b)| {
+        let round = [(0, 0), (-1, 0), (0, -1), (-1, -1)];
+        let wet = round.into_iter().filter_map(|(dx, dy)| {
+            let q = p.offset(i32::from(a) + dx, i32::from(b) + dy, 0);
+            let cell = grid.cell(q);
+            let still = !cell.solid() && cell.kind != Kind::Liquid;
+            still.then(|| pooled(grid, q)).flatten()
+        });
+        let (sum, count, most) = wet.fold((0.0, 0.0, 0.0f32), |(sum, n, most), deep| {
+            (sum + deep, n + 1.0, most.max(deep))
+        });
+        // Water falling in fills it to the top.
+        if most == LEVEL { LEVEL } else { sum / count }
+    })
+}
+
+/// The height at `at` within a tile with these at its corners.
+fn between([a, b, c, d]: [f32; 4], [x, y]: [f32; 2]) -> f32 {
+    a.lerp(b, x).lerp(d.lerp(c, x), y)
+}
+
+/// How high the water on `p` stands at `at` within it.
+pub fn surface(grid: &Grid, p: Pos, at: [f32; 2]) -> Option<f32> {
+    pooled(grid, p).map(|_| between(brims(grid, p), at))
 }
 
 /// A door's slab, standing on the floor with its middle at the origin, and
@@ -881,19 +1028,15 @@ pub fn build(grid: &Grid, atlas: &mut Atlas, (cx, cy, cz): (i32, i32, i32)) -> C
                     Kind::Floor => b.slab(p, m, true),
                     Kind::Ramp => b.ramp(p, m),
                     Kind::Stair => b.stair(p, m),
-                    Kind::Liquid => {
-                        b.slab(p, m, true);
-                        b.liquid(p, water(p), LAKE, 0.75);
-                    }
+                    Kind::Liquid => b.slab(p, m, true),
                     Kind::Open => {}
                 }
                 if !cell.solid() {
-                    let deep = |d: u8| f32::from(d) / 7.0 * BRIM;
-                    if cell.things.water > 0 {
-                        b.liquid(p, water(p), deep(cell.things.water), 0.7);
+                    if let Some(deep) = pooled(grid, p) {
+                        b.water(p, deep);
                     }
                     if cell.things.magma > 0 {
-                        b.liquid(p, Tex::Magma, deep(cell.things.magma), 1.0);
+                        b.magma(p, deepness(cell.things.magma));
                     }
                     b.things(p, cell);
                     b.plans(p, cell.things);
@@ -955,10 +1098,11 @@ mod tests {
         }
         let grid = Grid::build(&map, |_| vec![Decor::default(); 3]);
         let mesh = build(&grid, &mut Atlas::default(), (0, 0, 0));
-        let water = &mesh.layers[Layer::Liquid as usize].positions;
+        let water = &mesh.layers[Layer::Water as usize].positions;
         assert!(!water.is_empty());
         for &[_, h, _] in water {
-            assert!((0.01..0.1).contains(&h), "the water lies at {h}");
+            // Its side goes down to the shore, so no crack shows between.
+            assert!(h == 0.0 || h == LAKE, "the water lies at {h}");
         }
     }
 
