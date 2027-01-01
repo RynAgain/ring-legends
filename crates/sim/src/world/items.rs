@@ -736,11 +736,17 @@ impl World {
                     c.item_claim().filter(|&(i, _)| i == id).or(tool)
                 })
                 .filter(|&(i, _)| i == id);
-            if item.carrier.is_some() && claim.is_none() {
+            let bagged = self.bagged(id);
+            if item.carrier.is_some() && claim.is_none() && !bagged {
                 return Err(item.at);
             }
             let carried = claim.is_some_and(|(_, carrying)| carrying);
-            let places = [listed.contains_key(&id), carried, used.contains_key(&id)];
+            let places = [
+                listed.contains_key(&id),
+                carried,
+                used.contains_key(&id),
+                bagged,
+            ];
             if places.iter().filter(|&&b| b).count() != 1 {
                 return Err(item.at);
             }

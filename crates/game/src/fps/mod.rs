@@ -3,9 +3,11 @@
 
 mod atlas;
 mod cards;
+mod hands;
 mod hud;
 mod mesh;
 mod scene;
+mod slots;
 mod view;
 mod walk;
 

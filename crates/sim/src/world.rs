@@ -10,6 +10,7 @@ mod autoplan_housing;
 mod autoplan_life;
 mod autoplan_ops;
 mod background;
+mod bag;
 mod beastform;
 mod belts;
 mod blows;
@@ -155,6 +156,7 @@ pub use autofort::{
     PENDING_MAX as AUTO_PENDING_MAX, Pending, Preset,
 };
 pub use autoplan::RoomFor;
+pub use bag::{BAG_SLOTS, Bag, Load};
 pub use belts::{BELT_SIDES, BeltInfo, BeltLoad, WAREHOUSE_FILTERS, WAREHOUSE_TOP};
 pub use body::{BLEED_PERIOD, Body, BodyPart, Care, Injury, MAX_SEVERITY, TREAT_TICKS, Wound};
 pub use bonds::{Bond, Bonds, FRIEND_AT, MAX_BONDS, RIVAL_AT};
@@ -235,6 +237,7 @@ pub use plants::{
     BERRIES_PER_PICK, FRUIT_PER_TREE, Forage, PICK_TICKS, PICK_TRIPS_PER_PASS, Plant, PlantKind,
     REGROW_DAYS,
 };
+pub use play::Deed;
 pub use plumb::Gate;
 pub use posts::{MOST_PULL, Post, UNMANAGED_ORDERS, blurred};
 pub use power::{
@@ -908,6 +911,8 @@ pub struct World {
     part_made: BTreeMap<Pos, Vec<crate::MaterialId>>,
     /// Fruit trees marked for felling, each with who fells it.
     orchard: BTreeMap<Pos, Option<CitizenId>>,
+    /// What the citizen the player is carries.
+    bag: Option<bag::Bag>,
 }
 
 impl World {
@@ -963,6 +968,7 @@ impl World {
             door_made: BTreeMap::new(),
             part_made: BTreeMap::new(),
             orchard: BTreeMap::new(),
+            bag: None,
             housing: Housing::default(),
             roles: roles::starter_roles(),
             next_role: roles::starter_roles().len() as RoleId,
@@ -1496,6 +1502,9 @@ impl World {
             Command::ManEngine { at, edit } => self.man_edit(at, edit),
             Command::Play { citizen } => self.play(citizen),
             Command::Walk { to } => self.walk_played(to),
+            Command::Do { at, deed } => self.do_deed(at, deed),
+            Command::LiveOn => self.live_on(),
+            Command::HoldSlot { slot } => self.hold_slot(slot),
             Command::QueueAdd { at, recipe, count } => {
                 self.queue_add(self.bench_of(at), recipe, count)
             }
@@ -2557,6 +2566,7 @@ impl World {
         }
         self.goods_consistent()
             .and_then(|()| self.items_consistent())
+            .and_then(|()| self.bag_consistent())
             .map_err(|at| Violation::GoodsMismatch { at })?;
         if !self.reach.matches(&self.map) {
             return Err(Violation::RegionMismatch);
@@ -3438,6 +3448,7 @@ impl World {
         if let Some(cid) = self.played() {
             h.write(u64::from(cid.index()));
         }
+        self.hash_bag(&mut h);
         for (&p, &i) in &self.placed {
             h.pos(p);
             h.write(u64::from(i.index()));

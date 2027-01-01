@@ -256,6 +256,7 @@ impl World {
         self.disown(cid);
         self.forget_crafter(cid);
         self.drop_ring(cid);
+        self.unpack(cid);
         let citizen = self.citizens.remove(cid).expect("live");
         if let Some(person) = citizen.person {
             self.mourned.push((cid, person));
@@ -508,22 +509,27 @@ impl World {
         let eaten = pile.material;
         self.prune(at);
         self.goods_version += 1;
-        if errand.need == Need::Hunger && self.sit_to_eat(cid, eaten) {
+        let played = self.citizens.get(cid).expect("live").played;
+        if errand.need == Need::Hunger && !played && self.sit_to_eat(cid, eaten) {
             return;
         }
-        if errand.need == Need::Hunger && self.seat_count() > 0 {
-            let now = self.tick;
-            let c = self.citizens.get_mut(cid).expect("live");
+        self.had(cid, errand.need, eaten);
+    }
+
+    /// What one unit of `m`, had standing, does for `need`.
+    pub(super) fn had(&mut self, cid: CitizenId, need: Need, m: MaterialId) {
+        let standing = need == Need::Hunger && self.seat_count() > 0;
+        let now = self.tick;
+        let c = self.citizens.get_mut(cid).expect("live");
+        if standing {
             c.feelings.think(super::mood::ThoughtKind::AteStanding, now);
         }
-        let c = self.citizens.get_mut(cid).expect("live");
-        c.needs.set(errand.need, errand.need.left_after(eaten));
-        self.relish(cid, eaten);
-        self.log_use(errand.need);
-        self.events.push(Event::NeedMet {
-            citizen: cid,
-            need: errand.need,
-        });
+        // Poor food does not make the full hungry.
+        let left = need.left_after(m).min(c.needs.get(need));
+        c.needs.set(need, left);
+        self.relish(cid, m);
+        self.log_use(need);
+        self.events.push(Event::NeedMet { citizen: cid, need });
     }
 
     /// Notes that a citizen had something they like.

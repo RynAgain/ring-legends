@@ -9,7 +9,7 @@ use crate::{Atlas, World};
 pub(crate) const MAGIC: &[u8; 4] = b"RLSV";
 /// Bump whenever a saved type changes shape, so old saves are refused
 /// instead of misread.
-pub const SAVE_VERSION: u32 = 82;
+pub const SAVE_VERSION: u32 = 83;
 /// The oldest save still read; its labor experience counts on the old
 /// curve.
 pub(crate) const OLD_CURVE_VERSION: u32 = 74;
@@ -22,6 +22,8 @@ const MANNING_VERSION: u32 = 79;
 const STROLL_VERSION: u32 = 80;
 /// The first save with what furniture was made of.
 const PART_MADE_VERSION: u32 = 81;
+/// The first version where the player's citizen carries more than others.
+const BAG_VERSION: u32 = 83;
 pub(crate) const HEADER: usize = MAGIC.len() + 4;
 const ATLAS_MAGIC: &[u8; 4] = b"RLWD";
 pub const ATLAS_VERSION: u32 = 25;
@@ -64,6 +66,9 @@ impl World {
     pub(crate) fn save_bytes_as(&self, version: u32) -> Vec<u8> {
         let mut bytes = self.save_bytes();
         bytes[MAGIC.len()..HEADER].copy_from_slice(&version.to_le_bytes());
+        if version < BAG_VERSION {
+            assert_eq!(bytes.pop(), Some(0), "nobody has the slots");
+        }
         if version < STROLL_VERSION {
             assert_eq!(bytes.pop(), Some(0), "nobody is strolling");
         }
@@ -106,6 +111,10 @@ impl World {
             // No furniture remembers its parts, no fruit tree is marked.
             body.to_mut().extend_from_slice(&[0, 0]);
         }
+        if version < BAG_VERSION {
+            // Nobody has the slots.
+            body.to_mut().push(0);
+        }
         let (mut world, rest): (World, _) =
             postcard::take_from_bytes(&body).map_err(|e| LoadError::Corrupt(e.to_string()))?;
         if !rest.is_empty() {
@@ -113,6 +122,7 @@ impl World {
         }
         world.rebuild_scratch();
         world.drop_hauler_guild();
+        world.play(None);
         if version == OLD_CURVE_VERSION {
             world.rescale_labor_experience();
         }

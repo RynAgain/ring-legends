@@ -355,6 +355,7 @@ impl World {
                     return;
                 };
                 self.abandon(culprit);
+                self.unpack(culprit);
                 let until = self.tick + u64::from(days) * DAY_TICKS;
                 let c = self.citizens.get_mut(culprit).expect("live");
                 c.played = false;
@@ -375,6 +376,7 @@ impl World {
         self.disown(cid);
         self.forget_crafter(cid);
         self.drop_ring(cid);
+        self.unpack(cid);
         let citizen = self.citizens.remove(cid).expect("live");
         if let Some(person) = citizen.person {
             self.exiled.push(person);

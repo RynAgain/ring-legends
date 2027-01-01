@@ -192,17 +192,7 @@ fn building_lines(world: &World, p: Pos) -> Option<Vec<Line>> {
 fn item_lines(world: &World, p: Pos) -> Option<Vec<Line>> {
     let items = world.items_at(p);
     if let Some(item) = items.iter().find_map(|&id| world.items().get(id)) {
-        let name = match item.book {
-            Some(book) => hud::book_text(world, book),
-            None if item.kind == ItemKind::Ring => "The One".to_string(),
-            None => format!(
-                "{} {} {}",
-                quality_name(item.quality),
-                render::made_of(item.material),
-                item_name(item.kind)
-            ),
-        };
-        let mut out = vec![line(name, false)];
+        let mut out = vec![line(hud::item_text(world, item), false)];
         if items.len() > 1 {
             out.push(line(format!("{} items here", items.len()), false));
         }

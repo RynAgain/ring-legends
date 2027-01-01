@@ -1023,6 +1023,18 @@ pub enum Command {
     Walk {
         to: Pos,
     },
+    /// The citizen the player is does this with what is at `at`.
+    Do {
+        at: Pos,
+        deed: crate::Deed,
+    },
+    /// The citizen the player is goes on by themselves, with all they
+    /// carry, until the player takes over again.
+    LiveOn,
+    /// Takes the thing in this slot in hand.
+    HoldSlot {
+        slot: u8,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]

@@ -2,6 +2,9 @@
 //! art as the fort view.
 
 use crate::render::{Art, Decor, Goods, ItemLook, MechLook, PlantLook, PlotLook, Rgb, TreeLook};
+use bevy::asset::RenderAssetUsages;
+use bevy::image::{Image, ImageSampler};
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use sim::{Furniture, Map, MaterialId, Piece, Pos, Shape, Tile, material};
 use std::collections::HashMap;
 
@@ -135,6 +138,41 @@ fn cut_out(art: &dyn Art, decor: Decor) -> Vec<[u8; 4]> {
         .collect()
 }
 
+/// The square of a picture that holds all it shows: its left, top and side.
+fn bounds(pixels: &[[u8; 4]]) -> (usize, usize, usize) {
+    let shown = || (0..pixels.len()).filter(|&i| pixels[i][3] > 0);
+    let span = |at: fn(usize) -> usize| {
+        let low = shown().map(at).min().unwrap_or(0);
+        let high = shown().map(at).max().unwrap_or(PX - 1);
+        (low, high + 1 - low)
+    };
+    let ((left, wide), (top, tall)) = (span(|i| i % PX), span(|i| i / PX));
+    let side = wide.max(tall);
+    let middle = |low: usize, size: usize| (low + size / 2).saturating_sub(side / 2).min(PX - side);
+    (middle(left, wide), middle(top, tall), side)
+}
+
+/// `tex` as a picture of its own, cut to what it shows.
+pub fn image(art: &dyn Art, tex: Tex) -> Image {
+    let pixels = paint(art, tex);
+    let (left, top, side) = bounds(&pixels);
+    let size = Extent3d {
+        width: side as u32,
+        height: side as u32,
+        depth_or_array_layers: 1,
+    };
+    let cut = (top..top + side).flat_map(|y| &pixels[y * PX + left..][..side]);
+    let mut image = Image::new(
+        size,
+        TextureDimension::D2,
+        cut.copied().flatten().collect(),
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = ImageSampler::nearest();
+    image
+}
+
 fn paint(art: &dyn Art, tex: Tex) -> Vec<[u8; 4]> {
     let none = Decor::default();
     let with = |set: Decor| cut_out(art, set);
@@ -201,5 +239,23 @@ fn paint(art: &dyn Art, tex: Tex) -> Vec<[u8; 4]> {
             mech: Some(mech),
             ..none
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_is_cut_to_the_square_that_holds_it() {
+        let mut pixels = vec![[9, 9, 9, 0]; PX * PX];
+        assert_eq!(bounds(&pixels), (0, 0, PX));
+        pixels[3 * PX + 5][3] = 255;
+        assert_eq!(bounds(&pixels), (5, 3, 1));
+        pixels[3 * PX + PX - 1][3] = 255;
+        let side = PX - 5;
+        assert_eq!(bounds(&pixels), (5, 0, side), "wide, near the top");
+        pixels[PX * PX - 1][3] = 255;
+        assert_eq!(bounds(&pixels), (PX - (PX - 3), 3, PX - 3));
     }
 }

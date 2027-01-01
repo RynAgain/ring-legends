@@ -212,6 +212,7 @@ impl World {
         self.disown(cid);
         self.forget_crafter(cid);
         self.drop_ring(cid);
+        self.unpack(cid);
         self.citizens.remove(cid);
     }
 

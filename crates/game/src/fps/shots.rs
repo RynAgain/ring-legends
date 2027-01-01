@@ -3,6 +3,8 @@
 
 use bevy::app::ScheduleRunnerPlugin;
 use bevy::camera::RenderTarget;
+use bevy::input::ButtonState;
+use bevy::input::mouse::MouseButtonInput;
 use bevy::prelude::*;
 use bevy::render::RenderPlugin;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
@@ -17,7 +19,7 @@ use super::mesh::Layer;
 use super::scene::{Grid, Kind, LEVEL};
 use super::view::{Door, Session, bevy_mesh};
 use super::walk::Eye;
-use sim::Pos;
+use sim::{Command, Deed, Pos};
 
 fn out() -> PathBuf {
     let home = std::env::var_os("HOME").expect("home");
@@ -634,4 +636,58 @@ fn picture_of_the_words_over_it() {
         .max_by_key(|&w| run(&grid, at, w))
         .expect("four ways");
     walk.picture(at, ahead(at, way, 5), -0.1, "hud.png");
+
+    let front = at.offset(way.0, way.1, 0);
+    let give = |walk: &mut Walk, command| {
+        let mut sim = walk.app.world_mut().resource_mut::<crate::Sim>();
+        sim.world.submit(command);
+        sim.world.apply_pending();
+    };
+    let things = [
+        (sim::ItemKind::Pick, sim::material::IRON_BAR),
+        (sim::ItemKind::Sword, sim::material::SILVER),
+        (sim::ItemKind::Barrel, sim::material::WOOD),
+    ];
+    for (kind, material) in things {
+        give(&mut walk, Command::AddItem { at, kind, material });
+        give(
+            &mut walk,
+            Command::Do {
+                at,
+                deed: Deed::Take,
+            },
+        );
+    }
+    for (material, amount) in [
+        (sim::material::BLOCK, 10),
+        (sim::material::PEARS, 7),
+        (sim::material::PEARS, 24),
+    ] {
+        let to = front;
+        give(
+            &mut walk,
+            Command::AddGoods {
+                at: to,
+                material,
+                amount,
+            },
+        );
+        if amount != 24 {
+            give(
+                &mut walk,
+                Command::Do {
+                    at: to,
+                    deed: Deed::TakeLoad,
+                },
+            );
+        }
+    }
+    give(&mut walk, Command::HoldSlot { slot: 1 });
+    walk.picture(at, middle(front), -0.9, "slots.png");
+    walk.app.world_mut().write_message(MouseButtonInput {
+        button: MouseButton::Right,
+        state: ButtonState::Pressed,
+        window: Entity::PLACEHOLDER,
+    });
+    walk.picture(at, middle(front), -0.9, "list.png");
 }

@@ -1,10 +1,12 @@
 //! Going into the view and back, and drawing it frame by frame.
 
-use super::atlas::{Atlas, SIDE, uv};
+use super::atlas::{Atlas, SIDE, Tex, uv};
 use super::cards::{Backs, Side, facing, frame, side, spot};
+use super::hands::hands;
 use super::hud::{self, hud};
 use super::mesh::{self, Layer, Quads};
 use super::scene::{self, Chunk, Grid, LEVEL};
+use super::slots;
 use super::walk::Eye;
 use crate::action::{Action, dispatch};
 use crate::motion::Glide;
@@ -46,12 +48,24 @@ const LEASH: i32 = 3;
 /// Seconds the body may stand still short of the eye before the eye goes
 /// back to it.
 const PATIENCE: f32 = 0.5;
+const STEPS: [KeyCode; 8] = [
+    KeyCode::KeyW,
+    KeyCode::KeyA,
+    KeyCode::KeyS,
+    KeyCode::KeyD,
+    KeyCode::ArrowUp,
+    KeyCode::ArrowDown,
+    KeyCode::ArrowLeft,
+    KeyCode::ArrowRight,
+];
 
 pub(crate) fn plugin(app: &mut App) {
     app.add_systems(
         Update,
         (
             enter_or_leave,
+            slots::choose,
+            hands,
             controls,
             refresh,
             draw,
@@ -61,6 +75,7 @@ pub(crate) fn plugin(app: &mut App) {
             doors,
             light,
             hud,
+            slots::show,
         )
             .chain()
             .after(sync_monsters)
@@ -102,7 +117,13 @@ pub(super) struct Session {
     /// Seconds the body has stood still short of the eye.
     apart: f32,
     pub(super) hud: Entity,
-    art: Box<dyn Art + Send + Sync>,
+    /// The list of things to do, while it is open.
+    pub(super) menu: Option<Entity>,
+    /// Notches the wheel has turned short of the next slot.
+    pub(super) wheel: f32,
+    /// Pictures for the slots.
+    pub(super) icons: HashMap<Tex, Handle<Image>>,
+    pub(super) art: Box<dyn Art + Send + Sync>,
     pub(super) atlas: Atlas,
     painted: usize,
     /// Whether the eye's camera has taken over from the fort's.
@@ -247,6 +268,9 @@ fn leave(
     commands.entity(session.camera).despawn();
     commands.entity(session.bar).despawn();
     commands.entity(session.hud).despawn();
+    if let Some(menu) = session.menu {
+        commands.entity(menu).despawn();
+    }
     for camera2d in fort {
         commands
             .entity(camera2d)
@@ -400,6 +424,9 @@ fn start(commands: &mut Commands, sim: &Sim, who: CitizenId, stores: &mut Stores
         sent: None,
         apart: 0.0,
         hud: hud::spawn(commands, camera),
+        menu: None,
+        wheel: 0.0,
+        icons: HashMap::new(),
         art: Box::new(Baked::new()),
         atlas: Atlas::default(),
         painted: 0,
@@ -443,7 +470,7 @@ fn controls(
     let pressed: Vec<Action> = view
         .binds
         .iter()
-        .filter(|&&(_, key, ..)| keys.just_pressed(key))
+        .filter(|&&(_, key, ..)| keys.just_pressed(key) && !slots::DIGITS.contains(&key))
         .map(|&(_, _, action, _)| action)
         .collect();
     let speed = pressed
@@ -453,7 +480,7 @@ fn controls(
     let back = keys.just_pressed(KeyCode::Escape) || pressed.contains(&Action::Back);
     let mut clicked = speed;
     let mut on_bar = false;
-    let looking = session.shown && !session.free;
+    let looking = session.looking();
     for (hovered, button, mut color, parent) in &mut buttons {
         if parent.parent() != session.bar {
             continue;
@@ -474,7 +501,9 @@ fn controls(
         };
         *color = BackgroundColor(button_color(active, hovered));
     }
-    if back {
+    if back && session.menu.is_some() {
+        session.free = false;
+    } else if back {
         view.first_person = None;
     } else if clicked == Some(Action::PlayAuto) || keys.just_pressed(KeyCode::KeyR) {
         let auto = !session.auto;
@@ -517,7 +546,17 @@ fn controls(
         let (sin, cos) = session.yaw.sin_cos();
         let way = Vec2::new(-sin * ahead + cos * aside, -cos * ahead - sin * aside);
         let seconds = time.delta_secs().min(0.1);
-        if session.auto {
+        let c = sim.world.citizens().get(session.who);
+        let (here, led) = c.map_or((session.eye.tile(), false), |c| (c.pos, c.errand.is_some()));
+        if led && !session.auto {
+            session.sent = None;
+            session.apart = 0.0;
+            // A step that was already being taken does not break it off.
+            if STEPS.iter().any(|&k| keys.just_pressed(k)) {
+                sim.world.submit(Command::Walk { to: here });
+            }
+        }
+        if session.auto || led {
             session.ride(&sim, &walkers);
         } else {
             session.walk(&mut sim, way.normalize_or_zero(), seconds);
@@ -529,6 +568,11 @@ fn controls(
 }
 
 impl Session {
+    /// Whether the mouse turns the head.
+    pub(super) fn looking(&self) -> bool {
+        self.shown && !self.free
+    }
+
     fn set_auto(&mut self, sim: &mut Sim, auto: bool) {
         if self.auto == auto {
             return;
@@ -536,8 +580,12 @@ impl Session {
         self.auto = auto;
         self.sent = None;
         self.apart = 0.0;
-        sim.world.submit(Command::Play {
-            citizen: (!auto).then_some(self.who),
+        sim.world.submit(if auto {
+            Command::LiveOn
+        } else {
+            Command::Play {
+                citizen: Some(self.who),
+            }
         });
     }
 
@@ -564,10 +612,6 @@ impl Session {
             return;
         };
         let (body, still) = (c.pos, c.path.is_empty());
-        if c.errand.is_some() {
-            self.go_back_to(body);
-            return;
-        }
         let steps = |p: Pos| {
             let level = (p.x - body.x).abs().max((p.y - body.y).abs());
             level + (p.z - body.z).abs()

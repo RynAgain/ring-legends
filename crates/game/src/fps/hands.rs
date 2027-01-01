@@ -1,0 +1,308 @@
+//! What the citizen's hands can do with what the eye rests on: the left
+//! button does the likeliest thing, the right one lists them all.
+
+use super::scene::{Grid, LEVEL};
+use super::slots::load_text;
+use super::view::Session;
+use super::walk::Eye;
+use crate::Sim;
+use crate::hud::item_text;
+use crate::render::material_name;
+use crate::shell_spawn::{PANEL, button_color};
+use crate::ui::theme;
+use crate::view::View;
+use bevy::picking::hover::Hovered;
+use bevy::prelude::*;
+use bevy::ui::UiTargetCamera;
+use sim::{Command, Deed, Load, Mech, Pos, World};
+
+/// Tiles from the eye that the hands reach.
+const ARM: f32 = 2.2;
+const STEP: f32 = 0.05;
+const DOT: f32 = 4.0;
+
+/// The dot in the middle of the screen.
+#[derive(Component)]
+pub(super) struct Dot;
+
+/// What the left button would do.
+#[derive(Component)]
+pub(super) struct Offer;
+
+#[derive(Component)]
+pub(super) struct Choice(pub(super) Pos, pub(super) Deed);
+
+/// The first tile along the eye's line that `useful` says has something to
+/// it. The tile underfoot counts only when the line ends on it.
+pub(super) fn aim(
+    grid: &Grid,
+    eye: &Eye,
+    (yaw, pitch): (f32, f32),
+    useful: impl Fn(Pos) -> bool,
+) -> Option<Pos> {
+    let from = Vec3::new(eye.x, eye.height(grid), eye.y);
+    let way = Vec3::new(
+        -yaw.sin() * pitch.cos(),
+        pitch.sin(),
+        -yaw.cos() * pitch.cos(),
+    );
+    let tile = |v: Vec3| {
+        Pos::new(
+            v.x.floor() as i32,
+            v.z.floor() as i32,
+            (v.y / LEVEL).floor() as i32,
+        )
+    };
+    let here = eye.tile();
+    let mut last = tile(from);
+    for n in 1..=(ARM / STEP) as i32 {
+        let now = tile(from + way * (n as f32 * STEP));
+        if now == last {
+            continue;
+        }
+        // Through the floor.
+        if now.z < last.z && grid.walkable(last) {
+            break;
+        }
+        if now != here && useful(now) {
+            return Some(now);
+        }
+        let cell = grid.cell(now);
+        if cell.solid() || cell.blocked {
+            return None;
+        }
+        last = now;
+    }
+    (last == here && useful(here)).then_some(here)
+}
+
+pub(super) fn words(world: &World, at: Pos, deed: Deed) -> String {
+    let barrier = || match world.mechanisms().get(&at) {
+        Some(Mech::Hatch(_)) => "hatch",
+        _ => "door",
+    };
+    match deed {
+        Deed::Eat => match world.piles().get(&at) {
+            Some(pile) => format!("Eat {}", material_name(pile.material)),
+            None => "Eat".into(),
+        },
+        Deed::Drink => "Drink".into(),
+        Deed::Sleep => "Sleep".into(),
+        Deed::Pull => "Pull lever".into(),
+        Deed::Lock => format!("Lock {}", barrier()),
+        Deed::Unlock => format!("Unlock {}", barrier()),
+        Deed::Take => {
+            let item = world.item_to_take(at).and_then(|i| world.items().get(i));
+            item.map_or_else(
+                || "Take".into(),
+                |item| format!("Take {}", item_text(world, item)),
+            )
+        }
+        Deed::TakeLoad => match world.piles().get(&at) {
+            Some(pile) => {
+                let name = material_name(pile.material);
+                format!("Take {} {name}", world.takes_up(at))
+            }
+            None => "Take".into(),
+        },
+        Deed::TakeOne => "Take one".into(),
+        Deed::EatHeld => match world.in_hand() {
+            Some(Load::Goods { material, .. }) => format!("Eat {}", material_name(material)),
+            _ => "Eat".into(),
+        },
+        Deed::DrinkHeld => "Drink".into(),
+        Deed::Drop => match world.in_hand() {
+            Some(load) => format!("Drop {}", load_text(world, load)),
+            None => "Drop".into(),
+        },
+    }
+}
+
+fn label(text: String) -> impl Bundle {
+    (
+        Text::new(text),
+        TextFont {
+            font_size: FontSize::Px(theme::Size::Body.px()),
+            ..default()
+        },
+        TextLayout::no_wrap(),
+    )
+}
+
+/// The dot and the offer under it, filling `root`.
+pub(super) fn spawn(root: &mut ChildSpawnerCommands) {
+    let middle = |top: f32| Node {
+        position_type: PositionType::Absolute,
+        left: Val::Px(0.0),
+        width: Val::Percent(100.0),
+        top: Val::Percent(50.0),
+        margin: UiRect::top(Val::Px(top)),
+        justify_content: JustifyContent::Center,
+        ..default()
+    };
+    root.spawn(middle(-DOT / 2.0)).with_child((
+        Node {
+            width: Val::Px(DOT),
+            height: Val::Px(DOT),
+            ..default()
+        },
+        BackgroundColor(Color::WHITE),
+        Outline::new(Val::Px(1.0), Val::Px(0.0), Color::BLACK),
+        Dot,
+    ));
+    root.spawn(middle(16.0)).with_children(|row| {
+        row.spawn((
+            Node {
+                padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
+                ..default()
+            },
+            BackgroundColor(PANEL),
+            Visibility::Hidden,
+            Offer,
+        ))
+        .with_child(label(String::new()));
+    });
+}
+
+fn list(commands: &mut Commands, world: &World, camera: Entity, deeds: &[(Pos, Deed)]) -> Entity {
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Percent(50.0),
+                top: Val::Percent(50.0),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(2.0),
+                padding: UiRect::all(Val::Px(4.0)),
+                ..default()
+            },
+            BackgroundColor(PANEL),
+            UiTargetCamera(camera),
+        ))
+        .with_children(|menu| {
+            for &(at, deed) in deeds {
+                menu.spawn((
+                    Hovered::default(),
+                    Node {
+                        min_width: Val::Px(140.0),
+                        padding: UiRect::all(Val::Px(6.0)),
+                        ..default()
+                    },
+                    BackgroundColor(button_color(false, false)),
+                    Choice(at, deed),
+                ))
+                .with_child(label(words(world, at, deed)));
+            }
+        })
+        .id()
+}
+
+/// Runs before the controls, which let go of the pointer on the same click
+/// that opens the list, and take it back on the one that closes it.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(super) fn hands(
+    mut commands: Commands,
+    mouse: Res<ButtonInput<MouseButton>>,
+    mut sim: ResMut<Sim>,
+    view: Res<View>,
+    session: Option<ResMut<Session>>,
+    mut choices: Query<(&Hovered, &Choice, &mut BackgroundColor)>,
+    mut offers: Query<(&mut Visibility, &Children), (With<Offer>, Without<Dot>)>,
+    mut dots: Query<&mut Visibility, With<Dot>>,
+    mut texts: Query<&mut Text>,
+) {
+    let Some(mut session) = session else {
+        return;
+    };
+    let session = &mut *session;
+    let clicked = mouse.just_pressed(MouseButton::Left);
+    for (hovered, choice, mut color) in &mut choices {
+        if clicked && hovered.get() {
+            sim.world.submit(Command::Do {
+                at: choice.0,
+                deed: choice.1,
+            });
+        }
+        color.set_if_neq(BackgroundColor(button_color(false, hovered.get())));
+    }
+    let looking = session.looking() && view.first_person.is_some();
+    if (looking || clicked)
+        && let Some(menu) = session.menu.take()
+    {
+        commands.entity(menu).despawn();
+    }
+
+    let world = &sim.world;
+    let target = looking
+        .then(|| {
+            let way = (session.yaw, session.pitch);
+            aim(&session.grid, &session.eye, way, |p| {
+                world
+                    .deeds(p)
+                    .iter()
+                    .any(|&d| !of_hand(d) && (d != Deed::Sleep || bed(world, p)))
+            })
+        })
+        .flatten();
+    let deeds: Vec<Deed> = target.map_or_else(Vec::new, |at| world.deeds(at));
+    let under = world.citizens().get(session.who).map(|c| c.pos);
+    let first = target.zip(deeds.first().copied()).or_else(|| {
+        let at = under.filter(|_| looking)?;
+        let held = [Deed::EatHeld, Deed::DrinkHeld];
+        let deed = world.deeds(at).into_iter().find(|d| held.contains(d))?;
+        Some((at, deed))
+    });
+    let text = first.map(|(at, deed)| words(world, at, deed));
+    for (mut shown, children) in &mut offers {
+        shown.set_if_neq(if text.is_some() {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+        for child in children {
+            if let (Some(text), Ok(mut drawn)) = (&text, texts.get_mut(*child))
+                && drawn.0 != *text
+            {
+                drawn.0.clone_from(text);
+            }
+        }
+    }
+    for mut shown in &mut dots {
+        shown.set_if_neq(if looking {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+    }
+    if !looking {
+        return;
+    }
+    if mouse.just_pressed(MouseButton::Right) {
+        let mut all: Vec<(Pos, Deed)> = target
+            .into_iter()
+            .flat_map(|at| deeds.iter().map(move |&d| (at, d)))
+            .collect();
+        if let Some(under) = under {
+            for deed in world.deeds(under) {
+                let word = words(world, under, deed);
+                if !all.iter().any(|&(at, d)| words(world, at, d) == word) {
+                    all.push((under, deed));
+                }
+            }
+        }
+        if !all.is_empty() {
+            session.menu = Some(list(&mut commands, world, session.camera, &all));
+        }
+    } else if clicked && let Some((at, deed)) = first {
+        sim.world.submit(Command::Do { at, deed });
+    }
+}
+
+/// Done with what is in hand, whatever the eye rests on.
+fn of_hand(deed: Deed) -> bool {
+    matches!(deed, Deed::EatHeld | Deed::DrinkHeld | Deed::Drop)
+}
+
+fn bed(world: &World, p: Pos) -> bool {
+    world.furniture().get(&p) == Some(&sim::Furniture::Bed)
+}

@@ -1,9 +1,11 @@
 use super::atlas::Atlas;
 use super::cards::{Side, facing, side, turn_round};
+use super::hands::{Choice, Offer, aim};
 use super::hud::{Gauge, News, gauges};
 use super::mesh::{self, ChunkMesh};
 use super::scene::LEVEL;
 use super::scene::{Grid, Kind};
+use super::slots::{Count, Slot};
 use super::view::{Door, Session, outdoor_colour, sky_step};
 use super::walk::Eye;
 use crate::action::{Action, dispatch};
@@ -13,7 +15,7 @@ use crate::shell_spawn::UiButton;
 use crate::ui::theme;
 use crate::view::View;
 use crate::{Screen, Sim};
-use bevy::input::mouse::AccumulatedMouseMotion;
+use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::state::app::StatesPlugin;
@@ -574,7 +576,8 @@ fn pause_and_speed_keys_work_in_the_view() {
     enter(&mut app);
     tap(&mut app, KeyCode::Space);
     assert!(app.world().resource::<Sim>().paused);
-    tap(&mut app, KeyCode::Digit2);
+    press(&mut app, Action::Speed(1));
+    app.update();
     let sim = app.world().resource::<Sim>();
     assert_eq!((sim.paused, sim.speed), (false, 1));
     assert!(inside(&app));
@@ -851,4 +854,202 @@ fn an_open_door_stays_in_its_own_tile_and_level() {
         }
         app.world_mut().despawn(door);
     }
+}
+
+#[test]
+fn the_eye_rests_on_the_first_useful_thing_in_reach() {
+    let mut map = passage();
+    set(&mut map, 2, 3, Z, Shape::Floor);
+    let grid = grid(&map);
+    let (east, south) = (-std::f32::consts::FRAC_PI_2, std::f32::consts::PI);
+    let p = |x: i32, y: i32| Pos::new(x, y, Z);
+    let eye = at(3, 2);
+    let seen = |way, useful: &[Pos]| aim(&grid, &eye, way, |q| useful.contains(&q));
+    assert_eq!(seen((east, -0.3), &[p(4, 2), p(5, 2)]), Some(p(4, 2)));
+    assert_eq!(seen((east, -0.3), &[p(5, 2)]), Some(p(5, 2)));
+    assert_eq!(seen((east, -0.3), &[p(6, 2)]), None, "too far");
+    assert_eq!(
+        seen((east, -1.0), &[p(5, 2)]),
+        None,
+        "the line meets the floor"
+    );
+    // South is rock, and the tile behind it is out of sight.
+    assert_eq!(seen((south, 0.0), &[p(3, 4)]), None);
+    assert_eq!(seen((south, 0.0), &[p(3, 3)]), Some(p(3, 3)));
+    // Underfoot only when looked at.
+    assert_eq!(seen((east, -0.3), &[p(3, 2)]), None);
+    assert_eq!(seen((east, -1.4), &[p(3, 2)]), Some(p(3, 2)));
+}
+
+fn choices(app: &mut App) -> Vec<(Entity, sim::Deed)> {
+    let mut all = app.world_mut().query::<(Entity, &Choice)>();
+    all.iter(app.world()).map(|(e, c)| (e, c.1)).collect()
+}
+
+/// Someone with `amount` pears at their feet, looking down at them.
+fn over_pears(amount: u16) -> App {
+    let mut app = running();
+    let at = body(&app);
+    let mut sim = app.world_mut().resource_mut::<Sim>();
+    sim.world.submit(sim::Command::AddGoods {
+        at,
+        material: material::PEARS,
+        amount,
+    });
+    app.world_mut().resource_mut::<Session>().pitch = -1.4;
+    frame(&mut app);
+    app
+}
+
+/// What the left button would do, if anything.
+fn offer(app: &mut App) -> Option<String> {
+    let mut offers = app
+        .world_mut()
+        .query_filtered::<(&Visibility, &Children), With<Offer>>();
+    let (shown, children) = offers.single(app.world()).expect("one offer");
+    let text = app.world().get::<Text>(children[0]).expect("words");
+    (*shown == Visibility::Inherited).then(|| text.0.clone())
+}
+
+fn carried(app: &App) -> Vec<sim::Load> {
+    let bag = app.world().resource::<Sim>().world.bag();
+    bag.expect("played")
+        .slots
+        .iter()
+        .flatten()
+        .copied()
+        .collect()
+}
+
+fn pears(amount: u16) -> sim::Load {
+    let material = material::PEARS;
+    sim::Load::Goods { material, amount }
+}
+
+#[test]
+fn a_click_takes_up_and_the_list_offers_the_rest() {
+    use sim::Deed;
+    let mut app = over_pears(5);
+    assert_eq!(offer(&mut app).as_deref(), Some("Take 5 pears"));
+
+    click(&mut app, MouseButton::Right);
+    let deeds: Vec<_> = choices(&mut app).iter().map(|o| o.1).collect();
+    assert_eq!(
+        deeds,
+        [Deed::TakeLoad, Deed::TakeOne, Deed::Eat, Deed::Sleep]
+    );
+    // Escape closes the list and keeps the view.
+    tap(&mut app, KeyCode::Escape);
+    app.update();
+    assert!(inside(&app) && choices(&mut app).is_empty());
+
+    click(&mut app, MouseButton::Left);
+    frame(&mut app);
+    assert_eq!(carried(&app), [pears(5)]);
+    // With nothing to look at, the click eats from the hand.
+    app.world_mut().resource_mut::<Session>().pitch = 0.5;
+    frame(&mut app);
+    assert_eq!(offer(&mut app).as_deref(), Some("Eat pears"));
+    click(&mut app, MouseButton::Left);
+    frame(&mut app);
+    assert_eq!(carried(&app), [pears(4)]);
+
+    // Long enough up to have something to sleep off.
+    for _ in 0..300 {
+        app.world_mut().resource_mut::<Sim>().world.step();
+    }
+    click(&mut app, MouseButton::Right);
+    let sleep = choices(&mut app)
+        .into_iter()
+        .find(|o| o.1 == Deed::Sleep)
+        .expect("the floor will do")
+        .0;
+    app.world_mut().entity_mut(sleep).insert(Hovered(true));
+    click(&mut app, MouseButton::Left);
+    assert!(choices(&mut app).is_empty());
+    assert!(app.world().resource::<Session>().looking());
+    frame(&mut app);
+    let who = app.world().resource::<Session>().who;
+    assert!(app.world().resource::<Sim>().world.asleep(who));
+    // A step wakes them.
+    hold(&mut app, KeyCode::KeyW, true);
+    frame(&mut app);
+    frame(&mut app);
+    assert!(!app.world().resource::<Sim>().world.asleep(who));
+}
+
+#[test]
+fn the_slots_answer_keys_wheel_and_clicks() {
+    let hand = |app: &App| {
+        app.world()
+            .resource::<Sim>()
+            .world
+            .bag()
+            .expect("played")
+            .hand
+    };
+    let mut app = over_pears(3);
+    app.init_resource::<AccumulatedMouseScroll>();
+    click(&mut app, MouseButton::Left);
+    frame(&mut app);
+    let count = |app: &mut App, n: usize| {
+        let mut counts = app.world_mut().query::<(&Count, &Text)>();
+        let found = counts.iter(app.world()).find(|(c, _)| c.0 == n);
+        found.expect("nine").1.0.clone()
+    };
+    assert_eq!(count(&mut app, 0), "3");
+    assert_eq!(count(&mut app, 1), "");
+
+    let speed = app.world().resource::<Sim>().speed;
+    tap(&mut app, KeyCode::Digit3);
+    frame(&mut app);
+    assert_eq!(hand(&app), 2);
+    assert_eq!(app.world().resource::<Sim>().speed, speed);
+
+    let wheel = |app: &mut App, y: f32| {
+        app.world_mut()
+            .resource_mut::<AccumulatedMouseScroll>()
+            .delta = Vec2::new(0.0, y);
+        app.update();
+        app.world_mut()
+            .resource_mut::<AccumulatedMouseScroll>()
+            .delta = Vec2::ZERO;
+        frame(app);
+    };
+    wheel(&mut app, -1.0);
+    assert_eq!(hand(&app), 3);
+    for _ in 0..4 {
+        wheel(&mut app, 1.0);
+    }
+    assert_eq!(hand(&app), 8, "round from the first to the last");
+
+    // The pointer is let go, then clicks the first slot.
+    click(&mut app, MouseButton::Right);
+    let mut slots = app.world_mut().query::<(Entity, &Slot)>();
+    let first = slots.iter(app.world()).find(|(_, s)| s.0 == 0);
+    let first = first.expect("nine").0;
+    app.world_mut().entity_mut(first).insert(Hovered(true));
+    click(&mut app, MouseButton::Left);
+    frame(&mut app);
+    assert_eq!(hand(&app), 0);
+    assert!(app.world().resource::<Session>().looking());
+
+    tap(&mut app, KeyCode::KeyQ);
+    frame(&mut app);
+    assert!(carried(&app).is_empty());
+}
+
+#[test]
+fn auto_keeps_the_slots_and_leaving_lays_them_down() {
+    let mut app = over_pears(3);
+    click(&mut app, MouseButton::Left);
+    frame(&mut app);
+    tap(&mut app, KeyCode::KeyR);
+    frame(&mut app);
+    assert!(app.world().resource::<Session>().auto);
+    assert_eq!(played(&app), None);
+    assert_eq!(carried(&app), [pears(3)]);
+    tap(&mut app, KeyCode::Escape);
+    frame(&mut app);
+    assert!(app.world().resource::<Sim>().world.bag().is_none());
 }

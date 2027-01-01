@@ -95,6 +95,7 @@ pub(super) fn spawn(commands: &mut Commands, camera: Entity) -> Entity {
             UiTargetCamera(camera),
         ))
         .with_children(|root| {
+            super::hands::spawn(root);
             root.spawn((
                 panel(Node {
                     // Clear of the buttons in the top left corner.
@@ -151,6 +152,11 @@ pub(super) fn spawn(commands: &mut Commands, camera: Entity) -> Entity {
                         });
                     }
                 });
+                let font = TextFont {
+                    font_size: FontSize::Px(theme::Size::Body.px()),
+                    ..default()
+                };
+                super::slots::spawn(box_, font);
             });
         })
         .id()

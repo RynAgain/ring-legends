@@ -4,11 +4,37 @@
 //! strike a foe who stands beside them. It is not saved: a loaded fort has
 //! nobody played.
 
-use super::{CitizenId, MOVE_TICKS, World};
-use crate::{LifeStage, Pos};
+use super::mechanism::Mech;
+use super::needs::{Errand, Stage};
+use super::{CitizenId, Furniture, MOVE_TICKS, Need, World, ZoneKind};
+use crate::{LifeStage, Pos, Shape, material};
 
 /// Steps the played citizen may be behind the player.
 const TRAIL: usize = 4;
+/// Steps a deed may take the citizen: round a corner at most.
+const ARM: usize = 2;
+
+/// What the player can do by hand with a thing near their citizen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum Deed {
+    Eat,
+    Drink,
+    Sleep,
+    Pull,
+    /// Locks a door or hatch.
+    Lock,
+    Unlock,
+    /// Takes up a thing.
+    Take,
+    /// Takes up as much of the goods as one carries.
+    TakeLoad,
+    TakeOne,
+    /// Eats one of what is in hand.
+    EatHeld,
+    DrinkHeld,
+    /// Lays down what is in hand.
+    Drop,
+}
 
 impl World {
     pub fn played(&self) -> Option<CitizenId> {
@@ -35,40 +61,206 @@ impl World {
 
     /// The player becomes `who`, or nobody; whoever they were goes back to
     /// a life of their own where they stand.
-    pub(super) fn play(&mut self, who: Option<CitizenId>) {
-        if who.is_some_and(|cid| !self.may_play(cid)) || who == self.played() {
+    pub(crate) fn play(&mut self, who: Option<CitizenId>) {
+        if who.is_some_and(|cid| !self.may_play(cid) || self.played() == who) {
             return;
         }
-        if let Some(was) = self.played() {
-            let c = self.citizens.get_mut(was).expect("live");
-            c.played = false;
-            c.path.clear();
+        self.live_on();
+        if let Some(was) = self.bag().map(|b| b.who).filter(|&was| who != Some(was)) {
+            self.keep_tool(was);
+            self.unpack(was);
         }
         let Some(cid) = who else {
             return;
         };
         self.abandon(cid);
         self.strolls.remove(&cid);
-        if self
-            .citizens
-            .get(cid)
-            .is_some_and(|c| c.tool.is_some_and(|t| !t.held))
-        {
-            self.drop_tool(cid);
-        }
+        self.open_bag(cid);
         self.citizens.get_mut(cid).expect("live").played = true;
     }
 
-    /// Walks the played citizen to a tile near them. One who has fallen
-    /// asleep on their feet stays down.
+    /// The played citizen goes back to a life of their own where they
+    /// stand, still carrying what they have.
+    pub(super) fn live_on(&mut self) {
+        let Some(cid) = self.played() else {
+            return;
+        };
+        self.keep_tool(cid);
+        let c = self.citizens.get_mut(cid).expect("live");
+        c.played = false;
+        c.path.clear();
+    }
+
+    /// What the played citizen can do with the thing at `at`, the likeliest
+    /// first.
+    pub fn deeds(&self, at: Pos) -> Vec<Deed> {
+        let Some(cid) = self.played() else {
+            return Vec::new();
+        };
+        let c = self.citizens.get(cid).expect("live");
+        let near = (at.x - c.pos.x).abs().max((at.y - c.pos.y).abs()) <= 1;
+        let mut deeds = Vec::new();
+        if c.errand.is_some() || !near {
+            return deeds;
+        }
+        if at.z != c.pos.z {
+            if at == c.pos.offset(at.x - c.pos.x, at.y - c.pos.y, -1) && self.draws_here(c.pos, at)
+            {
+                deeds.push(Deed::Drink);
+            }
+            return deeds;
+        }
+        match self.mechs.get(&at) {
+            Some(Mech::Lever(_)) if self.stage_of(cid) >= LifeStage::Adult => {
+                deeds.push(Deed::Pull);
+            }
+            Some(Mech::Door(g) | Mech::Hatch(g)) if g.shut => deeds.push(Deed::Unlock),
+            Some(Mech::Door(_) | Mech::Hatch(_)) if at != c.pos => deeds.push(Deed::Lock),
+            _ => {}
+        }
+        let mut later = Vec::new();
+        let mut offer = |need: Need, deed: Deed| match c.needs.stage(need) {
+            Stage::Fine => later.push(deed),
+            _ => deeds.push(deed),
+        };
+        if self.relief_at(Need::Hunger, at) {
+            offer(Need::Hunger, Deed::Eat);
+        }
+        if self.draws_here(c.pos, at) || self.drink_lies_at(at) {
+            offer(Need::Thirst, Deed::Drink);
+        }
+        if self.can_take_item(at) {
+            deeds.push(Deed::Take);
+        }
+        let most = self.takes_up(at);
+        if most > 0 {
+            deeds.push(Deed::TakeLoad);
+        }
+        if most > 1 {
+            deeds.push(Deed::TakeOne);
+        }
+        deeds.append(&mut later);
+        if at == c.pos {
+            if self.relief_in_hand(Need::Hunger).is_some() {
+                deeds.push(Deed::EatHeld);
+            }
+            if self.relief_in_hand(Need::Thirst).is_some() {
+                deeds.push(Deed::DrinkHeld);
+            }
+            if self.in_hand().is_some() {
+                deeds.push(Deed::Drop);
+            }
+        }
+        if self.may_sleep_at(cid, at) {
+            deeds.push(Deed::Sleep);
+        }
+        deeds
+    }
+
+    /// Whether `at` is the water or well someone standing at `here` would
+    /// drink from.
+    fn draws_here(&self, here: Pos, at: Pos) -> bool {
+        let wet = self.map.get(at).is_some_and(|t| {
+            (t.material() == material::WATER && t.shape() == Shape::Liquid)
+                || (t.material() == material::ICE && t.shape() == Shape::Floor)
+        });
+        let well = matches!(
+            self.furniture.get(&at),
+            Some(Furniture::Well | Furniture::Cistern)
+        );
+        (wet || well) && self.drinks_at(here)
+    }
+
+    fn drink_lies_at(&self, at: Pos) -> bool {
+        self.full_barrel_at(at).is_some()
+            || self.piles.get(&at).is_some_and(|p| {
+                Need::Thirst.relief().contains(&p.material) && p.amount > p.reserved
+            })
+    }
+
+    /// A bed nobody lies in and nobody else owns, or the floor underfoot.
+    fn may_sleep_at(&self, cid: CitizenId, at: Pos) -> bool {
+        let c = self.citizens.get(cid).expect("live");
+        if self.furniture.get(&at) != Some(&Furniture::Bed) {
+            return at == c.pos;
+        }
+        let taken = self.citizens.iter().any(|(id, other)| {
+            id != cid
+                && other
+                    .errand
+                    .is_some_and(|e| e.need == Need::Sleep && e.at == at)
+        });
+        !taken
+            && self.zone_at(at).is_none_or(|(_, zone)| match zone.kind {
+                ZoneKind::Bedroom => zone.houses(cid),
+                ZoneKind::Hospital => c.needs_care(),
+                ZoneKind::Jail => false,
+                _ => true,
+            })
+    }
+
+    pub(super) fn do_deed(&mut self, at: Pos, deed: Deed) {
+        let Some(cid) = self.played() else {
+            return;
+        };
+        if !self.deeds(at).contains(&deed) {
+            return;
+        }
+        let here = self.citizens.get(cid).expect("live").pos;
+        let (need, to) = match deed {
+            Deed::Pull => {
+                // Whoever was on the way would throw it back again.
+                let puller = self.citizens.iter().find(|(_, c)| c.pull == Some(at));
+                if let Some((other, _)) = puller {
+                    self.drop_pull(other);
+                }
+                self.pull_lever(at);
+                return;
+            }
+            Deed::Lock | Deed::Unlock => {
+                self.set_gate(at, deed == Deed::Lock);
+                return;
+            }
+            Deed::Take => return self.take_item(cid, at),
+            Deed::TakeLoad => return self.take_units(at, super::CARRY),
+            Deed::TakeOne => return self.take_units(at, 1),
+            Deed::EatHeld => return self.relieve_from_hand(cid, Need::Hunger),
+            Deed::DrinkHeld => return self.relieve_from_hand(cid, Need::Thirst),
+            Deed::Drop => return self.drop_hand(),
+            Deed::Eat => (Need::Hunger, at),
+            Deed::Drink if self.draws_here(here, at) => (Need::Thirst, here),
+            Deed::Drink => (Need::Thirst, at),
+            Deed::Sleep => (Need::Sleep, at),
+        };
+        let mut path = Vec::new();
+        if here != to {
+            self.search.best(&self.map, here, &mut path, 0, |p| {
+                (p == to).then_some((0, ()))
+            });
+            if path.is_empty() || path.len() > ARM {
+                return;
+            }
+        }
+        let c = self.citizens.get_mut(cid).expect("live");
+        c.path = path;
+        c.errand = Some(Errand { need, at: to });
+    }
+
+    /// Walks the played citizen to a tile near them, leaving a meal or
+    /// their sleep. The worn out sleep on.
     pub(super) fn walk_played(&mut self, to: Pos) {
         let Some(cid) = self.played() else {
             return;
         };
-        let c = self.citizens.get_mut(cid).expect("live");
+        let c = self.citizens.get(cid).expect("live");
         let at = c.pos;
+        if self.asleep(cid) && c.needs.stage(Need::Sleep) >= Stage::Urgent {
+            return;
+        }
+        let c = self.citizens.get_mut(cid).expect("live");
         c.path.clear();
-        if c.errand.is_some() || at == to || !self.connected(at, to) {
+        c.errand = None;
+        if at == to || !self.connected(at, to) {
             return;
         }
         let mut path = Vec::new();
@@ -85,10 +277,10 @@ impl World {
 mod tests {
     use crate::world::fight::tests::scene;
     use crate::world::testkit::{Z, citizen, folk, hall};
-    use crate::world::{Need, World};
+    use crate::world::{Deed, Furniture, Need, World};
     use crate::{
         Area, CitizenId, Command, CrimeKind, DigKind, DigOrder, Event, HEALTH, ItemKind, LifeStage,
-        Pos, Shape, Tile, Verdict, ZoneKind, material,
+        MechKind, Pos, Shape, Tile, Verdict, ZoneKind, material,
     };
 
     fn at(x: i32, y: i32) -> Pos {
@@ -309,6 +501,177 @@ mod tests {
             assert_eq!(me.pos, here, "moved by itself at tick {}", w.tick());
         }
         assert!(struck);
+    }
+
+    fn act(w: &mut World, at: Pos, deed: Deed) {
+        w.submit(Command::Do { at, deed });
+        w.apply_pending();
+    }
+
+    fn need(w: &World, c: CitizenId, need: Need) -> u16 {
+        w.citizens().get(c).expect("live").needs.get(need)
+    }
+
+    fn hungry(w: &mut World, c: CitizenId) {
+        for need in [Need::Hunger, Need::Thirst] {
+            let needs = &mut w.citizens.get_mut(c).expect("live").needs;
+            needs.set(need, need.def().seek);
+        }
+    }
+
+    #[test]
+    fn the_played_eat_and_drink_what_lies_beside_them() {
+        let mut w = hall();
+        let c = citizen(&mut w, 5, 5);
+        w.add_goods(at(6, 5), material::PEARS, 2);
+        w.add_goods(at(4, 5), material::BREW, 1);
+        w.add_goods(at(8, 5), material::PEARS, 1);
+        // A table set nearby does not draw them away from where they are.
+        w.furniture.insert(at(5, 9), Furniture::Chair);
+        w.furniture.insert(at(5, 10), Furniture::Table);
+        assert_eq!(w.deeds(at(6, 5)), [], "nobody is played");
+        play(&mut w, Some(c));
+        assert_eq!(
+            w.deeds(at(6, 5)),
+            [Deed::TakeLoad, Deed::TakeOne, Deed::Eat]
+        );
+        hungry(&mut w, c);
+        let (eat, drink) = (w.deeds(at(6, 5)), w.deeds(at(4, 5)));
+        assert_eq!(eat, [Deed::Eat, Deed::TakeLoad, Deed::TakeOne]);
+        assert_eq!(drink, [Deed::Drink, Deed::TakeLoad]);
+        assert_eq!(w.deeds(at(8, 5)), [], "out of reach");
+        act(&mut w, at(8, 5), Deed::Eat);
+        act(&mut w, at(6, 5), Deed::Drink);
+        steps(&mut w, 30);
+        assert_eq!(pos(&w, c), at(5, 5));
+        act(&mut w, at(6, 5), Deed::Eat);
+        steps(&mut w, 30);
+        assert_eq!(pos(&w, c), at(6, 5));
+        assert_eq!(w.piles[&at(6, 5)].amount, 1);
+        assert!(need(&w, c, Need::Hunger) < Need::Hunger.def().seek);
+        walk(&mut w, at(5, 5));
+        steps(&mut w, 15);
+        act(&mut w, at(4, 5), Deed::Drink);
+        steps(&mut w, 30);
+        assert!(!w.piles.contains_key(&at(4, 5)));
+        assert!(need(&w, c, Need::Thirst) < 40);
+    }
+
+    #[test]
+    fn water_is_drunk_from_the_bank() {
+        for down in [0, -1] {
+            let mut w = hall();
+            let water = at(6, 5).offset(0, 0, down);
+            w.map.set(water, Tile::new(material::WATER, Shape::Liquid));
+            if down < 0 {
+                w.map.set(at(6, 5), Tile::new(material::AIR, Shape::Open));
+            }
+            w.reach.rebuild(&w.map);
+            w.reach_version += 1;
+            let c = citizen(&mut w, 5, 5);
+            play(&mut w, Some(c));
+            hungry(&mut w, c);
+            assert_eq!(w.deeds(water), [Deed::Drink]);
+            act(&mut w, water, Deed::Drink);
+            steps(&mut w, 2);
+            assert_eq!(pos(&w, c), at(5, 5));
+            assert!(need(&w, c, Need::Thirst) < 5);
+        }
+    }
+
+    #[test]
+    fn a_step_wakes_a_sleeper_who_is_not_worn_out() {
+        let mut w = hall();
+        let c = citizen(&mut w, 5, 5);
+        w.furniture.insert(at(6, 5), Furniture::Bed);
+        play(&mut w, Some(c));
+        let needs = &mut w.citizens.get_mut(c).expect("live").needs;
+        needs.set(Need::Sleep, Need::Sleep.def().seek);
+        act(&mut w, at(6, 5), Deed::Sleep);
+        steps(&mut w, 20);
+        assert!(w.asleep(c) && pos(&w, c) == at(6, 5));
+        assert_eq!(w.deeds(at(6, 5)), [], "asleep");
+        walk(&mut w, at(6, 5));
+        assert!(!w.asleep(c));
+        assert!(need(&w, c, Need::Sleep) < Need::Sleep.def().seek);
+        // The floor will do.
+        walk(&mut w, at(5, 5));
+        steps(&mut w, 15);
+        act(&mut w, at(5, 5), Deed::Sleep);
+        steps(&mut w, 2);
+        assert!(w.asleep(c));
+    }
+
+    #[test]
+    fn a_bed_in_use_or_of_another_is_not_offered() {
+        let mut w = hall();
+        let c = citizen(&mut w, 5, 5);
+        let other = citizen(&mut w, 9, 5);
+        let bed = at(6, 5);
+        w.furniture.insert(bed, Furniture::Bed);
+        play(&mut w, Some(c));
+        assert_eq!(w.deeds(bed), [Deed::Sleep]);
+        w.citizens.get_mut(other).expect("live").errand = Some(crate::Errand {
+            need: Need::Sleep,
+            at: bed,
+        });
+        assert_eq!(w.deeds(bed), []);
+        w.citizens.get_mut(other).expect("live").errand = None;
+        w.submit(Command::SetZone {
+            area: Area::single(bed),
+            zone: Some(ZoneKind::Bedroom),
+        });
+        w.apply_pending();
+        for (owner, free) in [(other, false), (c, true)] {
+            let (zone, _) = w.zone_at(bed).expect("a bedroom");
+            w.submit(Command::AssignBedroom {
+                zone,
+                citizen: Some(owner),
+            });
+            w.apply_pending();
+            assert_eq!(w.deeds(bed) == [Deed::Sleep], free);
+        }
+    }
+
+    #[test]
+    fn levers_and_doors_answer_the_hand_at_once() {
+        let mut w = hall();
+        let c = citizen(&mut w, 5, 5);
+        let other = citizen(&mut w, 9, 5);
+        let (lever, door) = (at(6, 5), at(5, 6));
+        for (p, kind) in [(lever, MechKind::Lever), (door, MechKind::Door)] {
+            w.submit(Command::PlaceMechanism {
+                area: Area::single(p),
+                kind,
+            });
+        }
+        w.submit(Command::LinkLever {
+            lever,
+            target: door,
+            on: true,
+        });
+        w.apply_pending();
+        play(&mut w, Some(c));
+        assert_eq!(w.deeds(door), [Deed::Lock]);
+        // One sent to the same lever does not undo it.
+        w.submit(Command::PullLever { lever });
+        for _ in 0..50 {
+            w.step();
+            if w.citizens().get(other).expect("live").pull == Some(lever) {
+                break;
+            }
+        }
+        assert_eq!(w.citizens().get(other).expect("live").pull, Some(lever));
+        act(&mut w, lever, Deed::Pull);
+        assert!(w.barred(door));
+        steps(&mut w, 60);
+        assert!(w.barred(door));
+        assert_eq!(pos(&w, c), at(5, 5));
+        assert_eq!(w.deeds(door), [Deed::Unlock]);
+        act(&mut w, door, Deed::Unlock);
+        assert!(!w.barred(door));
+        act(&mut w, door, Deed::Lock);
+        assert!(w.barred(door));
     }
 
     #[test]

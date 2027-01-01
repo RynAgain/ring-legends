@@ -150,6 +150,19 @@ pub(crate) fn book_text(world: &World, id: sim::BookId) -> String {
     )
 }
 
+pub(crate) fn item_text(world: &World, item: &sim::Item) -> String {
+    match item.book {
+        Some(book) => book_text(world, book),
+        None if item.kind == sim::ItemKind::Ring => "The One".to_string(),
+        None => format!(
+            "{} {} {}",
+            crate::names::quality_name(item.quality),
+            crate::render::made_of(item.material),
+            crate::names::item_name(item.kind)
+        ),
+    }
+}
+
 /// The words about the tile under the pointer, one phrase a line. Only
 /// the debug toggle adds where the tile is.
 pub(crate) fn hover_text(sim: &Sim, view: &View) -> String {
