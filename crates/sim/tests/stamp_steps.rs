@@ -167,19 +167,19 @@ fn a_tile_that_cannot_take_its_step_says_why() {
 }
 
 #[test]
-fn digs_keep_two_tiles_from_water() {
+fn only_a_dig_water_would_reach_is_left_out() {
     let z = SURFACE - 1;
     let w = yard_with(|m| water(m, spot(8, 5, z)));
-    let plan = w.plan_stamp(&room(), spot(4, 4, z));
-    let near: Vec<_> = plan
-        .refused()
-        .iter()
-        .filter(|(_, why)| why.contains("water"))
-        .collect();
-    assert!(!near.is_empty(), "a dig within two tiles of water");
-    assert!(plan.counts.dig < 9);
-    let far = w.plan_stamp(&room(), spot(0, 4, z));
-    assert!(far.refused().is_empty(), "{:?}", far.refused());
+    let beside = w.plan_stamp(&room(), spot(5, 4, z));
+    assert_eq!(
+        beside.refused(),
+        [
+            (spot(8, 5, z), "Water here"),
+            (spot(7, 5, z), sim::FLOOD_WARNING)
+        ]
+    );
+    let near = w.plan_stamp(&room(), spot(4, 4, z));
+    assert!(near.refused().is_empty(), "{:?}", near.refused());
 }
 
 #[test]

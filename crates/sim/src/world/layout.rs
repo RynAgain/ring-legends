@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use super::World;
-use super::stamp_plan::outline_offsets;
+use super::stamp_plan::{StampPlan, outline_offsets};
 use crate::{Area, Cell, DigKind, DigOrder, Pos, Shape, Stamp};
 
 /// The most copies one call returns.
@@ -172,6 +172,26 @@ fn orientations(stamp: &Stamp) -> Vec<Stamp> {
 /// unexplored tiles, keeps one tile clear of the others, and has a path
 /// from every door to ground the colony can walk.
 pub fn fill(world: &World, area: Area, stamp: &Stamp, target: Target) -> Vec<Placement> {
+    fill_by(world, area, stamp, target, World::plan_stamp)
+}
+
+/// [`fill`] for the auto fort, which keeps its gap from hazards.
+pub(super) fn fill_gapped(
+    world: &World,
+    area: Area,
+    stamp: &Stamp,
+    target: Target,
+) -> Vec<Placement> {
+    fill_by(world, area, stamp, target, World::plan_stamp_gapped)
+}
+
+fn fill_by(
+    world: &World,
+    area: Area,
+    stamp: &Stamp,
+    target: Target,
+    plan: fn(&World, &Stamp, Pos) -> StampPlan,
+) -> Vec<Placement> {
     let want = match target {
         Target::Count(n) => n.min(MAX_COPIES),
         Target::AsManyAsFit => MAX_COPIES,
@@ -223,7 +243,7 @@ pub fn fill(world: &World, area: Area, stamp: &Stamp, target: Target) -> Vec<Pla
                         || dug.iter().any(|&p| block.contains(p))
                         || world.outline_over_air(outline, at)
                         || cells.any_refused(world, i, at)
-                        || !world.plan_stamp(option, at).refused().is_empty()
+                        || !plan(world, option, at).refused().is_empty()
                     {
                         continue;
                     }

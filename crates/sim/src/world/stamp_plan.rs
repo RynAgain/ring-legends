@@ -6,10 +6,14 @@
 use std::collections::BTreeSet;
 
 use super::World;
+use super::autoplan::HAZARD_GAP;
 use super::weather::open_sky;
-use crate::{Cell, DigKind, Furniture, MechKind, Piece, Pos, Shape, Stamp, misfit};
+use crate::{Cell, DigKind, Furniture, MechKind, Piece, Pos, Shape, Stamp, material, misfit};
 
-const NEAR_WATER: &str = "Too close to water, magma or a cavern";
+/// Why a dig is left out of a plan: water would get in.
+pub const FLOOD_WARNING: &str = "Flood warning";
+/// Why a dig is left out of a plan: magma or a cavern is close.
+pub const NEAR_MAGMA: &str = "Too close to magma or a cavern";
 
 /// The tiles round a room's footprint that its outline walls take.
 fn outline_ring(foot: &BTreeSet<Pos>) -> BTreeSet<Pos> {
@@ -152,14 +156,26 @@ impl StampPlan {
 impl World {
     /// What placing `stamp` with its anchor at `at` would do here.
     pub fn plan_stamp(&self, stamp: &Stamp, at: Pos) -> StampPlan {
+        if self.is_fort_part(stamp, at) {
+            return self.plan_stamp_gapped(stamp, at);
+        }
+        let mut plan = self.plan_stamp_steps(stamp, at);
+        self.refuse_digs(&mut plan, |p, kind| self.dig_unsafe(p, kind));
+        plan.count();
+        plan
+    }
+
+    /// [`plan_stamp`](Self::plan_stamp) for the auto fort, which keeps its
+    /// own gap from water, magma and caverns.
+    pub(super) fn plan_stamp_gapped(&self, stamp: &Stamp, at: Pos) -> StampPlan {
         let mut plan = self.plan_stamp_steps(stamp, at);
         self.refuse_near_hazards(&mut plan);
         plan.count();
         plan
     }
 
-    /// [`plan_stamp`](Self::plan_stamp) without the hazard gap, which
-    /// costs a scan around every dig.
+    /// [`plan_stamp`](Self::plan_stamp) before any dig is refused for a
+    /// hazard, which costs a scan around every dig.
     pub(super) fn plan_stamp_steps(&self, stamp: &Stamp, at: Pos) -> StampPlan {
         let mut plan = StampPlan::default();
         // Only a tower level builds up into open air.
@@ -197,13 +213,50 @@ impl World {
     /// Takes out the digs near water, magma or a cavern, as the auto fort
     /// keeps two tiles of rock between.
     pub(super) fn refuse_near_hazards(&self, plan: &mut StampPlan) {
-        let (near, ok): (Vec<_>, Vec<_>) = std::mem::take(&mut plan.steps)
-            .into_iter()
-            .partition(|(p, c)| c.dig.is_some() && self.near_hazard(*p));
-        plan.steps = ok;
-        for (p, _) in near {
-            plan.refuse(p, NEAR_WATER);
+        // What is near but neither wet nor magma or a cavern is water
+        // inside the gap.
+        self.refuse_digs(plan, |p, kind| {
+            self.near_hazard(p)
+                .then(|| self.dig_unsafe(p, kind).unwrap_or(FLOOD_WARNING))
+        });
+    }
+
+    /// Why a player's stamp leaves out a `kind` dig at `p`, if it does:
+    /// water would get in, or magma or a cavern is close.
+    fn dig_unsafe(&self, p: Pos, kind: DigKind) -> Option<&'static str> {
+        if self.dig_would_wet(p, kind) {
+            return Some(FLOOD_WARNING);
         }
+        let gap = -HAZARD_GAP..=HAZARD_GAP;
+        (-1..=1)
+            .any(|dz| {
+                gap.clone().any(|dy| {
+                    gap.clone().any(|dx| {
+                        let q = p.offset(dx, dy, dz);
+                        self.map.get(q).is_some_and(|t| {
+                            (t.shape() == Shape::Liquid && t.material() != material::WATER)
+                                || material::cavern_layer(t.material()).is_some()
+                                || t.material() == material::DEEP_ROCK
+                        }) || self.magma_depth(q) > 0
+                    })
+                })
+            })
+            .then_some(NEAR_MAGMA)
+    }
+
+    fn refuse_digs(
+        &self,
+        plan: &mut StampPlan,
+        why: impl Fn(Pos, DigKind) -> Option<&'static str>,
+    ) {
+        let mut ok = Vec::new();
+        for (p, c) in std::mem::take(&mut plan.steps) {
+            match c.dig.and_then(|kind| why(p, kind)) {
+                Some(why) => plan.refuse(p, why),
+                None => ok.push((p, c)),
+            }
+        }
+        plan.steps = ok;
     }
 
     /// Whether [`plan_stamp`](Self::plan_stamp) refuses `cell` at `p`. Each
@@ -923,5 +976,40 @@ mod tests {
         let mut flat = plan();
         w.hold_floors(false, &mut flat);
         assert_eq!(flat.refused().len(), 2);
+    }
+
+    #[test]
+    fn a_stamp_keeps_off_wet_tiles_only_and_the_auto_fort_keeps_its_gap() {
+        use crate::world::testkit::{Z, hall};
+        let mut w = hall();
+        let low = |x: i32, y: i32| Pos::new(x, y, Z - 1);
+        // A flooded room, and a room stamp with one tile of rock between.
+        for x in 3..=5 {
+            w.map
+                .set(low(x, 5), Tile::new(material::STONE, Shape::Floor));
+            w.fluid.depth.insert(low(x, 5), 7);
+        }
+        let cells = (0..3).map(|x| {
+            let mut cell = Cell::at(x, 0, 0);
+            cell.dig = Some(DigKind::Floor);
+            cell
+        });
+        let stamp = Stamp::new("Row", cells).unwrap();
+        let plan = w.plan_stamp(&stamp, low(7, 5));
+        assert_eq!(plan.refused(), []);
+        assert_eq!(plan.counts.dig, 3);
+        assert!(!w.plan_stamp_gapped(&stamp, low(7, 5)).refused().is_empty());
+        let touching = w.plan_stamp(&stamp, low(6, 5));
+        assert_eq!(touching.refused(), [(low(6, 5), FLOOD_WARNING)]);
+
+        w.map
+            .set(low(20, 5), Tile::new(material::WATER, Shape::Liquid));
+        let beside = w.plan_stamp(&stamp, low(21, 5));
+        assert_eq!(beside.refused(), [(low(21, 5), FLOOD_WARNING)]);
+
+        w.map
+            .set(low(28, 5), Tile::new(material::DEEP_ROCK, Shape::Wall));
+        let hot = w.plan_stamp(&stamp, low(24, 5));
+        assert_eq!(hot.refused(), [(low(26, 5), NEAR_MAGMA)]);
     }
 }

@@ -434,7 +434,7 @@ fn close_one(world: &World, main: Pos, way: Pos) -> Option<Proposal> {
         beside.iter().map(|p| p.y).min()?,
         way.z,
     );
-    let plan = world.plan_stamp(&stamp, at);
+    let plan = world.plan_stamp_gapped(&stamp, at);
     if !plan.refused().is_empty() || !plan.fells().is_empty() || plan.steps().len() != beside.len()
     {
         return None;

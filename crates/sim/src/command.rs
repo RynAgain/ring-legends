@@ -1101,6 +1101,10 @@ pub enum Event {
     SpawnRejected {
         at: Pos,
     },
+    /// A dig let a lake or river in, and the orders next to it wait as plans.
+    DigStruckWater {
+        at: Pos,
+    },
     /// Miners dug into a cavern layer (0 the shallowest) for the first time.
     CavernBroken {
         layer: u8,

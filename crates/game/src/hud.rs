@@ -2,7 +2,8 @@
 //! pointer and who is selected, and the side panels.
 
 use super::*;
-use sim::{Citizen, RingWish, Tile};
+use crate::systems::wet_digs;
+use sim::{Citizen, FLOOD_WARNING, NEAR_MAGMA, RingWish, Tile};
 
 /// The big date at the top left, for example "Spring 4, Year 251".
 pub(crate) fn date_label(world: &World) -> String {
@@ -182,7 +183,8 @@ pub(crate) fn hover_text(sim: &Sim, view: &View) -> String {
 }
 
 /// Why the stamp or workshop being placed cannot build on the hovered
-/// tile, if the preview shows it red there.
+/// tile, if the preview shows it red there. Water getting into a dig, or
+/// magma or a cavern by a stamp, is said wherever the pointer is.
 pub(crate) fn place_reason(world: &World, view: &View, p: Pos) -> Option<String> {
     if let Tool::Build(Piece::Furniture(Furniture::Workshop(kind))) = view.tool {
         let why = world.bench_misfit(p, kind)?;
@@ -192,15 +194,33 @@ pub(crate) fn place_reason(world: &World, view: &View, p: Pos) -> Option<String>
         let why = world.piece_misfit(p, Furniture::Ballista)?;
         return Some(format!("Ballista cannot go here: {why}"));
     }
+    let from = view.drag_start.unwrap_or(p);
+    if let Tool::Dig(kind) = view.tool {
+        return wet_digs(world, kind, from, p, view.z)
+            .next()
+            .map(|_| FLOOD_WARNING.to_string());
+    }
     if view.tool != Tool::Stamp {
         return None;
     }
     let stamp = view.current_stamp()?;
-    let area = Area::new(view.drag_start.unwrap_or(p), p);
-    stamps::copies(stamp, area).into_iter().find_map(|at| {
-        let why = world.plan_stamp(stamp, at).refused_at(p)?;
-        Some(format!("Stamp cannot go here: {why}"))
-    })
+    let (mut magma, mut here) = (false, None);
+    for at in stamps::copies(stamp, Area::new(from, p)) {
+        let plan = world.plan_stamp(stamp, at);
+        for &(q, why) in plan.refused() {
+            if why == FLOOD_WARNING {
+                return Some(why.to_string());
+            }
+            magma |= why == NEAR_MAGMA;
+            if q == p {
+                here = here.or(Some(why));
+            }
+        }
+    }
+    if magma {
+        return Some(NEAR_MAGMA.to_string());
+    }
+    here.map(|why| format!("Stamp cannot go here: {why}"))
 }
 
 /// Splits a comma-joined description into phrases, keeping what sits in

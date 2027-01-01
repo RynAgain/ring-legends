@@ -94,7 +94,7 @@ mod smooth;
 mod spells;
 mod squads;
 mod stamp_plan;
-pub use stamp_plan::{StampPlan, StepCounts};
+pub use stamp_plan::{FLOOD_WARNING, NEAR_MAGMA, StampPlan, StepCounts};
 mod stamps;
 mod tavern;
 #[cfg(test)]
@@ -1345,7 +1345,13 @@ impl World {
                     self.events.push(Event::SpawnRejected { at });
                 }
             }
-            Command::Designate { area, order } => self.designate(area, order),
+            Command::Designate { area, order } => {
+                // Ordering the same dig over a plan goes on with it.
+                if !order.blueprint && order.select == Select::All {
+                    self.edit_jobs(area, |job| job.blueprint &= job.kind != order.kind);
+                }
+                self.designate(area, order)
+            }
             Command::CancelDesignation { area } => {
                 self.cancel(area);
                 self.cancel_flattens(area);
@@ -2237,7 +2243,7 @@ impl World {
                 self.displace_goods(job.target, below);
             }
         }
-        self.dug_open(job.target, tile);
+        let struck_water = self.dug_open(job.target, tile) && !self.leaks_near(job.target);
         match job.kind {
             DigKind::Floor | DigKind::Stair | DigKind::Ramp => {
                 self.reach.link(&self.map, job.target)
@@ -2290,11 +2296,37 @@ impl World {
         }
         self.drop_unfit_plots(job.target);
         self.drop_stair_above_unfit(job.target);
+        if struck_water {
+            self.stop_digging(job.target);
+        }
         self.events.push(Event::TileDug {
             at: job.target,
             material: tile.material(),
             kind: job.kind,
         });
+    }
+
+    /// Turns the run of dig orders that touches `at` into plans, so the
+    /// player decides whether to go on into the water.
+    fn stop_digging(&mut self, at: Pos) {
+        let mut seen = BTreeSet::new();
+        let mut open = vec![at];
+        while let Some(p) = open.pop() {
+            for n in (-1..=1).flat_map(|dz| {
+                (-1..=1).flat_map(move |dy| (-1..=1).map(move |dx| p.offset(dx, dy, dz)))
+            }) {
+                let digs = self.job_at.get(&n).is_some_and(|&id| {
+                    self.jobs.get(id).expect("live").kind != DigKind::Deconstruct
+                });
+                if digs && seen.insert(n) {
+                    open.push(n);
+                }
+            }
+        }
+        for p in seen {
+            self.edit_jobs(Area::single(p), |job| job.blueprint = true);
+        }
+        self.events.push(Event::DigStruckWater { at });
     }
 
     /// Tells the colony of each cavern layer a dig at `at` has just

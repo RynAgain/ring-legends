@@ -234,7 +234,7 @@ impl World {
                     .flat_map(|ph| ph.parts.iter())
                     .map(|part| {
                         // Anything on a tree still counts against a spot.
-                        let plan = self.plan_stamp(&part.stamp, part.anchor(at));
+                        let plan = self.plan_stamp_gapped(&part.stamp, part.anchor(at));
                         let on_trees = plan
                             .steps()
                             .iter()
@@ -409,7 +409,10 @@ impl World {
         }
         let mut by: BTreeMap<&'static str, (usize, Pos)> = BTreeMap::new();
         for part in ph.parts.iter().filter(|p| p.wave == 0) {
-            for &(p, reason) in self.plan_stamp(&part.stamp, part.anchor(at)).refused() {
+            for &(p, reason) in self
+                .plan_stamp_gapped(&part.stamp, part.anchor(at))
+                .refused()
+            {
                 by.entry(reason).or_insert((0, p)).0 += 1;
             }
         }
@@ -505,6 +508,16 @@ impl World {
             self.planned_roofs().len(),
             self.planned_stockpile().len(),
         ]
+    }
+
+    /// Whether this placement is one of the auto fort's own parts.
+    pub(super) fn is_fort_part(&self, stamp: &crate::Stamp, at: Pos) -> bool {
+        self.fort.fit.as_ref().is_some_and(|fit| {
+            fit.phases()
+                .iter()
+                .flat_map(|ph| ph.parts.iter())
+                .any(|part| part.anchor(fit.origin) == at && part.stamp == *stamp)
+        })
     }
 
     /// `PlaceFortPhase`: asks for the next phase. The first ever clears the
@@ -634,7 +647,10 @@ impl World {
         for part in phase.parts.iter().filter(|p| p.wave == wave) {
             let anchor = part.anchor(at);
             if self.fort.first_blocker.is_none()
-                && let Some(&(p, reason)) = self.plan_stamp(&part.stamp, anchor).refused().first()
+                && let Some(&(p, reason)) = self
+                    .plan_stamp_gapped(&part.stamp, anchor)
+                    .refused()
+                    .first()
             {
                 self.fort.first_blocker = Some(format!(
                     "tick {} (month {}): {} {}: {reason} at {},{},{}",

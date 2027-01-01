@@ -544,3 +544,73 @@ fn the_open_list_keeps_clicks_and_the_wheel_off_the_map() {
     view.tool = Tool::Dig(sim::DigKind::Floor);
     assert_eq!(run(&mut app, None, false), (false, false));
 }
+
+#[test]
+fn a_dig_drag_marks_only_the_tiles_that_would_leak_or_flood() {
+    use sim::{DigKind, Shape, Tile, material};
+    let mut map = Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
+    map.set(Pos::new(3, 3, 5), Tile::new(material::WATER, Shape::Liquid));
+    let world = World::new(map);
+    let wet: Vec<Pos> = crate::systems::wet_digs(
+        &world,
+        DigKind::Floor,
+        Pos::new(1, 3, 4),
+        Pos::new(5, 4, 4),
+        4,
+    )
+    .collect();
+    assert_eq!(wet, [Pos::new(3, 3, 4)], "the diagonals stay dry");
+}
+
+#[test]
+fn a_stamp_or_dig_drag_that_water_would_reach_says_flood_warning_wherever_the_pointer_is() {
+    use sim::{Cell, DigKind, Shape, Stamp, Tile, material};
+    let rock = || Map::new(1, 1, 1, Tile::new(material::STONE, Shape::Wall));
+    let water = Tile::new(material::WATER, Shape::Liquid);
+    let dig = |x, z| {
+        let mut cell = Cell::at(x, 0, z);
+        cell.dig = Some(DigKind::Floor);
+        cell
+    };
+    let mut view = test_view();
+    view.stamps = vec![
+        Stamp::new(
+            "Two",
+            [0, -1].iter().flat_map(|&z| (0..3).map(move |x| dig(x, z))),
+        )
+        .unwrap(),
+    ];
+    view.stamp = 0;
+    view.tool = Tool::Stamp;
+    view.z = 4;
+    let p = Pos::new(3, 3, 4);
+    view.hover = Some(p);
+    let said = |map: Map, view: &View| -> Vec<String> {
+        ui::map::hover_lines(&Sim::running(World::new(map)), view)
+            .into_iter()
+            .filter(|l| l.warn)
+            .map(|l| l.text)
+            .collect()
+    };
+    assert_eq!(said(rock(), &view), Vec::<String>::new());
+    // Beside the far end of the stamp, and only of its lower level.
+    for wet in [Pos::new(6, 3, 4), Pos::new(2, 3, 3)] {
+        let mut map = rock();
+        map.set(wet, water);
+        assert_eq!(said(map, &view), ["Flood warning"], "{wet:?}");
+    }
+    let mut map = rock();
+    map.set(
+        Pos::new(7, 3, 4),
+        Tile::new(material::DEEP_ROCK, Shape::Wall),
+    );
+    assert_eq!(said(map, &view), ["Too close to magma or a cavern"]);
+
+    view.tool = Tool::Dig(DigKind::Floor);
+    view.drag_start = Some(Pos::new(1, 3, 4));
+    view.hover = Some(Pos::new(8, 3, 4));
+    assert_eq!(said(rock(), &view), Vec::<String>::new());
+    let mut map = rock();
+    map.set(Pos::new(4, 3, 5), water);
+    assert_eq!(said(map, &view), ["Flood warning"]);
+}

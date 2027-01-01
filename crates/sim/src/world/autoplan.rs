@@ -40,7 +40,7 @@ const STONE_LOW: u32 = 20;
 /// Ore and metal kept in stock.
 const ORE_LOW: u32 = 10;
 /// Tiles a hazard may be from a dig: two tiles of rock stay between.
-const HAZARD_GAP: i32 = 2;
+pub(super) const HAZARD_GAP: i32 = 2;
 /// How Layout's advice ends when no room it can build was found.
 const NO_ROOM: &str = ", no room found";
 /// Benches a colony is given one of each, in this order, before rooms. The
@@ -296,7 +296,7 @@ impl World {
             .clamped(self.map.size())
             .and_then(|a| clip(a, cfg.area))?;
         let budget = self.room_budget();
-        let found = layout::fill(self, area, stamp, Target::Count(SITE_TRIES));
+        let found = layout::fill_gapped(self, area, stamp, Target::Count(SITE_TRIES));
         let clear = |p: &Placement| {
             let tiles = block(&p.stamp, p.at).positions();
             !tiles

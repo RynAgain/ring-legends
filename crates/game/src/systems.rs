@@ -2247,6 +2247,24 @@ pub(crate) fn menu_panel(view: Res<View>, mut panel: Query<&mut Node, With<MenuP
 /// Most preview cells drawn at once, so a huge drag stays cheap.
 pub(crate) const MAX_GHOSTS: usize = 4_000;
 
+/// The tiles of a dig drag on level `z` that would leak or flood.
+pub(crate) fn wet_digs(
+    world: &World,
+    kind: DigKind,
+    from: Pos,
+    to: Pos,
+    z: i32,
+) -> impl Iterator<Item = Pos> + '_ {
+    Area::new(Pos::new(from.x, from.y, z), Pos::new(to.x, to.y, z))
+        .clamped(world.map().size())
+        .into_iter()
+        .flat_map(|a| a.positions())
+        .filter(move |&p| {
+            world.map().get(p).is_some_and(|t| kind.can_dig(t.shape()))
+                && world.dig_would_wet(p, kind)
+        })
+}
+
 pub(crate) fn stamp_ghosts(
     mut commands: Commands,
     sim: Res<Sim>,
@@ -2282,6 +2300,19 @@ pub(crate) fn stamp_ghosts(
     }
     if let Some(fix) = &view.fix {
         copies.extend(fix.rooms.iter().map(|(stamp, at)| (stamp, *at, &[][..])));
+    }
+    if let (Tool::Dig(kind), Some(hover), false) = (view.tool, view.hover, view.pointer_on_ui) {
+        cells.extend(
+            wet_digs(
+                &sim.world,
+                kind,
+                view.drag_start.unwrap_or(hover),
+                hover,
+                view.z,
+            )
+            .take(MAX_GHOSTS)
+            .map(|p| (p, Color::srgba_u8(230, 60, 60, 110))),
+        );
     }
     'copies: for (stamp, at, corridor) in copies {
         let plan = sim.world.plan_stamp(stamp, at);

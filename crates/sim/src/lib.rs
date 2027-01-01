@@ -196,6 +196,7 @@ pub use world::{
     SKILLED_LEVEL,
 };
 pub use world::{DISTRICT_NAME_MAX, DISTRICT_SPARE_MAX, DistrictBeds};
+pub use world::{FLOOD_WARNING, NEAR_MAGMA, StampPlan, StepCounts};
 pub use world::{FORT_TIMEOUT, FORT_TREE_HOLDS, FortFit, FortHold, FortRun};
 pub use world::{FRAYED_AT, Feelings, Mood, STRAINED_AT, STRESS_MAX, Thought, ThoughtKind};
 pub use world::{Form, Source, Stuff, StuffDef, form_of, stuff_of};
@@ -215,6 +216,5 @@ pub use world::{MAX_ROLES, Role, RoleId};
 pub use world::{MOST_PULL, Post, UNMANAGED_ORDERS, blurred};
 pub use world::{ManEdit, Posting, SHIFT_TICKS, engine_posts};
 pub use world::{Monster, MonsterAttack, MonsterBreed};
-pub use world::{StampPlan, StepCounts};
 pub use world::{WRITE_QUEUE, WRITE_TICKS, WriteKind, WriteOrder, labor_name, write_needs};
 pub use worldgen::Worldgen;

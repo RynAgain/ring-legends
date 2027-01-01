@@ -63,6 +63,8 @@ pub enum Kind {
     Crime,
     /// Miners broke into a cavern.
     Cavern,
+    /// A dig let a lake or river in.
+    StruckWater,
     /// A deed in a town the colony knows, heard from afar.
     Afar,
     /// Thieves or snatchers seen near the colony.
@@ -162,7 +164,7 @@ impl FixKind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 43] = [
+    pub const ALL: [Kind; 44] = [
         Kind::RaidSeen,
         Kind::RaidersOnMap,
         Kind::Siege,
@@ -179,6 +181,7 @@ impl Kind {
         Kind::Noble,
         Kind::Crime,
         Kind::Cavern,
+        Kind::StruckWater,
         Kind::Afar,
         Kind::ThiefSeen,
         Kind::GiantSeen,
@@ -247,6 +250,7 @@ impl Kind {
             Kind::Noble => "Nobles",
             Kind::Crime => "Crimes",
             Kind::Cavern => "Caverns",
+            Kind::StruckWater => "Struck water",
             Kind::Afar => "Word from afar",
             Kind::ThiefSeen => "Thief seen",
             Kind::GiantSeen => "Giant beast seen",
@@ -346,10 +350,14 @@ impl Settings {
                 "shown" => &mut out.shown,
                 _ => continue,
             };
+            let mut bits: Vec<bool> = bits.chars().map(|c| c == '1').collect();
+            // A file from before struck water had its own kind.
+            if bits.len() + 1 == target.len() {
+                let new = Kind::StruckWater as usize;
+                bits.insert(new, target[new]);
+            }
             if bits.len() == target.len() {
-                for (slot, c) in target.iter_mut().zip(bits.chars()) {
-                    *slot = c == '1';
-                }
+                target.copy_from_slice(&bits);
             }
         }
         out
@@ -1092,6 +1100,11 @@ fn news(world: &World, e: &Event) -> Option<(Kind, String, Option<Pos>)> {
                 world.world_map().factions[usize::from(faction)].name
             ),
             None,
+        ),
+        Event::DigStruckWater { at } => (
+            Kind::StruckWater,
+            "Digging struck water and stopped".to_owned(),
+            Some(at),
         ),
         Event::CavernBroken { at, .. } => (
             Kind::Cavern,
@@ -2005,6 +2018,14 @@ mod tests {
         s.toggle_shown(Kind::Idle);
         s.save(&dir).unwrap();
         assert_eq!(Settings::load(&dir), s);
+        let mut old = s.to_text().replace("pause ", "").replace("shown ", "");
+        let new = Kind::StruckWater as usize;
+        old = old
+            .lines()
+            .zip(["pause", "shown"])
+            .map(|(bits, name)| format!("{name} {}{}\n", &bits[..new], &bits[new + 1..]))
+            .collect();
+        assert_eq!(Settings::from_text(&old), s, "a file one kind short");
         assert_eq!(
             Settings::from_text("pause 10\nnonsense"),
             Settings::default()
@@ -2013,13 +2034,13 @@ mod tests {
     }
 
     #[test]
-    fn there_are_forty_three_kinds_each_with_its_own_ascii_label_and_the_quiet_ones_never_pause() {
-        assert_eq!(Kind::ALL.len(), 43);
+    fn there_are_forty_four_kinds_each_with_its_own_ascii_label_and_the_quiet_ones_never_pause() {
+        assert_eq!(Kind::ALL.len(), 44);
         let mut labels: Vec<_> = Kind::ALL.iter().map(|k| k.label()).collect();
         assert!(labels.iter().all(|l| l.is_ascii() && !l.is_empty()));
         labels.sort_unstable();
         labels.dedup();
-        assert_eq!(labels.len(), 43, "labels are distinct");
+        assert_eq!(labels.len(), 44, "labels are distinct");
         for (i, kind) in Kind::ALL.into_iter().enumerate() {
             assert_eq!(kind as usize, i, "ALL is in declaration order");
         }
@@ -2028,6 +2049,7 @@ mod tests {
             Kind::Noble,
             Kind::Crime,
             Kind::Cavern,
+            Kind::StruckWater,
             Kind::Afar,
         ] {
             assert!(!kind.urgent() && !kind.can_pause(), "{kind:?}");

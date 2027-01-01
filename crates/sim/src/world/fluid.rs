@@ -18,18 +18,20 @@
 //! Water and magma that meet turn the tile they meet in into obsidian wall.
 //! Magma lights what burns beside a tile it flowed into.
 //!
-//! A shore never floods, but a space dug beside open water, at its level or
-//! under it, is an intake: it is kept full from the lake or river, so a
-//! channel cut from a river fills and flows on, but its water stops at the
-//! lip and never climbs onto the ground beside it. A lake takes in any water
-//! that reaches it, except through an intake. Digging into aquifer rock opens a seep: a
+//! A shore never floods, but a space dug where a lake or river can reach it
+//! is an intake. Beside the water at its level, or open straight up into it,
+//! water pours in, `OPENING_UNITS` a pass; with only the lake bed left as a
+//! ceiling it drips. Water at the diagonal has rock in between and stays
+//! out. So a channel cut from a river fills and flows on, but its water
+//! stops at the lip and never climbs onto the ground beside it. A lake takes
+//! in any water that reaches it, except through an intake. Digging into aquifer rock opens a seep: a
 //! tile that takes a unit of water now and then, a unit every pass for a
 //! heavy aquifer and every `LIGHT_SEEP_PERIOD` ticks for a light one.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Mech, World};
-use crate::{Aquifer, Area, Pos, Shape, Tile, material};
+use crate::{Aquifer, Area, DigKind, Pos, Shape, Tile, material};
 
 /// The deepest a tile can hold.
 pub const MAX_DEPTH: u8 = 7;
@@ -47,8 +49,21 @@ pub const MAGMA_BUDGET: usize = 512;
 /// Ticks between the units a light aquifer seep gives; a multiple of
 /// `FLOW_PERIOD`.
 pub const LIGHT_SEEP_PERIOD: u64 = 50;
+/// Ticks between the units that drip through a lake bed; a multiple of
+/// `FLOW_PERIOD`.
+pub const LEAK_DRIP_PERIOD: u64 = 50;
+/// Units a flow pass lets in through an opening onto a lake or river.
+pub const OPENING_UNITS: u8 = 2;
 
 const SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+
+/// How a lake or river gets into a dug tile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Leak {
+    Dry,
+    Drip,
+    Opening,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Liquid {
@@ -72,7 +87,7 @@ pub(super) struct Fluid {
     pub(super) magma: BTreeMap<Pos, u8>,
     /// Dug-out aquifer tiles that keep letting water in, `true` for heavy.
     pub(super) seeps: BTreeMap<Pos, bool>,
-    /// Dug-out tiles beside open water that the lake or river keeps full.
+    /// Dug-out tiles a lake or river leaks or pours into.
     pub(super) intakes: BTreeSet<Pos>,
     /// Water each cistern holds, in units.
     pub(super) cisterns: BTreeMap<Pos, u16>,
@@ -205,8 +220,9 @@ impl World {
     }
 
     /// A dig at `at` through `old` rock: aquifer rock now seeps water into
-    /// the tile, and magma beside the opening starts to flow.
-    pub(super) fn dug_open(&mut self, at: Pos, old: Tile) {
+    /// the tile, and magma beside the opening starts to flow. Whether a lake
+    /// or river now gets in.
+    pub(super) fn dug_open(&mut self, at: Pos, old: Tile) -> bool {
         let heavy = match old.aquifer() {
             Aquifer::None => None,
             Aquifer::Light => Some(false),
@@ -218,48 +234,146 @@ impl World {
             self.fluid.seeps.insert(at, heavy);
             self.wake_around(Liquid::Water, at);
         }
-        if self.map.get(at).is_some_and(|t| holds_fluid(t.shape())) && self.open_water_beside(at) {
-            self.fluid.intakes.insert(at);
-            self.wake_around(Liquid::Water, at);
+        let mut wet = self.open_intake(at);
+        // A channel leaves a ramp below it, which water may reach from the side.
+        if self.map.get(at).is_some_and(|t| t.shape() == Shape::Open)
+            && self
+                .map
+                .get(at.down())
+                .is_some_and(|t| t.shape() == Shape::Ramp)
+        {
+            wet |= self.open_intake(at.down());
         }
         for q in around(at) {
             if self.fluid.magma.contains_key(&q) {
                 self.wake_around(Liquid::Magma, q);
             }
         }
+        wet
     }
 
-    /// Whether a lake or river lies beside `p` at its level, or above it,
-    /// so that water would run into a dug `p`.
-    pub(super) fn open_water_beside(&self, p: Pos) -> bool {
-        let open_water = |q: Pos| {
-            self.map
-                .get(q)
-                .is_some_and(|t| t.shape() == Shape::Liquid && t.material() == material::WATER)
+    fn open_intake(&mut self, at: Pos) -> bool {
+        let leaks = self
+            .map
+            .get(at)
+            .is_some_and(|t| self.lake_leak(at, t.shape()) != Leak::Dry);
+        let new = leaks && self.fluid.intakes.insert(at);
+        if new {
+            self.wake_around(Liquid::Water, at);
+        }
+        new
+    }
+
+    /// Whether a lake or river already gets in at a tile next to `at`, other
+    /// than `at` and the tile under it.
+    pub(super) fn leaks_near(&self, at: Pos) -> bool {
+        (-1..=1).any(|dz| {
+            (-1..=1).any(|dy| {
+                (-1..=1).any(|dx| {
+                    let q = at.offset(dx, dy, dz);
+                    q != at && q != at.down() && self.fluid.intakes.contains(&q)
+                })
+            })
+        })
+    }
+
+    fn lake_at(&self, q: Pos) -> bool {
+        self.map
+            .get(q)
+            .is_some_and(|t| t.shape() == Shape::Liquid && t.material() == material::WATER)
+    }
+
+    /// How a lake or river gets into `p` once it has the shape `shape`.
+    fn lake_leak(&self, p: Pos, shape: Shape) -> Leak {
+        if !holds_fluid(shape) {
+            return Leak::Dry;
+        }
+        if SIDES
+            .iter()
+            .any(|&(dx, dy)| self.lake_at(p.offset(dx, dy, 0)))
+        {
+            Leak::Opening
+        } else if !self.lake_at(p.up()) {
+            Leak::Dry
+        } else if shape == Shape::Floor {
+            Leak::Drip
+        } else {
+            Leak::Opening
+        }
+    }
+
+    /// Whether a `kind` dig at `p` would let water in: from a lake or river,
+    /// from aquifer rock, or by breaking into water standing right there.
+    pub fn dig_would_wet(&self, p: Pos, kind: DigKind) -> bool {
+        let Some(tile) = self.map.get(p) else {
+            return false;
         };
-        open_water(p.up())
-            || SIDES
-                .iter()
-                .any(|&(dx, dy)| open_water(p.offset(dx, dy, 0)) || open_water(p.offset(dx, dy, 1)))
+        let shape = match kind {
+            DigKind::Floor | DigKind::Remove => Shape::Floor,
+            DigKind::Stair => Shape::Stair,
+            DigKind::Ramp => Shape::Ramp,
+            DigKind::Channel => Shape::Open,
+            DigKind::Deconstruct if tile.shape() == Shape::Wall => Shape::Floor,
+            DigKind::Deconstruct => tile.shape(),
+        };
+        let below = p.down();
+        if tile.aquifer() != Aquifer::None
+            || self.lake_leak(p, shape) != Leak::Dry
+            || (kind == DigKind::Channel
+                && self
+                    .map
+                    .get(below)
+                    .is_some_and(|t| t.shape() == Shape::Wall)
+                && self.lake_leak(below, Shape::Ramp) != Leak::Dry)
+        {
+            return true;
+        }
+        // Water one unit deep does not flow on.
+        let falls = self
+            .map
+            .get(p.up())
+            .is_some_and(|t| matches!(t.shape(), Shape::Open | Shape::Stair));
+        tile.shape() == Shape::Wall
+            && ((falls && self.water_depth(p.up()) > 1)
+                || SIDES
+                    .iter()
+                    .any(|&(dx, dy)| self.water_depth(p.offset(dx, dy, 0)) > 1))
     }
 
-    /// Fills each intake to the brim from the open water beside it, and
-    /// forgets one that has no water beside it or can no longer hold any.
+    /// Whether a lake or river lies above `p`, or beside it at its level or
+    /// one up. Flattening keeps clear of all of these.
+    pub(super) fn open_water_beside(&self, p: Pos) -> bool {
+        self.lake_at(p.up())
+            || SIDES.iter().any(|&(dx, dy)| {
+                self.lake_at(p.offset(dx, dy, 0)) || self.lake_at(p.offset(dx, dy, 1))
+            })
+    }
+
+    /// Lets water in at each intake, and forgets one the lake or river no
+    /// longer reaches or that can no longer hold any.
     fn take_in(&mut self) {
         if self.fluid.intakes.is_empty() {
             return;
         }
+        let drip_due = self.tick % LEAK_DRIP_PERIOD == 2;
         let intakes: Vec<Pos> = self.fluid.intakes.iter().copied().collect();
         for p in intakes {
-            let open = self.map.get(p).is_some_and(|t| holds_fluid(t.shape()));
-            if !open || !self.open_water_beside(p) {
-                self.fluid.intakes.remove(&p);
-            } else if !self.shut_out(Liquid::Water, p) {
-                let held = self.water_depth(p);
-                if held < MAX_DEPTH {
-                    self.put(Liquid::Water, p, MAX_DEPTH - held);
-                    self.wake_around(Liquid::Water, p);
+            let leak = self
+                .map
+                .get(p)
+                .map_or(Leak::Dry, |t| self.lake_leak(p, t.shape()));
+            let units = match leak {
+                Leak::Dry => {
+                    self.fluid.intakes.remove(&p);
+                    continue;
                 }
+                Leak::Drip => u8::from(drip_due),
+                Leak::Opening => OPENING_UNITS,
+            };
+            let units = units.min(MAX_DEPTH - self.water_depth(p));
+            if units > 0 && !self.shut_out(Liquid::Water, p) {
+                self.put(Liquid::Water, p, units);
+                self.wake_around(Liquid::Water, p);
             }
         }
     }
@@ -663,5 +777,253 @@ mod tests {
         w.fluid.depth.insert(at, MAX_DEPTH);
         w.flow_cell(Liquid::Water, at);
         assert!(w.water_depth(beside) > 0);
+    }
+
+    use crate::{Command, DigOrder, Event, Furniture, ItemKind};
+
+    const LOW: i32 = Z - 1;
+
+    fn low(x: i32, y: i32) -> Pos {
+        Pos::new(x, y, LOW)
+    }
+
+    /// [`hall`] with a lake over `x` 10 to 13 on row 5, in the rock's roof.
+    fn under_lake() -> World {
+        let mut w = hall();
+        for x in 10..=13 {
+            w.map
+                .set(Pos::new(x, 5, Z), Tile::new(material::WATER, Shape::Liquid));
+        }
+        w
+    }
+
+    fn dig(w: &mut World, p: Pos, shape: Shape) -> bool {
+        let old = w.map.get(p).unwrap();
+        w.map
+            .set(p, Tile::new(material::STONE, shape).with_revealed(true));
+        w.reach.rebuild(&w.map);
+        w.dug_open(p, old)
+    }
+
+    fn wall(w: &mut World, p: Pos) {
+        w.map.set(p, Tile::new(material::STONE, Shape::Wall));
+        w.reach.rebuild(&w.map);
+        w.drain_tile(p);
+    }
+
+    fn steps(w: &mut World, n: u64) {
+        for _ in 0..n {
+            w.step();
+        }
+    }
+
+    fn units(w: &World, z: i32) -> u32 {
+        w.flowing_water()
+            .iter()
+            .filter(|(p, _)| p.z == z)
+            .map(|(_, &d)| u32::from(d))
+            .sum()
+    }
+
+    #[test]
+    fn water_at_the_diagonal_only_leaves_a_dug_tile_dry() {
+        let mut w = under_lake();
+        assert!(!dig(&mut w, low(14, 5), Shape::Floor));
+        assert!(!dig(&mut w, low(10, 6), Shape::Floor));
+        steps(&mut w, 300);
+        assert_eq!(units(&w, LOW), 0);
+        assert!(w.fluid.intakes.is_empty());
+    }
+
+    #[test]
+    fn a_lake_overhead_drips_slowly_until_a_wall_stops_it() {
+        let mut w = under_lake();
+        assert!(dig(&mut w, low(10, 5), Shape::Floor));
+        steps(&mut w, LEAK_DRIP_PERIOD * 2);
+        assert_eq!(units(&w, LOW), 2);
+        steps(&mut w, LEAK_DRIP_PERIOD * 10);
+        assert_eq!(w.water_depth(low(10, 5)), MAX_DEPTH);
+        wall(&mut w, low(10, 5));
+        steps(&mut w, LEAK_DRIP_PERIOD * 4);
+        assert_eq!(units(&w, LOW), 0);
+        assert!(w.fluid.intakes.is_empty());
+    }
+
+    #[test]
+    fn a_way_into_the_lake_pours_in_over_time() {
+        let mut w = hall();
+        w.map
+            .set(low(10, 5), Tile::new(material::WATER, Shape::Liquid));
+        for x in (5..=9).rev() {
+            dig(&mut w, low(x, 5), Shape::Floor);
+        }
+        w.tick = 1;
+        w.flow_water();
+        assert_eq!(
+            units(&w, LOW),
+            u32::from(OPENING_UNITS),
+            "no full tile in a pass"
+        );
+        for _ in 0..40 {
+            w.tick += FLOW_PERIOD;
+            w.flow_water();
+        }
+        assert!(
+            units(&w, LOW) > u32::from(MAX_DEPTH) * 3,
+            "{}",
+            units(&w, LOW)
+        );
+
+        // A stair dug up into the lake bed is a hole.
+        let mut w = under_lake();
+        dig(&mut w, low(10, 5), Shape::Stair);
+        steps(&mut w, FLOW_PERIOD * 5);
+        assert_eq!(w.water_depth(low(10, 5)), MAX_DEPTH);
+    }
+
+    /// A dripping room under the lake with a screw pump at its dry end and
+    /// a stair down from the hall for whoever turns it.
+    fn pump_room() -> World {
+        let mut w = under_lake();
+        for x in 10..=16 {
+            dig(&mut w, low(x, 5), Shape::Floor);
+        }
+        w.map
+            .set(low(16, 5), Tile::new(material::STONE, Shape::Stair));
+        w.map
+            .set(Pos::new(16, 5, Z), Tile::new(material::STONE, Shape::Stair));
+        w.reach.rebuild(&w.map);
+        w.submit(Command::SpawnCitizen {
+            at: Pos::new(18, 5, Z),
+        });
+        w.apply_pending();
+        w
+    }
+
+    fn screw_pump(w: &mut World) {
+        w.submit(Command::PlaceFurniture {
+            area: Area::single(low(14, 5)),
+            furniture: Furniture::ScrewPump,
+        });
+        w.apply_pending();
+    }
+
+    #[test]
+    fn a_screw_pump_keeps_a_dripping_room_dry_enough() {
+        let mut wet = pump_room();
+        let mut pumped = pump_room();
+        screw_pump(&mut pumped);
+        steps(&mut wet, 600);
+        steps(&mut pumped, 600);
+        assert!(units(&wet, LOW) > 30, "{}", units(&wet, LOW));
+        assert!(pumped.pump_info(low(14, 5)).is_some(), "placed");
+        assert!(units(&pumped, LOW) < 10, "{}", units(&pumped, LOW));
+    }
+
+    #[test]
+    fn a_room_flooded_the_old_way_loads_and_dries_when_walled_and_pumped() {
+        let mut w = pump_room();
+        // Every tile full, and the diagonal one an intake, as before.
+        for x in 10..=16 {
+            w.fluid.depth.insert(low(x, 5), MAX_DEPTH);
+        }
+        w.fluid.intakes.insert(low(14, 5));
+        let mut w = World::load_bytes(&w.save_bytes()).unwrap();
+        steps(&mut w, FLOW_PERIOD);
+        assert_eq!(w.fluid.intakes, (10..=13).map(|x| low(x, 5)).collect());
+        for x in 10..=13 {
+            wall(&mut w, low(x, 5));
+        }
+        screw_pump(&mut w);
+        assert!(w.pump_info(low(14, 5)).is_some(), "placed");
+        assert!(units(&w, LOW) >= 20);
+        steps(&mut w, 600);
+        assert!(units(&w, LOW) <= 3, "{}", units(&w, LOW));
+        assert!(w.fluid.intakes.is_empty());
+    }
+
+    #[test]
+    fn the_dig_rule_names_only_tiles_water_would_reach() {
+        let mut w = under_lake();
+        let wet = |w: &World, p: Pos, k: DigKind| w.dig_would_wet(p, k);
+        assert!(wet(&w, low(10, 5), DigKind::Floor), "lake overhead");
+        assert!(!wet(&w, low(14, 5), DigKind::Floor), "diagonal");
+        assert!(!wet(&w, low(10, 6), DigKind::Floor), "diagonal");
+        for (x, y) in [(9, 5), (10, 4)] {
+            w.map
+                .set(Pos::new(x, y, Z), Tile::new(material::STONE, Shape::Wall));
+            assert!(wet(&w, Pos::new(x, y, Z), DigKind::Floor), "lake beside");
+        }
+        // A channel over the shore opens the lake to itself.
+        assert!(wet(&w, Pos::new(14, 5, Z), DigKind::Channel));
+        assert!(!wet(&w, Pos::new(20, 5, Z), DigKind::Channel));
+        // Standing water: a breach is wet, rock between is not.
+        w.fluid.depth.insert(low(20, 5), 5);
+        w.map
+            .set(low(20, 5), Tile::new(material::STONE, Shape::Floor));
+        assert!(wet(&w, low(21, 5), DigKind::Floor));
+        assert!(!wet(&w, low(22, 5), DigKind::Floor));
+        w.fluid.depth.insert(low(20, 5), 1);
+        assert!(!wet(&w, low(21, 5), DigKind::Floor), "a puddle stays put");
+    }
+
+    #[test]
+    fn a_channel_dug_to_the_side_of_a_lake_wets_the_ramp_under_it_too() {
+        let mut w = hall();
+        w.map.set(
+            Pos::new(10, 5, LOW),
+            Tile::new(material::WATER, Shape::Liquid),
+        );
+        assert!(w.dig_would_wet(Pos::new(9, 5, Z), DigKind::Channel));
+        w.map
+            .set(low(9, 5), Tile::new(material::STONE, Shape::Ramp));
+        assert!(dig(&mut w, Pos::new(9, 5, Z), Shape::Open));
+        assert!(w.fluid.intakes.contains(&low(9, 5)));
+    }
+
+    #[test]
+    fn digging_stops_at_the_first_wet_tile_and_goes_on_when_ordered_again() {
+        let mut w = under_lake();
+        for z in [LOW, Z] {
+            w.map
+                .set(Pos::new(8, 5, z), Tile::new(material::STONE, Shape::Stair));
+        }
+        w.reach.rebuild(&w.map);
+        let at = Pos::new(8, 5, Z);
+        w.submit(Command::SpawnCitizen { at });
+        w.submit(Command::AddItem {
+            at,
+            kind: ItemKind::Pick,
+            material: material::STONE,
+        });
+        w.apply_pending();
+        let order = Command::Designate {
+            area: Area::new(low(9, 5), low(13, 5)),
+            order: DigOrder::new(DigKind::Floor),
+        };
+        w.submit(order.clone());
+        let struck = |w: &mut World, n: u64| {
+            let mut out = Vec::new();
+            for _ in 0..n {
+                w.step();
+                out.extend(w.events().iter().filter_map(|e| match *e {
+                    Event::DigStruckWater { at } => Some(at),
+                    _ => None,
+                }));
+            }
+            out
+        };
+        assert_eq!(struck(&mut w, 600), [low(10, 5)]);
+        let plans: Vec<(Pos, bool)> = w
+            .jobs()
+            .iter()
+            .map(|(_, j)| (j.target, j.blueprint))
+            .collect();
+        assert_eq!(plans.len(), 3, "{plans:?}");
+        assert!(plans.iter().all(|&(_, plan)| plan));
+        w.submit(order);
+        assert_eq!(struck(&mut w, 900), []);
+        assert_eq!(w.jobs().len(), 0);
+        assert_eq!(w.fluid.intakes.len(), 4);
     }
 }
