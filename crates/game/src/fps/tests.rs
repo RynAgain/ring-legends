@@ -897,6 +897,53 @@ fn the_eye_rests_on_the_first_useful_thing_in_reach() {
     assert_eq!(seen((east, -1.4), &[p(3, 2)]), Some(p(3, 2)));
 }
 
+#[test]
+fn no_plant_stops_a_step_or_the_aim() {
+    use crate::render::{PlantLook, PlotLook, PlotStage};
+    let map = passage();
+    let bare = grid(&map);
+    let crops = sim::CropKind::ALL.map(|kind| Decor {
+        plot: Some(PlotLook {
+            crop: Some(kind),
+            stage: PlotStage::Ripe,
+            fed: true,
+            soil: false,
+        }),
+        ..default()
+    });
+    let plants = sim::PlantKind::ALL.map(|kind| Decor {
+        plant: Some(PlantLook {
+            kind,
+            grown: true,
+            ripe: true,
+            season: sim::Season::Summer,
+            marked: false,
+            form: 0,
+        }),
+        ..default()
+    });
+    for thing in crops.into_iter().chain(plants) {
+        let grown = Grid::build(&map, |_| vec![thing; 32 * 32]);
+        let eyes = [&bare, &grown].map(|grid| {
+            let mut eye = at(2, 2);
+            for _ in 0..40 {
+                eye.walk(grid, 0.1, 0.02, 0.0);
+            }
+            (eye.x, eye.y, eye.tile())
+        });
+        assert_eq!(eyes[0], eyes[1], "{thing:?}");
+        for pitch in [-0.1, -0.3, -0.5, -1.0, -1.4] {
+            for to in [3, 4, 5] {
+                let seen = [&bare, &grown].map(|grid| {
+                    let way = (-std::f32::consts::FRAC_PI_2, pitch);
+                    aim(grid, &at(3, 2), way, |q| q == Pos::new(to, 2, Z))
+                });
+                assert_eq!(seen[0], seen[1], "{thing:?}");
+            }
+        }
+    }
+}
+
 fn choices(app: &mut App) -> Vec<(Entity, sim::Deed)> {
     let mut all = app.world_mut().query::<(Entity, &Choice)>();
     all.iter(app.world())

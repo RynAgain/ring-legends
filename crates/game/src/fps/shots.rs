@@ -220,7 +220,7 @@ impl Walk {
         self.app.world().resource::<crate::Sim>()
     }
 
-    fn session(&mut self) -> Mut<'_, Session> {
+    pub(super) fn session(&mut self) -> Mut<'_, Session> {
         self.app.world_mut().resource_mut::<Session>()
     }
 
@@ -260,7 +260,7 @@ impl Walk {
     }
 
     /// Runs the fort until the tick is `of_day` within the day.
-    fn hour(&mut self, of_day: u64) {
+    pub(super) fn hour(&mut self, of_day: u64) {
         let mut sim = self.app.world_mut().resource_mut::<crate::Sim>();
         loop {
             sim.world.step();
@@ -824,7 +824,7 @@ fn pictures_of_benches() {
 }
 
 /// A camera in no window before all of `grid`, still.
-struct Stage {
+pub(super) struct Stage {
     app: App,
     target: Handle<Image>,
     camera: Entity,
@@ -833,16 +833,17 @@ struct Stage {
 const VIEW: (u32, u32) = (480, 300);
 
 impl Stage {
-    fn new(grid: &Grid) -> Stage {
+    pub(super) fn new(grid: &Grid) -> Stage {
         let art = &crate::render::Baked::new();
         let mut atlas = Atlas::default();
         let mut app = headless();
         let (sx, sy, sz) = grid.size;
-        let mut quads = Vec::new();
+        let (mut quads, mut plants) = (Vec::new(), Vec::new());
         for cz in 0..sz / 16 {
             for (cx, cy) in (0..sx / 16).flat_map(|x| (0..sy / 16).map(move |y| (x, y))) {
                 let built = mesh::build(grid, &mut atlas, (cx, cy, cz));
                 quads.extend(built.layers);
+                plants.extend(built.patches);
                 for p in built.doors {
                     let mut slab = mesh::door(&mut atlas, grid, p);
                     let middle = middle(p);
@@ -893,6 +894,21 @@ impl Stage {
                 });
             world.spawn((Mesh3d(mesh), MeshMaterial3d(material)));
         }
+        let leaves = world
+            .resource_mut::<Assets<StandardMaterial>>()
+            .add(StandardMaterial {
+                base_color_texture: Some(picture),
+                unlit: true,
+                cull_mode: None,
+                ..default()
+            });
+        for patch in plants {
+            let at = Transform::from_translation(patch.middle());
+            let mesh = world
+                .resource_mut::<Assets<Mesh>>()
+                .add(bevy_mesh(patch.near));
+            world.spawn((Mesh3d(mesh), MeshMaterial3d(leaves.clone()), at));
+        }
         let target = world
             .resource_mut::<Assets<Image>>()
             .add(Image::new_target_texture(
@@ -921,7 +937,7 @@ impl Stage {
     }
 
     /// One picture for each pair of an eye and what it looks at.
-    fn sheet(&mut self, name: &str, across: usize, views: Vec<(Vec3, Vec3)>) {
+    pub(super) fn sheet(&mut self, name: &str, across: usize, views: Vec<(Vec3, Vec3)>) {
         use crate::render::yard::out;
         let (w, h) = (VIEW.0 as usize, VIEW.1 as usize);
         let mut all =

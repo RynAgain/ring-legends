@@ -8,12 +8,16 @@ mod hands;
 mod hud;
 mod mesh;
 mod orders;
+mod plants;
 mod rain;
 mod scene;
 mod slots;
+mod sway;
 mod view;
 mod walk;
 
+#[cfg(test)]
+mod farm_shots;
 #[cfg(test)]
 pub(crate) mod shots;
 #[cfg(test)]

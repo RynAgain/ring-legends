@@ -7,26 +7,26 @@ use super::wood;
 use super::{PlantLook, Rgb};
 use sim::{PlantKind, Season};
 
-const GRASS: Rgb = [92, 156, 64];
-const GRASS_DRY: Rgb = [156, 134, 80];
-const SHRUB: Rgb = [104, 132, 66];
-const SHRUB_DARK: Rgb = [74, 100, 52];
-const BUSH: Rgb = [46, 108, 60];
-const BUSH_DARK: Rgb = [32, 78, 44];
-const TWIG: Rgb = [112, 84, 58];
-const BERRY_RIPE: Rgb = [196, 38, 70];
-const BERRY_GREEN: Rgb = [168, 196, 104];
-const ORCHARD: Rgb = [82, 142, 66];
-const ORCHARD_DARK: Rgb = [58, 108, 50];
-const PEAR_LEAF: Rgb = [132, 160, 58];
-const PEAR_LEAF_DARK: Rgb = [88, 112, 40];
-const APPLE_RIPE: Rgb = [208, 52, 44];
-const PEAR_RIPE: Rgb = [214, 204, 76];
-const FRUIT_GREEN: Rgb = [140, 176, 88];
+pub(crate) const GRASS: Rgb = [92, 156, 64];
+pub(crate) const GRASS_DRY: Rgb = [156, 134, 80];
+pub(crate) const SHRUB: Rgb = [104, 132, 66];
+pub(crate) const SHRUB_DARK: Rgb = [74, 100, 52];
+pub(crate) const BUSH: Rgb = [46, 108, 60];
+pub(crate) const BUSH_DARK: Rgb = [32, 78, 44];
+pub(crate) const TWIG: Rgb = [112, 84, 58];
+pub(crate) const BERRY_RIPE: Rgb = [196, 38, 70];
+pub(crate) const BERRY_GREEN: Rgb = [168, 196, 104];
+pub(crate) const ORCHARD: Rgb = [82, 142, 66];
+pub(crate) const ORCHARD_DARK: Rgb = [58, 108, 50];
+pub(crate) const PEAR_LEAF: Rgb = [132, 160, 58];
+pub(crate) const PEAR_LEAF_DARK: Rgb = [88, 112, 40];
+pub(crate) const APPLE_RIPE: Rgb = [208, 52, 44];
+pub(crate) const PEAR_RIPE: Rgb = [214, 204, 76];
+pub(crate) const FRUIT_GREEN: Rgb = [140, 176, 88];
 const BARK: Rgb = [96, 66, 40];
-const CAP: Rgb = [132, 118, 168];
-const CAP_RIPE: Rgb = [178, 150, 214];
-const STALK: Rgb = [214, 208, 196];
+pub(crate) const CAP: Rgb = [132, 118, 168];
+pub(crate) const CAP_RIPE: Rgb = [178, 150, 214];
+pub(crate) const STALK: Rgb = [214, 208, 196];
 
 /// The pixel a plant shows at (`px`, `py`) of its tile, if any.
 pub(super) fn plant_pixel(look: PlantLook, px: i32, py: i32) -> Option<Rgb> {
@@ -103,16 +103,32 @@ fn berry_bush(look: PlantLook, winter: bool, px: i32, py: i32) -> Option<Rgb> {
     })
 }
 
-/// The crown of a fruit tree, in one of four outlines: a ball, tall,
-/// spread, or two heads. Returns how deep in it (`dx`, `dy`) lies.
-fn orchard_crown(shape: u8, dx: f32, dy: f32) -> f32 {
-    let heads: [(f32, f32, f32, f32); 2] = [
+/// The two heads of a fruit tree's crown, in one of four outlines: a ball,
+/// tall, spread, or parted. Each is its middle and how far it reaches
+/// across and down.
+pub(crate) fn orchard_heads(shape: u8) -> [(f32, f32, f32, f32); 2] {
+    [
         [(0.0, 0.0, 26.0, 26.0), (0.0, 0.0, 26.0, 26.0)],
         [(0.0, -2.0, 21.0, 28.0), (0.0, 8.0, 24.0, 18.0)],
         [(0.0, 4.0, 28.0, 21.0), (-4.0, -4.0, 21.0, 20.0)],
         [(-6.0, 3.0, 22.0, 23.0), (7.0, -3.0, 21.0, 22.0)],
-    ][usize::from(shape % 4)];
-    heads
+    ][usize::from(shape % 4)]
+}
+
+/// The size of a fruit tree of form `n`, how far it leans and how light its
+/// leaves are: half the looks stand smaller, each leans its own way.
+pub(crate) fn orchard_look(n: u8) -> (f32, i32, f32) {
+    let n = usize::from(n % super::TREE_FORMS);
+    (
+        [1.0, 0.9, 0.96, 0.84, 1.02, 0.86, 1.0, 0.92][n],
+        [0, 2, -2, 1, -3, 3, -1, -2][n],
+        [1.0, 1.12, 0.86, 1.05, 0.93, 1.18, 0.97, 1.08][n],
+    )
+}
+
+/// How deep in the crown (`dx`, `dy`) lies.
+fn orchard_crown(shape: u8, dx: f32, dy: f32) -> f32 {
+    orchard_heads(shape)
         .into_iter()
         .map(|(x, y, rx, ry)| 1.0 - ((dx - x) / rx).powi(2) - ((dy - y) / ry).powi(2))
         .fold(-1.0, f32::max)
@@ -120,9 +136,7 @@ fn orchard_crown(shape: u8, dx: f32, dy: f32) -> f32 {
 
 fn fruit_tree(look: PlantLook, winter: bool, px: i32, py: i32) -> Option<Rgb> {
     let n = look.form % super::TREE_FORMS;
-    // Half the looks stand smaller, each leans its own way.
-    let size = [1.0, 0.9, 0.96, 0.84, 1.02, 0.86, 1.0, 0.92][usize::from(n)];
-    let lean = [0, 2, -2, 1, -3, 3, -1, -2][usize::from(n)];
+    let (size, lean, tone) = orchard_look(n);
     let side = if n >= super::TREE_FORMS / 2 { -1 } else { 1 };
     let bent = if look.grown {
         lean * (31 - py).clamp(0, 8) / 8
@@ -170,7 +184,6 @@ fn fruit_tree(look: PlantLook, winter: bool, px: i32, py: i32) -> Option<Rgb> {
     } else {
         (ORCHARD, ORCHARD_DARK)
     };
-    let tone = [1.0, 1.12, 0.86, 1.05, 0.93, 1.18, 0.97, 1.08][usize::from(n)];
     // Lit from the top left.
     let light = if dx + dy < -16 { 1.1 } else { 1.0 };
     Some(scale(if rim { shade } else { leaf }, tone * light))

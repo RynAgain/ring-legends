@@ -8,6 +8,7 @@ use super::mesh::{self, Layer, Quads};
 use super::orders;
 use super::scene::{self, Chunk, Grid, LEVEL};
 use super::slots;
+use super::sway::{self, Swaying};
 use super::walk::Eye;
 use crate::action::{Action, dispatch};
 use crate::motion::Glide;
@@ -21,6 +22,7 @@ use crate::tools::{Category, Tool};
 use crate::view::View;
 use crate::{SPEEDS, Screen, Sim};
 use bevy::asset::RenderAssetUsages;
+use bevy::camera::visibility::VisibilityRange;
 use bevy::ecs::system::SystemParam;
 use bevy::image::ImageSampler;
 use bevy::input::mouse::AccumulatedMouseMotion;
@@ -38,6 +40,9 @@ use std::time::{Duration, Instant};
 const AT_ONCE: i32 = 1;
 /// Time a frame may spend drawing changed chunks again.
 const MESH_BUDGET: Duration = Duration::from_millis(4);
+/// Further than this from the middle of a patch of plants, they are drawn
+/// with fewer faces.
+const NEAR: f32 = 12.0;
 /// One level is read again every this many frames.
 const EVERY: u32 = 3;
 /// Time a frame may spend painting textures.
@@ -63,6 +68,7 @@ const STEPS: [KeyCode; 8] = [
 
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<crate::rain::Rain>();
+    app.add_plugins(sway::plugin);
     app.add_systems(
         Update,
         (
@@ -147,6 +153,7 @@ pub(super) struct Session {
     picture: Handle<Image>,
     /// One for each [`Layer`].
     pub(super) materials: [Handle<StandardMaterial>; 4],
+    pub(super) plants: Handle<Swaying>,
     card: Handle<Mesh>,
     /// Creatures' materials, asked for anew each frame.
     cards: HashMap<CardKey, Handle<StandardMaterial>>,
@@ -208,6 +215,7 @@ struct Stores<'w> {
     meshes: ResMut<'w, Assets<Mesh>>,
     materials: ResMut<'w, Assets<StandardMaterial>>,
     images: ResMut<'w, Assets<Image>>,
+    swaying: ResMut<'w, Assets<Swaying>>,
 }
 
 fn read_level(world: &World, grid: &mut Grid, z: i32, dirty: &mut BTreeSet<Chunk>) {
@@ -382,6 +390,7 @@ fn start(commands: &mut Commands, sim: &Sim, who: CitizenId, stores: &mut Stores
         material(AlphaMode::Blend),
         material(AlphaMode::Blend),
     ];
+    let plants = stores.swaying.add(sway::material(picture.clone()));
     let camera = commands
         .spawn((
             Camera3d::default(),
@@ -461,6 +470,7 @@ fn start(commands: &mut Commands, sim: &Sim, who: CitizenId, stores: &mut Stores
         shown: false,
         picture,
         materials,
+        plants,
         card: stores.meshes.add(Rectangle::new(1.0, 1.0)),
         cards: HashMap::new(),
         still: HashMap::new(),
@@ -729,14 +739,18 @@ fn refresh(sim: Res<Sim>, session: Option<ResMut<Session>>) {
 }
 
 pub(super) fn bevy_mesh(quads: Quads) -> Mesh {
-    Mesh::new(
+    let mut mesh = Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::default(),
     )
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, quads.positions)
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, quads.uvs)
     .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, quads.colors)
-    .with_inserted_indices(Indices::U32(quads.indices))
+    .with_inserted_indices(Indices::U32(quads.indices));
+    if !quads.sway.is_empty() {
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, quads.sway);
+    }
+    mesh
 }
 
 /// The material showing `rect` of `image`, made the first time asked for.
@@ -847,6 +861,22 @@ fn draw(mut commands: Commands, session: Option<ResMut<Session>>, mut stores: St
                 entity.insert((orders::Areas, Visibility::Hidden));
             }
             drawn.push(entity.id());
+        }
+        for patch in built.patches {
+            let (at, open) = (Transform::from_translation(patch.middle()), patch.open);
+            let seen = [(0.0, NEAR), (NEAR, f32::MAX)];
+            for (quads, (from, to)) in [patch.near, patch.far].into_iter().zip(seen) {
+                let mesh = Mesh3d(stores.meshes.add(bevy_mesh(quads)));
+                let mut entity =
+                    commands.spawn((mesh, at, VisibilityRange::abrupt(from, to), Scenery));
+                if open {
+                    entity.insert(MeshMaterial3d(session.plants.clone()));
+                } else {
+                    let material = &session.materials[Layer::Indoor as usize];
+                    entity.insert(MeshMaterial3d(material.clone()));
+                }
+                drawn.push(entity.id());
+            }
         }
         let side = UVec2::splat(SIDE as u32);
         for card in built.cards {
@@ -1150,6 +1180,7 @@ fn light(
     sim: Res<Sim>,
     session: Option<ResMut<Session>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut swaying: ResMut<Assets<Swaying>>,
     mut camera: Query<(&mut Camera, &mut DistanceFog)>,
 ) {
     let Some(mut session) = session else {
@@ -1170,6 +1201,11 @@ fn light(
         {
             material.base_color = white;
         }
+    }
+    if let Some(mut plants) = swaying.get_mut(&session.plants)
+        && plants.base.base_color != white
+    {
+        plants.base.base_color = white;
     }
     let Ok((mut camera, mut fog)) = camera.get_mut(session.camera) else {
         return;

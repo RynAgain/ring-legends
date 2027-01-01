@@ -5,7 +5,7 @@
 mod baked;
 mod body;
 mod creature_frames;
-mod flora;
+pub(crate) mod flora;
 mod frames;
 pub(crate) mod icons;
 pub(crate) mod iso;
@@ -29,6 +29,7 @@ pub(crate) use pixel::{trunk_half, trunk_side};
 /// Side of a great beast's drawing.
 pub const BEAST_SIDE: usize = pixel::BIG;
 pub use pixel::{BED_GHOST, MonsterLook, dig_color, piece_color, zone_color};
+pub(crate) use pixel::{FELL_MARK, FURROW, SPROUT, crop_color, mix, noise, scale};
 use shapes::Part;
 use sim::{
     CHUNK, CropKind, DigKind, Furniture, ItemKind, LifeStage, Map, MaterialId, Piece, Pos,
@@ -278,11 +279,40 @@ pub struct ItemLook {
     pub more: bool,
 }
 
-/// A farm plot and what grows on it.
+/// How far a farm plot has come.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PlotStage {
+    /// Ordered, and not yet tilled.
+    Planned,
+    /// Nothing is sown.
+    Tilled,
+    Sown,
+    Sprout,
+    Half,
+    Ripe,
+}
+
+impl PlotStage {
+    pub fn of(crop: Option<sim::Crop>) -> PlotStage {
+        let Some(crop) = crop else {
+            return PlotStage::Tilled;
+        };
+        // In hundredths of the way.
+        match crop.growth * 100 / crop.kind.ripe_at() {
+            _ if crop.ripe() => PlotStage::Ripe,
+            0..10 => PlotStage::Sown,
+            10..45 => PlotStage::Sprout,
+            _ => PlotStage::Half,
+        }
+    }
+}
+
+/// A farm plot and what grows on it. The fort tells only ripe crops from
+/// the rest; first person shows every stage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PlotLook {
     pub crop: Option<CropKind>,
-    pub ripe: bool,
+    pub stage: PlotStage,
     /// Fertilized, drawn with darker furrows.
     pub fed: bool,
     /// Not a plot: a floor ordered to be spread with soil.

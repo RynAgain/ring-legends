@@ -3,7 +3,7 @@
 
 use crate::render::shapes::{Part, Stuff};
 use crate::render::{
-    Art, Decor, Goods, ItemLook, Mark, MechLook, PlantLook, PlotLook, Rgb, TreeLook, trunk_side,
+    Art, Decor, Goods, ItemLook, Mark, MechLook, PlotLook, Rgb, TreeLook, noise, scale, trunk_side,
 };
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{Image, ImageSampler};
@@ -36,10 +36,11 @@ pub enum Tex {
     Tree(TreeLook),
     /// The side of a tree's trunk.
     Bark(TreeLook),
-    Plant(PlantLook),
     Goods(Goods),
     Item(ItemLook),
     Plot(PlotLook),
+    /// One colour with flecks of another, for plants.
+    Hue(Rgb, Rgb),
     Mech(MechLook),
 }
 
@@ -259,6 +260,16 @@ fn paint(art: &dyn Art, tex: Tex) -> Vec<[u8; 4]> {
                 .map(|i| stuff.pixel(made, (i % PX) as i32, (i / PX) as i32))
                 .collect(),
         ),
+        Tex::Hue(base, fleck) => opaque(
+            (0..PX * PX)
+                .map(|i| {
+                    let (x, y) = ((i % PX / 4) as i32, (i / PX / 4) as i32);
+                    let roll = noise(x, y, 11);
+                    let c = if roll.is_multiple_of(4) { fleck } else { base };
+                    scale(c, 0.95 + (roll >> 8 & 15) as f32 * 0.006)
+                })
+                .collect(),
+        ),
         Tex::Over(over) => lifted(
             art,
             match over {
@@ -295,10 +306,6 @@ fn paint(art: &dyn Art, tex: Tex) -> Vec<[u8; 4]> {
         ),
         Tex::Tree(tree) => with(Decor {
             tree: Some(tree),
-            ..none
-        }),
-        Tex::Plant(plant) => with(Decor {
-            plant: Some(plant),
             ..none
         }),
         Tex::Goods(goods) => with(Decor {

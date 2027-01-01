@@ -20,8 +20,8 @@ pub(super) const DIGIT_BACK: Rgb = [16, 16, 20];
 pub(super) const UNREACHABLE_BACK: Rgb = [150, 24, 24];
 
 pub(super) const STOCKPILE_HATCH: Rgb = [70, 120, 190];
-const FURROW: Rgb = [70, 50, 34];
-const SPROUT: Rgb = [150, 214, 96];
+pub(crate) const FURROW: Rgb = [70, 50, 34];
+pub(crate) const SPROUT: Rgb = [150, 214, 96];
 const GOODS_EDGE: Rgb = [20, 18, 16];
 const BED_BLANKET: Rgb = [170, 52, 58];
 /// Stamp preview colour of a cell with a bed.
@@ -36,7 +36,7 @@ const TRUNK: Rgb = [96, 66, 40];
 const TRUNK_DEEP: Rgb = scaled(TRUNK, 72);
 /// Moss on the foot of a trunk.
 const MOSS: Rgb = [84, 118, 52];
-const FELL_MARK: Rgb = [236, 176, 48];
+pub(crate) const FELL_MARK: Rgb = [236, 176, 48];
 pub(super) use super::item_art::item_pixel;
 
 /// Top-left corners of the goods blocks, filled in this order.
@@ -543,15 +543,15 @@ pub fn dig_color(kind: DigKind) -> Rgb {
     }
 }
 
-pub(super) fn scale(c: Rgb, f: f32) -> Rgb {
+pub(crate) fn scale(c: Rgb, f: f32) -> Rgb {
     c.map(|v| (f32::from(v) * f).clamp(0.0, 255.0) as u8)
 }
 
-pub(super) fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
+pub(crate) fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
     [0, 1, 2].map(|i| (f32::from(a[i]) * (1.0 - t) + f32::from(b[i]) * t) as u8)
 }
 
-pub(super) fn noise(x: i32, y: i32, z: i32) -> u32 {
+pub(crate) fn noise(x: i32, y: i32, z: i32) -> u32 {
     let mut h = (x as u32).wrapping_mul(0x9E37_79B1)
         ^ (y as u32).wrapping_mul(0x85EB_CA77)
         ^ (z as u32).wrapping_mul(0xC2B2_AE3D);
@@ -591,7 +591,7 @@ pub(super) fn plot_pixel(look: PlotLook, px: i32, py: i32) -> Option<Rgb> {
     let Some(kind) = look.crop else {
         return furrow;
     };
-    if look.ripe {
+    if look.stage == super::PlotStage::Ripe {
         let crop = crop_color(kind);
         return match (fx, fy) {
             (3, 0) | (4, 0) | (3..=5, 1) => Some(scale(crop, 1.18)),

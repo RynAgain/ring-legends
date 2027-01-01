@@ -981,7 +981,7 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
         world.farms().iter().map(|(&p, plot)| {
             let look = PlotLook {
                 crop: plot.crop.map(|c| c.kind),
-                ripe: plot.crop.is_some_and(|c| c.ripe()),
+                stage: render::PlotStage::of(plot.crop),
                 fed: world.fertilized_left(p) > 0,
                 soil: false,
             };
@@ -995,7 +995,7 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
         world.planned_farms().iter().map(|&p| {
             let look = PlotLook {
                 crop: None,
-                ripe: false,
+                stage: render::PlotStage::Planned,
                 fed: false,
                 soil: false,
             };
@@ -1009,7 +1009,7 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
         world.soil_orders().keys().map(|&p| {
             let look = PlotLook {
                 crop: None,
-                ripe: false,
+                stage: render::PlotStage::Planned,
                 fed: false,
                 soil: true,
             };

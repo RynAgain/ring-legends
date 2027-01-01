@@ -2,9 +2,10 @@
 //! out, and light is painted into the corners.
 
 use super::atlas::{Atlas, Over, Tex, uv};
+use super::plants::{self, Kit};
 use super::scene::{BRIM, Cell, Grid, Kind, LAKE, LEVEL, SLAB};
 use crate::render::shapes::{Cube, LEAF, Part, Stuff, UNIT};
-use crate::render::{Decor, TreeLook, trunk_half};
+use crate::render::{Decor, PlotLook, PlotStage, TreeLook, trunk_half};
 use bevy::math::Vec3;
 use sim::{CHUNK, MaterialId, MechKind, Pos, TreePart, material};
 
@@ -26,6 +27,9 @@ pub struct Quads {
     pub uvs: Vec<[f32; 2]>,
     pub colors: Vec<[f32; 4]>,
     pub indices: Vec<u32>,
+    /// For plants under the sky alone: how far each corner blows, and its own
+    /// beat.
+    pub sway: Vec<[f32; 2]>,
 }
 
 impl Quads {
@@ -44,9 +48,32 @@ pub struct Card {
     pub layer: Layer,
 }
 
+/// How many tiles a [`Patch`] spans each way.
+const PATCH: i32 = 8;
+
+/// The plants on a few tiles, which are drawn simpler from further away.
+#[derive(Debug, PartialEq)]
+pub struct Patch {
+    at: Pos,
+    /// Under the sky, where the wind moves them.
+    pub open: bool,
+    pub near: Quads,
+    pub far: Quads,
+}
+
+impl Patch {
+    /// Its middle, which the corners of its plants are counted from.
+    pub fn middle(&self) -> Vec3 {
+        let half = PATCH as f32 / 2.0;
+        let [x, y] = [self.at.x, self.at.y].map(|v| (v * PATCH) as f32 + half);
+        Vec3::new(x, self.at.z as f32 * LEVEL, y)
+    }
+}
+
 #[derive(Default, Debug, PartialEq)]
 pub struct ChunkMesh {
     pub layers: [Quads; 4],
+    pub patches: Vec<Patch>,
     pub cards: Vec<Card>,
     /// Doors, which move and so are drawn on their own.
     pub doors: Vec<Pos>,
@@ -440,9 +467,112 @@ impl Builder<'_> {
         }
     }
 
+    /// Whether rows are raised on `p`.
+    fn tilled(&self, p: Pos) -> bool {
+        let cell = self.grid.cell(p);
+        cell.kind == Kind::Floor
+            && cell.things.tree.is_none()
+            && cell
+                .things
+                .plot
+                .is_some_and(|plot| !plot.soil && plot.stage != PlotStage::Planned)
+    }
+
+    /// The earth of plot `p` heaped in rows, and what grows on them.
+    fn rows(&mut self, p: Pos, m: MaterialId, plot: PlotLook) {
+        let (layer, mut tint) = self.light(p, 1.0);
+        if plot.fed {
+            tint = [tint[0] * 0.66, tint[1] * 0.66, tint[2] * 0.66, 1.0];
+        }
+        let (x, y, z) = (p.x as f32, p.z as f32 * LEVEL, p.y as f32);
+        const FOOT: f32 = 0.2;
+        const TOP: f32 = 0.1;
+        let ends = [(-1, x, 1.0), (1, x + 1.0, -1.0)].map(|(dx, at, way)| {
+            let beside = p.offset(dx, 0, 0);
+            let open = !self.tilled(beside) && !self.grid.cell(beside).solid();
+            (at, way, open)
+        });
+        for row in plants::ROWS {
+            let mid = z + row;
+            let top = y + plants::RIDGE;
+            // Each end falls away where the next tile has no row.
+            let inner = ends.map(|(at, way, open)| if open { at + way * 0.07 } else { at });
+            let at = |i: usize, h: f32, off: f32, v: f32, shade: f32| {
+                let x = if h == top { inner[i] } else { ends[i].0 };
+                ([x, h, mid + off], [i as f32, v], shade)
+            };
+            let v = [0.0, 0.3, 0.7, 1.0];
+            let faces = [
+                [
+                    at(1, top, -TOP, v[1], 0.94),
+                    at(0, top, -TOP, v[1], 0.94),
+                    at(0, y, -FOOT, v[0], 0.62),
+                    at(1, y, -FOOT, v[0], 0.62),
+                ],
+                [
+                    at(0, top, -TOP, v[1], 1.08),
+                    at(1, top, -TOP, v[1], 1.08),
+                    at(1, top, TOP, v[2], 1.08),
+                    at(0, top, TOP, v[2], 1.08),
+                ],
+                [
+                    at(0, top, TOP, v[2], 1.0),
+                    at(1, top, TOP, v[2], 1.0),
+                    at(1, y, FOOT, v[3], 0.68),
+                    at(0, y, FOOT, v[3], 0.68),
+                ],
+            ];
+            for face in faces {
+                self.quad(layer, Tex::Floor(m), face, tint);
+            }
+            for (i, side) in [(0, -1.0), (1, 1.0)] {
+                if ends[i].2 {
+                    let face = [
+                        at(i, top, TOP * side, v[1], 0.9),
+                        at(i, top, -TOP * side, v[2], 0.9),
+                        at(i, y, -FOOT * side, v[3], 0.64),
+                        at(i, y, FOOT * side, v[0], 0.64),
+                    ];
+                    // The picture runs across the end, not along the row.
+                    let face = face.map(|(at, [_, v], s)| (at, [v, (at[1] - y) * 2.0], s));
+                    self.quad(layer, Tex::Floor(m), face, tint);
+                }
+            }
+        }
+        if let Some(kind) = plot.crop {
+            self.plant(p, |kit, p| plants::crop(kit, p, kind, plot.stage));
+        }
+    }
+
+    /// Has `grow` lay down what grows on `p`, once for near by and once for
+    /// far off.
+    fn plant(&mut self, p: Pos, grow: impl Fn(&mut Kit, Pos)) {
+        let (layer, tint) = self.light(p, 1.0);
+        let open = layer == Layer::Outdoor;
+        let at = Pos::new(p.x / PATCH, p.y / PATCH, p.z);
+        let patches = &mut self.out.patches;
+        let known = patches.iter().rposition(|q| q.at == at && q.open == open);
+        let i = known.unwrap_or_else(|| {
+            patches.push(Patch {
+                at,
+                open,
+                near: Quads::default(),
+                far: Quads::default(),
+            });
+            patches.len() - 1
+        });
+        let patch = &mut patches[i];
+        let middle = patch.middle().to_array();
+        for (quads, far) in [(&mut patch.near, false), (&mut patch.far, true)] {
+            grow(&mut Kit::new(self.atlas, quads, tint, open, far, middle), p);
+        }
+    }
+
     fn floor_tex(&self, p: Pos, m: MaterialId) -> Tex {
         let cell = self.grid.cell(p);
-        if let Some(plot) = cell.things.plot {
+        if self.tilled(p) {
+            Tex::Floor(m)
+        } else if let Some(plot) = cell.things.plot {
             Tex::Plot(plot)
         } else if m == material::SOIL && cell.sky {
             Tex::Ground(m)
@@ -456,7 +586,8 @@ impl Builder<'_> {
     fn slab(&mut self, p: Pos, m: MaterialId, top: bool) {
         let y = p.z as f32 * LEVEL;
         if top {
-            let (layer, tint) = self.light(p, 1.0);
+            let dim = if self.tilled(p) { 0.68 } else { 1.0 };
+            let (layer, tint) = self.light(p, dim);
             let tex = self.floor_tex(p, m);
             self.flat(layer, tex, p, y, true, tint);
         }
@@ -626,9 +757,16 @@ impl Builder<'_> {
             self.tree(p, tree);
         }
         if let Some(plant) = things.plant {
-            self.crossed(p, 0.7, 0.0, 0.7, Tex::Plant(plant));
+            let room = self.headroom(p);
+            let room = if room < LEVEL { room } else { f32::MAX };
+            self.plant(p, |kit, p| plants::wild(kit, p, room, plant));
         }
-        let up = things.part.map_or(0.0, |part| part.rest() / UNIT * LEVEL);
+        let rows = things.plot.filter(|_| self.tilled(p));
+        if let Some(plot) = rows {
+            self.rows(p, cell.material, plot);
+        }
+        let low = if rows.is_some() { plants::RIDGE } else { 0.0 };
+        let up = things.part.map_or(low, |part| part.rest() / UNIT * LEVEL);
         if let Some(goods) = things.goods {
             self.card(p, up, 0.7, Tex::Goods(goods));
         }
@@ -818,6 +956,61 @@ mod tests {
         for &[_, h, _] in water {
             assert!((0.01..0.1).contains(&h), "the water lies at {h}");
         }
+    }
+
+    #[test]
+    fn tilled_ground_lies_in_rows_with_its_crop_and_goods_on_them() {
+        let mut map = sim::Map::new(1, 1, 1, Default::default());
+        let soil = sim::Tile::new(material::SOIL, sim::Shape::Floor);
+        let air = sim::Tile::new(material::AIR, sim::Shape::Open);
+        for i in 0..9 {
+            map.set(Pos::new(i % 3, i / 3, 0), soil.with_revealed(true));
+            map.set(Pos::new(i % 3, i / 3, 1), air.with_revealed(true));
+        }
+        let (wide, deep, _) = map.size();
+        let mesh = |plot: Option<PlotLook>| {
+            let mut decor = vec![Decor::default(); (wide * deep) as usize];
+            decor[wide as usize + 1].plot = plot;
+            let grid = Grid::build(&map, |_| decor.clone());
+            build(&grid, &mut Atlas::default(), (0, 0, 0))
+        };
+        // Neither the rock round the map nor the one over it.
+        let inside = |p: &&[f32; 3]| {
+            let middle = |v: f32| (0.5..2.5).contains(&v);
+            middle(p[0]) && middle(p[2]) && p[1] < 1.0
+        };
+        let high = |q: &Quads| {
+            let tile = q.positions.iter().filter(inside);
+            tile.map(|p| p[1]).fold(f32::MIN, f32::max)
+        };
+        let ground = |plot| mesh(plot).layers.iter().map(high).fold(f32::MIN, f32::max);
+        let tilled = PlotLook {
+            crop: None,
+            stage: PlotStage::Tilled,
+            fed: false,
+            soil: false,
+        };
+        let ripe = PlotLook {
+            crop: Some(sim::CropKind::Goldgrain),
+            stage: PlotStage::Ripe,
+            ..tilled
+        };
+        let planned = PlotLook {
+            stage: PlotStage::Planned,
+            ..tilled
+        };
+        let flat = ground(None);
+        assert!(ground(Some(planned)) - flat < 0.03);
+        let rise = ground(Some(tilled)) - flat;
+        assert!((rise - plants::RIDGE).abs() < 1e-3, "{rise} above {flat}");
+        assert_eq!(mesh(Some(tilled)).patches, []);
+        let [field] = &mesh(Some(ripe)).patches[..] else {
+            panic!("one patch of plants");
+        };
+        for plants in [&field.near, &field.far] {
+            assert!(plants.positions.iter().any(|p| p[1] > 0.5));
+        }
+        assert!(field.far.triangles() * 2 < field.near.triangles());
     }
 
     #[test]
