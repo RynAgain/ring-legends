@@ -826,7 +826,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Map, Rng};
+    use crate::{Map, Rng, YEAR_TICKS};
 
     #[test]
     fn a_spot_with_a_tree_under_a_wall_loses_to_one_without() {
