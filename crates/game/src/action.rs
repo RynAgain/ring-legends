@@ -411,6 +411,10 @@ pub(crate) enum Action {
     WearMagic(CitizenId, ItemId),
     /// The citizen takes a worn magic ring or amulet off.
     TakeOffMagic(CitizenId, ItemId),
+    /// The citizen puts on plain jewellery lying free.
+    WearJewel(CitizenId, ItemId),
+    /// The citizen takes worn plain jewellery off.
+    TakeOffJewel(CitizenId, ItemId),
     /// Next priority of one labor for one citizen: off, then 1 to 7.
     WorkCell(CitizenId, Labors),
     /// The same cell on a right click: the priority before.

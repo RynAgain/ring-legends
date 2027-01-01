@@ -249,3 +249,53 @@ fn what_is_dropped_from_a_look_does_not_show() {
     }
     assert!(shared > 0);
 }
+
+/// Each piece of jewellery shows from where it can be seen, in its metal,
+/// and with its gem.
+#[test]
+fn jewellery_shows_on_the_wearer() {
+    use crate::render::{Jewel, Jewels};
+    let wearing = |jewels, helm| CitizenLook {
+        kit: Kit {
+            jewels,
+            helm,
+            ..Kit::default()
+        },
+        ..plain(Folk::Men, Sex::Female)
+    };
+    for facing in Facing::ALL {
+        let mut seen = vec![drawn(wearing(Jewels::default(), None), facing)];
+        for metal in [material::SILVER, material::GOLD, material::SYLUVEL] {
+            for gem in [None, Some(material::cut_of(material::RUBY, 1))] {
+                let j = Some(Jewel { metal, gem });
+                let none = Jewels::default();
+                for (what, jewels) in [
+                    ("crown", Jewels { crown: j, ..none }),
+                    ("amulet", Jewels { amulet: j, ..none }),
+                    ("ring", Jewels { ring: j, ..none }),
+                ] {
+                    let hidden = what == "amulet" || (what == "crown" && gem.is_some());
+                    if facing == Facing::Back && hidden {
+                        continue;
+                    }
+                    let now = drawn(wearing(jewels, None), facing);
+                    assert!(!seen.contains(&now), "{facing:?} {what} {metal} {gem:?}");
+                    seen.push(now);
+                }
+            }
+        }
+        let crown = Some(Jewel {
+            metal: material::GOLD,
+            gem: None,
+        });
+        let crown = Jewels {
+            crown,
+            ..Jewels::default()
+        };
+        let helm = Some(material::IRON_BAR);
+        assert!(
+            drawn(wearing(crown, helm), facing) == drawn(wearing(Jewels::default(), helm), facing),
+            "a helm hides the crown"
+        );
+    }
+}

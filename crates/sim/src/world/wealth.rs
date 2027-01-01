@@ -26,7 +26,8 @@ pub fn item_value(material: MaterialId, quality: Quality) -> u64 {
     ITEM_UNITS * unit_value(material) * (quality as u64 + 1)
 }
 
-/// What an item is worth, arms by their own share of the usual value.
+/// What an item is worth, arms and jewellery by their own share of the
+/// usual value.
 fn worth_of(i: &super::Item) -> u64 {
     item_value(i.material, i.quality) * super::arms::value_percent(i.kind) / 100
 }
@@ -100,6 +101,11 @@ pub enum WealthSource {
 }
 
 impl World {
+    /// What the item is worth to the colony.
+    pub fn item_worth(&self, item: super::ItemId) -> u64 {
+        self.items.get(item).map_or(0, worth_of)
+    }
+
     /// What wealth is made of, the largest first, ones worth nothing left
     /// out. The values add up to [`World::wealth`].
     pub fn wealth_sources(&self) -> Vec<(WealthSource, u64)> {

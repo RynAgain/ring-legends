@@ -17,7 +17,7 @@ pub(crate) const MAGIC: &[u8; 4] = b"RLSV";
 /// 92: the fort's name and who struck which coins, last in the world.
 /// 93: bones, no change of shape: an older game has no name for them.
 /// 94: boxes and barrels in the stores.
-/// 95: kept for jewels.
+/// 95: jewellery worn.
 /// 96: what each statue shows, last in the world.
 pub const SAVE_VERSION: u32 = 96;
 /// The oldest save still read; its labor experience counts on the old
@@ -55,6 +55,8 @@ const RULER_VERSION: u32 = 91;
 const COINS_VERSION: u32 = 92;
 /// The first version that saves the boxes and barrels in the stores.
 const STORES_VERSION: u32 = 94;
+/// The first version that saves who wears plain jewellery.
+const JEWELS_VERSION: u32 = 95;
 /// The first version that saves what statues show.
 const STATUES_VERSION: u32 = 96;
 pub(crate) const HEADER: usize = MAGIC.len() + 4;
@@ -113,6 +115,11 @@ impl World {
         if version < STATUES_VERSION {
             let mark = bytes.pop().expect("the debug mark");
             assert_eq!(bytes.pop(), Some(0), "no statue was made");
+            bytes.push(mark);
+        }
+        if version < JEWELS_VERSION {
+            let mark = bytes.pop().expect("the debug mark");
+            assert_eq!(bytes.pop(), Some(0), "nobody wears jewellery");
             bytes.push(mark);
         }
         if version < STORES_VERSION {
@@ -251,6 +258,10 @@ impl World {
         if version < STORES_VERSION {
             // No store wants or has a box or barrel.
             body.to_mut().extend_from_slice(&[0, 0]);
+        }
+        if version < JEWELS_VERSION {
+            // Nobody wears plain jewellery.
+            body.to_mut().push(0);
         }
         if version < STATUES_VERSION {
             // No statues.

@@ -7104,6 +7104,50 @@ mod tests {
     }
 
     #[test]
+    fn the_gear_tab_wears_and_takes_off_plain_jewellery_apart_from_magic() {
+        let mut sim = world_sim();
+        let id = sim.world.citizens().iter().next().map(|(i, _)| i).unwrap();
+        let at = sim.world.citizens().get(id).unwrap().pos;
+        let mut view = test_view();
+        view.selected = Some(id);
+        view.card_tab = ui::inspector::CardTab::Gear;
+        let gold = sim::material::GOLD;
+        let lay = |sim: &mut Sim, kind| sim.world.lay_item_for_tests(kind, gold, at);
+        let ring = lay(&mut sim, ItemKind::PlainRing);
+        let other = lay(&mut sim, ItemKind::PlainRing);
+        let crown = lay(&mut sim, ItemKind::Crown);
+        let acts = magic_row_actions(&sim, &view);
+        assert!(acts.contains(&Action::WearJewel(id, ring)));
+        assert!(
+            !acts.contains(&Action::WearMagic(id, ring)),
+            "no magic in it"
+        );
+        assert!(!acts.contains(&Action::WearJewel(id, crown)), "no noble");
+        let cmd = view.world_command(Action::WearJewel(id, ring), &sim.world);
+        assert_eq!(
+            cmd,
+            Some(Command::WearJewel {
+                citizen: id,
+                item: ring
+            })
+        );
+        sim.world.submit(cmd.unwrap());
+        sim.world.apply_pending();
+        assert_eq!(sim.world.jewels_of(id), [ring]);
+        let acts = magic_row_actions(&sim, &view);
+        assert!(acts.contains(&Action::TakeOffJewel(id, ring)));
+        assert!(!acts.contains(&Action::WearJewel(id, other)), "one ring");
+        let cmd = view.world_command(Action::TakeOffJewel(id, ring), &sim.world);
+        sim.world.submit(cmd.expect("worn"));
+        sim.world.apply_pending();
+        assert!(sim.world.jewels_of(id).is_empty());
+        assert_eq!(
+            view.world_command(Action::TakeOffJewel(id, ring), &sim.world),
+            None
+        );
+    }
+
+    #[test]
     fn the_ring_card_offers_give_and_refuse_buttons() {
         let sim = world_sim();
         assert!(!hud::ring_give_label().is_empty());

@@ -380,6 +380,15 @@ fn clothes(rng: &mut Rng, who: &Who, look: &CitizenLook) -> String {
             }));
         }
     }
+    for (jewel, name) in [
+        (k.jewels.crown, "crown"),
+        (k.jewels.amulet, "amulet"),
+        (k.jewels.ring, "ring"),
+    ] {
+        if let Some(j) = jewel {
+            worn.push(a_or_an(&format!("{} {name}", render::made_of(j.metal))));
+        }
+    }
     let l = &look.looks;
     // Mail covers the cloth under it.
     let cloth = (k.mail.is_none()).then(|| {

@@ -669,6 +669,8 @@ impl View {
             | Action::WearRing
             | Action::WearMagic(..)
             | Action::TakeOffMagic(..)
+            | Action::WearJewel(..)
+            | Action::TakeOffJewel(..)
             | Action::WorkCell(..)
             | Action::WorkCellLower(..)
             | Action::NewBurrow
@@ -868,6 +870,13 @@ impl View {
                 .get(citizen)
                 .is_some_and(|c| c.charms.contains(&item))
                 .then_some(Command::RemoveMagic { citizen, item }),
+            Action::WearJewel(citizen, item) => world
+                .can_wear_jewel(citizen, item)
+                .then_some(Command::WearJewel { citizen, item }),
+            Action::TakeOffJewel(citizen, item) => world
+                .jewels_of(citizen)
+                .contains(&item)
+                .then_some(Command::RemoveJewel { citizen, item }),
             Action::WorkCell(citizen, labor) => work_cell_command(world, citizen, labor),
             Action::WorkCellLower(citizen, labor) => work_cell_lower_command(world, citizen, labor),
             Action::Appoint(post, citizen) => Some(Command::Appoint { post, citizen }),
@@ -1541,6 +1550,8 @@ impl View {
             | Action::WearRing
             | Action::WearMagic(..)
             | Action::TakeOffMagic(..)
+            | Action::WearJewel(..)
+            | Action::TakeOffJewel(..)
             | Action::WorkCell(..)
             | Action::WorkCellLower(..)
             | Action::NewBurrow

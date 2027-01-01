@@ -350,6 +350,7 @@ impl Sitter {
         } else {
             self.neck(f);
             self.clothes(f);
+            self.amulet(f);
         }
         self.head(f);
         self.face(f);
@@ -358,6 +359,7 @@ impl Sitter {
         self.marks(f);
         self.head_wound(f);
         self.helmet(f);
+        self.circlet(f);
         self.crown(f);
         self.braids(f);
     }
@@ -1302,6 +1304,74 @@ impl Sitter {
                 (MID - 7.5, ey - 7.5),
                 (MID - h.wide * 0.55, ey + 7.0),
             ),
+        }
+    }
+
+    fn circlet(&self, f: &mut Canvas) {
+        let Some(j) = self.look.kit.jewels.crown.filter(|_| self.helm().is_none()) else {
+            return;
+        };
+        let (dark, mid, light) = worn::metal(j.metal);
+        let h = self.h;
+        let (rim, wide) = (h.top() + 8.0, h.wide + 1.0);
+        f.piece(|x, y| {
+            let out = (x - MID) / wide;
+            // Five points, the middle one tallest.
+            let point = ((out * 2.0).rem_euclid(1.0) - 0.5).abs() * 2.0;
+            let high = rim - 5.0 - 6.5 * point * (1.0 - 0.3 * out.abs());
+            (out.abs() < 1.0 && y < rim && y > high).then(|| {
+                if y > rim - 1.6 {
+                    dark
+                } else if y > rim - 5.0 && y < rim - 3.8 {
+                    light
+                } else {
+                    shade(mid, h.light(x, y))
+                }
+            })
+        });
+        let at = (MID, rim - 3.0);
+        if let Some(gem) = j.gem {
+            self.stone(f, at, 2.6, gem);
+        }
+    }
+
+    /// A cut gem with the light on its upper left.
+    fn stone(&self, f: &mut Canvas, at: (f32, f32), r: f32, gem: sim::MaterialId) {
+        let (dark, mid, light) = worn::metal(gem);
+        f.piece(|x, y| {
+            oval(x, y, at, (r, r)).then(|| match x - at.0 + y - at.1 {
+                d if d < -0.8 => light,
+                d if d > 1.4 => dark,
+                _ => mid,
+            })
+        });
+    }
+
+    fn amulet(&self, f: &mut Canvas) {
+        let Some(j) = self.look.kit.jewels.amulet else {
+            return;
+        };
+        let (dark, mid, light) = worn::metal(j.metal);
+        let at = (MID, self.neck + 11.0);
+        f.paint(|x, y| {
+            let chain = (y - self.neck + 1.0) + (x - MID).abs() * 1.3 - 10.0;
+            (chain.abs() < 0.9 && y > self.neck - 1.0 && y < at.1).then_some(
+                if (x.floor() as i32 + y.floor() as i32) % 2 == 0 {
+                    light
+                } else {
+                    dark
+                },
+            )
+        });
+        f.piece(|x, y| {
+            oval(x, y, at, (3.6, 3.6)).then_some(if x - at.0 + y - at.1 < 0.0 {
+                light
+            } else {
+                mid
+            })
+        });
+        if let Some(gem) = j.gem {
+            self.stone(f, at, 2.2, gem);
         }
     }
 

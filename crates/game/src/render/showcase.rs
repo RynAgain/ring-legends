@@ -674,6 +674,7 @@ fn dump_looks() {
         mail: Some(m),
         greaves: Some(m),
         shield: Some(m),
+        ..Kit::default()
     };
     let mut rows = Vec::new();
     for facing in sides {
@@ -872,4 +873,73 @@ fn dump_portraits(
     }));
     let rows: Vec<_> = all.chunks(7).map(<[_]>::to_vec).collect();
     sheet(&rows, WIDE, 3).save(&out.join("portraits_parts.png"));
+}
+
+/// People in each piece of jewellery, plain and with a gem, and portraits,
+/// to `$JEWEL_OUT/people.png`.
+#[test]
+#[ignore = "writes pictures to $JEWEL_OUT"]
+fn dump_jewellery_worn() {
+    use super::{Jewel, Jewels, Kit};
+    use sim::material as m;
+    let out = std::path::PathBuf::from(std::env::var("JEWEL_OUT").expect("set JEWEL_OUT"));
+    std::fs::create_dir_all(&out).unwrap();
+    let art = Baked::new();
+    let none = Jewels::default();
+    let mut looks = vec![none];
+    for (metal, gem) in [
+        (m::SILVER, None),
+        (m::GOLD, None),
+        (m::SYLUVEL, None),
+        (m::GOLD, Some(m::cut_of(m::RUBY, 2))),
+        (m::SILVER, Some(m::cut_of(m::SAPPHIRE, 2))),
+    ] {
+        let j = Some(Jewel { metal, gem });
+        looks.push(Jewels { ring: j, ..none });
+        looks.push(Jewels { amulet: j, ..none });
+        looks.push(Jewels {
+            crown: j,
+            amulet: j,
+            ring: j,
+        });
+    }
+    let person = |folk, sex, jewels| CitizenLook {
+        folk,
+        kit: Kit {
+            jewels,
+            ..Kit::default()
+        },
+        ..CitizenLook::colony(LifeStage::Adult, sex, Outfit::Tunic)
+    };
+    let mut rows = Vec::new();
+    for facing in [Facing::Front, Facing::Side, Facing::Back] {
+        for (folk, sex) in [(Folk::Men, Sex::Female), (Folk::Dwarf, Sex::Male)] {
+            let row = looks.iter().map(|&j| {
+                let look = CitizenLook {
+                    facing,
+                    ..person(folk, sex, j)
+                };
+                art.citizen_frames(look, Pose::Idle).remove(0)
+            });
+            rows.push(row.collect());
+        }
+    }
+    sheet(&rows, 32, 3).save(&out.join("people.png"));
+    use crate::render::body::portrait::{WIDE, portrait};
+    let rows: Vec<Vec<Vec<u8>>> = [(Folk::Men, Sex::Female), (Folk::StagWildblood, Sex::Male)]
+        .into_iter()
+        .map(|(folk, sex)| {
+            [0, 6, 9, 12, 15]
+                .into_iter()
+                .map(|i| {
+                    let look = person(folk, sex, looks[i]);
+                    let px = portrait(look);
+                    let mut px: Vec<u8> = px.iter().flat_map(|c| [c[0], c[1], c[2], 255]).collect();
+                    px.resize(WIDE * WIDE * 4, 0);
+                    px
+                })
+                .collect()
+        })
+        .collect();
+    sheet(&rows, WIDE, 2).save(&out.join("portraits.png"));
 }

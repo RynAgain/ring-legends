@@ -746,6 +746,7 @@ impl Person {
         }
         if !back {
             self.torso_wound(f, (x0, x1), top, waist);
+            self.amulet(f, Facing::Front, (mid - 1, top));
         }
     }
 
@@ -875,6 +876,8 @@ impl Person {
         }
         if side == 0 {
             self.limb_wound(&mut a, BodyPart::Arm, (ax0, ax1), top + 2);
+        } else {
+            self.ring(&mut a, (ax0, hand - 1));
         }
         a.stamp(f, OUTLINE);
     }
@@ -1129,6 +1132,7 @@ impl Person {
         self.hair_over(f, k);
         self.head_wound(f, Facing::Front, k, ey);
         self.helmet(f, Facing::Front, k);
+        self.crown(f, Facing::Front, k);
     }
 
     fn birthmark(&self, f: &mut Frame, x: i32, y: i32) {
@@ -1146,6 +1150,7 @@ impl Person {
         self.hair_back(f, k, ey);
         self.head_wound(f, Facing::Back, k, ey);
         self.helmet(f, Facing::Back, k);
+        self.crown(f, Facing::Back, k);
     }
 
     /// The tail's tip shows past the hip.
@@ -1494,6 +1499,7 @@ impl Person {
             self.outfit_side(f, x0, x1 + chest, top, waist);
         }
         self.torso_wound(f, (x0, x1 + chest), top, waist);
+        self.amulet(f, Facing::Side, (x1 + chest - 1, top));
         self.shield(f, Facing::Side, (x0, x1), top);
         if s.crate_load {
             let ctop = top + b.th / 2 - 1;
@@ -1537,6 +1543,7 @@ impl Person {
             let y = (shoulder.1 + hand.1) / 2 - 1;
             let x = (shoulder.0 + hand.0) / 2;
             self.limb_wound(&mut a, BodyPart::Arm, (x, x + thick - 1), y);
+            self.ring(&mut a, hand);
             a.stamp(f, c.tunic_dark);
         }
         if s.sit {
@@ -1781,6 +1788,7 @@ impl Person {
         }
         self.head_wound(f, Facing::Side, k, ey);
         self.helmet(f, Facing::Side, k);
+        self.crown(f, Facing::Side, k);
     }
 }
 

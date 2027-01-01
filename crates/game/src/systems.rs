@@ -172,6 +172,27 @@ fn kit(worn: impl Iterator<Item = (ItemKind, sim::MaterialId)>) -> render::Kit {
     kit
 }
 
+/// The plain jewellery they wear.
+fn jewels(world: &World, id: CitizenId) -> render::Jewels {
+    let mut out = render::Jewels::default();
+    for item in world.jewels_of(id) {
+        let Some(i) = world.items().get(*item) else {
+            continue;
+        };
+        let at = match i.kind {
+            ItemKind::Crown => &mut out.crown,
+            ItemKind::PlainAmulet => &mut out.amulet,
+            ItemKind::PlainRing => &mut out.ring,
+            _ => continue,
+        };
+        *at = Some(render::Jewel {
+            metal: i.material,
+            gem: None,
+        });
+    }
+    out
+}
+
 pub(crate) fn raider_look(world: &World, raider: &sim::Raider, looks: sim::Looks) -> CitizenLook {
     let p = world.people().get(raider.person);
     CitizenLook {
@@ -224,7 +245,10 @@ pub(crate) fn citizen_look(
     CitizenLook {
         folk,
         looks,
-        kit: kit(citizen.arms.worn.iter().map(|w| (w.kind, w.material))),
+        kit: render::Kit {
+            jewels: jewels(world, id),
+            ..kit(citizen.arms.worn.iter().map(|w| (w.kind, w.material)))
+        },
         heap: citizen
             .haul
             .filter(|h| h.carrying)
@@ -2228,6 +2252,8 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
         | Action::ToggleFollow
         | Action::WearMagic(..)
         | Action::TakeOffMagic(..)
+        | Action::WearJewel(..)
+        | Action::TakeOffJewel(..)
         | Action::Cheat(_)
         | Action::ToggleDebugPanel
         | Action::WorkCell(..)

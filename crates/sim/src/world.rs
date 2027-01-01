@@ -968,6 +968,7 @@ pub struct World {
     store_wants: BTreeMap<Pos, StoreBin>,
     /// The boxes and barrels standing on them.
     store_bins: BTreeMap<Pos, ItemId>,
+    jewels: jewels::Jewels,
     /// What each statue shows; see [`statues`].
     statues: BTreeMap<ItemId, statues::Statue>,
 }
@@ -1038,6 +1039,7 @@ impl World {
             coinage: Default::default(),
             store_wants: BTreeMap::new(),
             store_bins: BTreeMap::new(),
+            jewels: Default::default(),
             statues: BTreeMap::new(),
             housing: Housing::default(),
             roles: roles::starter_roles(),
@@ -1535,6 +1537,8 @@ impl World {
             }
             Command::WearMagic { citizen, item } => self.wear_magic(citizen, item),
             Command::RemoveMagic { citizen, item } => self.remove_magic(citizen, item),
+            Command::WearJewel { citizen, item } => self.wear_jewel(citizen, item),
+            Command::RemoveJewel { citizen, item } => self.remove_jewel(citizen, item),
             Command::PutOnRing { citizen } => self.put_on_ring(citizen),
             Command::TakeOffRing { citizen } => self.give_up_ring(citizen),
             Command::ForceOffRing { citizen } => self.force_off_ring(citizen),
@@ -3107,6 +3111,7 @@ impl World {
             h.pos(p);
             h.write(u64::from(item.index()));
         }
+        self.jewels.hash_into(&mut h);
         self.hash_statues(&mut h);
         h.write(self.rank as u64);
         if let Some(realm) = self.capital_of {

@@ -146,13 +146,24 @@ pub(crate) fn item_name(kind: ItemKind) -> &'static str {
         ItemKind::Clothes => "clothes",
         ItemKind::Ring => "ring",
         ItemKind::MagicRing => "magic ring",
-        ItemKind::Amulet => "amulet",
+        ItemKind::Amulet => "magic amulet",
         ItemKind::Arrow => "arrow",
         ItemKind::Bolt => "bolt",
         ItemKind::BallistaBolt => "ballista bolt",
         ItemKind::Coffin => "coffin",
         ItemKind::Statue => "statue",
+        ItemKind::PlainRing => "plain ring",
+        ItemKind::PlainAmulet => "plain amulet",
+        ItemKind::Crown => "crown",
     }
+}
+
+/// An item with what it is made of. The metal says enough of plain
+/// jewellery: "gold ring", where one with power is a "gold magic ring".
+pub(crate) fn made_item(material: sim::MaterialId, kind: ItemKind) -> String {
+    let name = item_name(kind);
+    let name = name.strip_prefix("plain ").unwrap_or(name);
+    format!("{} {name}", render::made_of(material))
 }
 
 pub(crate) fn quality_name(q: Quality) -> &'static str {
@@ -179,7 +190,7 @@ pub(crate) fn product_text(recipe: Recipe) -> String {
             format!("1 {}, any metal", item_name(kind))
         }
         Product::Item(kind) => {
-            format!("1 {} {}", render::made_of(recipe.input), item_name(kind))
+            format!("1 {}", made_item(recipe.input, kind))
         }
     }
 }

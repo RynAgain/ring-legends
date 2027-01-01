@@ -234,6 +234,7 @@ impl World {
         self.chronicle_founding();
         self.roll_needs_log();
         self.wear_clothes();
+        self.hand_out_jewels();
         self.count_ring_day();
         self.grow_plants();
         self.turn_ice();

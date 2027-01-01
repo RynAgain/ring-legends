@@ -85,6 +85,16 @@ impl World {
         item
     }
 
+    /// Lays an item of plain quality free at `at`, for the game's tests.
+    pub fn lay_item_for_tests(
+        &mut self,
+        kind: ItemKind,
+        material: crate::MaterialId,
+        at: Pos,
+    ) -> ItemId {
+        self.make_item_capped(at, kind, material, 0, None, super::Quality::Plain)
+    }
+
     /// The citizen takes the item from where it lies and puts it on.
     pub(super) fn wear_magic(&mut self, cid: CitizenId, item: ItemId) {
         if !self.can_wear(cid, item) {

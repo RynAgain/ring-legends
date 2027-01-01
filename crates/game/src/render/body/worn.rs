@@ -70,6 +70,62 @@ impl Person {
         h.stamp(f, OUTLINE);
     }
 
+    /// A crown round the brow, hidden by a helm.
+    pub(super) fn crown(&self, f: &mut Frame, facing: Facing, k: Skull) {
+        let Some(j) = self.look.kit.jewels.crown.filter(|_| self.helm().is_none()) else {
+            return;
+        };
+        let (dark, mid, light) = metal(j.metal);
+        let Skull { x0, x1, top, .. } = k;
+        let m = (x0 + x1) / 2;
+        let mut c = Part::default();
+        c.rect(x0, x1, top + 1, top + 3, mid);
+        for x in [x0, m, x1 - 1] {
+            c.rect(x, x + 1, top - 2, top, mid);
+            c.rect(x, x, top - 2, top + 2, light);
+        }
+        c.rect(x0, x1, top + 3, top + 3, dark);
+        if let Some(gem) = j.gem.filter(|_| facing != Facing::Back) {
+            let x = if facing == Facing::Side { x1 - 3 } else { m };
+            c.rect(x, x + 1, top + 1, top + 2, goods_color(gem));
+        }
+        c.stamp(f, OUTLINE);
+    }
+
+    /// An amulet on the chest, its chain from the collar. `x` is the left
+    /// of its two middle columns.
+    pub(super) fn amulet(&self, f: &mut Frame, facing: Facing, (x, top): (i32, i32)) {
+        let Some(j) = self.look.kit.jewels.amulet else {
+            return;
+        };
+        let (dark, mid, light) = metal(j.metal);
+        let mut c = Part::default();
+        let chain = [(-2, 0), (-1, 1), (2, 1), (3, 0)];
+        // From the side the far half is behind the chest.
+        let seen = if facing == Facing::Side { 2 } else { 4 };
+        for &(dx, dy) in &chain[..seen] {
+            c.put(x + dx, top + dy, light);
+        }
+        c.paint(f);
+        let mut p = Part::default();
+        p.rect(x, x + 1, top + 2, top + 4, mid);
+        p.put(x, top + 2, light);
+        if let Some(gem) = j.gem {
+            p.rect(x, x + 1, top + 3, top + 4, goods_color(gem));
+        }
+        p.stamp(f, dim(dark, 0.6));
+    }
+
+    /// A ring on the hand at its left end.
+    pub(super) fn ring(&self, hand: &mut Part, (x, y): (i32, i32)) {
+        let Some(j) = self.look.kit.jewels.ring else {
+            return;
+        };
+        let (_, mid, light) = metal(j.metal);
+        hand.put(x, y, light);
+        hand.put(x + 1, y, j.gem.map_or(mid, goods_color));
+    }
+
     /// Plates down the shins, from `top` to the boot at `sole`.
     pub(super) fn greaves(&self, l: &mut Part, (a, z): (i32, i32), top: i32, sole: i32) {
         let Some(m) = self.look.kit.greaves else {

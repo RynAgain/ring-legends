@@ -317,16 +317,7 @@ fn gear_tab(blocks: &mut Vec<Block>, sim: &Sim, id: CitizenId, card: &hud::Card)
         .get(id)
         .map_or(&[][..], |c| &c.arms.worn);
     if !worn.is_empty() {
-        let worn: Vec<String> = worn
-            .iter()
-            .map(|w| {
-                format!(
-                    "{} {}",
-                    crate::render::made_of(w.material),
-                    item_name(w.kind)
-                )
-            })
-            .collect();
+        let worn: Vec<String> = worn.iter().map(|w| made_item(w.material, w.kind)).collect();
         notes(blocks, &format!("Armed: {}", worn.join(", ")), Tone::Normal);
     }
     notes_of(
@@ -334,6 +325,7 @@ fn gear_tab(blocks: &mut Vec<Block>, sim: &Sim, id: CitizenId, card: &hud::Card)
         &card.bedroom,
         if bedless { Tone::Warn } else { Tone::Normal },
     );
+    jewel_rows(blocks, &sim.world, id);
     blocks.push(Block::Section("Magic".into()));
     let bare = blocks.len();
     notes_of(blocks, &card.ring, Tone::Normal);
@@ -352,11 +344,42 @@ const WEAR_LISTED: usize = 6;
 
 fn charm_name(world: &World, item: ItemId) -> Option<String> {
     let i = world.items().get(item)?;
-    Some(format!(
-        "{} {}",
-        crate::render::made_of(i.material),
-        item_name(i.kind)
-    ))
+    Some(made_item(i.material, i.kind))
+}
+
+/// The plain jewellery the citizen wears with a button to take each off,
+/// then what lies free that they could put on.
+fn jewel_rows(blocks: &mut Vec<Block>, world: &World, id: CitizenId) {
+    let Some(c) = world.citizens().get(id) else {
+        return;
+    };
+    let name = |item| world.items().get(item).map(|i| hud::item_text(world, i));
+    let worn = world.jewels_of(id).iter().filter_map(|&item| {
+        let label = format!("Take off {}", name(item)?);
+        Some((Action::TakeOffJewel(id, item), label))
+    });
+    let mut free: Vec<_> = world
+        .items()
+        .iter()
+        .filter(|&(item, i)| i.kind.is_jewellery() && world.can_wear_jewel(id, item))
+        .map(|(item, i)| (away(i.at, c.pos), item))
+        .collect();
+    free.sort_by_key(|&(d, _)| d);
+    let free = free.into_iter().take(WEAR_LISTED).filter_map(|(_, item)| {
+        let label = format!("Wear {}", name(item)?);
+        Some((Action::WearJewel(id, item), label))
+    });
+    let rows: Vec<_> = worn.chain(free).collect();
+    if !rows.is_empty() {
+        blocks.push(Block::Section("Jewellery".into()));
+    }
+    for (action, label) in rows {
+        blocks.push(Block::Line(vec![Cell::new(Some(action), label)]));
+    }
+}
+
+fn away(a: sim::Pos, b: sim::Pos) -> i32 {
+    (a.x - b.x).abs() + (a.y - b.y).abs() + (a.z - b.z).abs()
 }
 
 /// The magic the citizen wears with a button to take each off, then the
@@ -390,10 +413,7 @@ fn charm_rows(blocks: &mut Vec<Block>, world: &World, id: CitizenId) {
                 && matches!(i.kind, ItemKind::MagicRing | ItemKind::Amulet)
                 && world.items_at(i.at).contains(item)
         })
-        .map(|(item, i)| {
-            let d = (i.at.x - c.pos.x).abs() + (i.at.y - c.pos.y).abs() + (i.at.z - c.pos.z).abs();
-            (d, item)
-        })
+        .map(|(item, i)| (away(i.at, c.pos), item))
         .collect();
     free.sort_by_key(|&(d, _)| d);
     if free.is_empty() {
@@ -424,10 +444,14 @@ fn charm_rows(blocks: &mut Vec<Block>, world: &World, id: CitizenId) {
         notes(blocks, &magic.describe(), Tone::Normal);
     }
     if full[0] {
-        notes(blocks, "Two rings worn: take one off first", Tone::Warn);
+        notes(
+            blocks,
+            "Two magic rings worn: take one off first",
+            Tone::Warn,
+        );
     }
     if full[1] {
-        notes(blocks, "An amulet worn: take it off first", Tone::Warn);
+        notes(blocks, "A magic amulet worn: take it off first", Tone::Warn);
     }
 }
 

@@ -1081,6 +1081,17 @@ pub enum Command {
         bin: crate::StoreBin,
         count: u16,
     },
+    /// The citizen puts on plain jewellery lying free.
+    WearJewel {
+        citizen: CitizenId,
+        item: ItemId,
+    },
+    /// The citizen takes plain jewellery off and sets it down where they
+    /// stand.
+    RemoveJewel {
+        citizen: CitizenId,
+        item: ItemId,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]

@@ -7,7 +7,9 @@ use crate::view::View;
 use crate::{FLAT_DEPTH, SURFACE, Sim};
 use bevy::camera::RenderTarget;
 use bevy::prelude::*;
-use sim::{Area, Command, Furniture, MaterialId, Pos, Shape, Tile, WorkshopKind, World, material};
+use sim::{
+    Area, Command, Furniture, ItemKind, MaterialId, Pos, Shape, Tile, WorkshopKind, World, material,
+};
 
 const Z: i32 = SURFACE - 3;
 
@@ -26,7 +28,10 @@ fn add(world: &mut World, at: Pos, material: MaterialId, amount: u16) {
 /// A lit hall. A row for each gem: rough, a few, half a tile and a full
 /// one, then cut well the same way, then a full tile finely and one
 /// flawlessly cut, then ore, a metal and coins. Below, the jeweler's
-/// workshop, and people who carry gems to the stores on the right.
+/// workshop, and people who carry gems to the stores on the right. To the
+/// right of the coins lie rings, amulets and crowns in three metals with
+/// the magic ones in the row below, and below that stand three who wear
+/// them, the last a noble.
 pub(crate) fn hall() -> Sim {
     let mut map = sim::Map::layered(4, 4, FLAT_DEPTH, SURFACE, &mut sim::Rng::new(3));
     for p in Area::new(at(29, 9), at(51, 27)).positions() {
@@ -106,7 +111,39 @@ pub(crate) fn hall() -> Sim {
         furniture: Furniture::Workshop(WorkshopKind::Jeweler),
     });
     world.apply_pending();
+    jewellery(&mut world);
     Sim::running(world)
+}
+
+fn jewellery(world: &mut World) {
+    let metals = [material::SILVER, material::GOLD, material::SYLUVEL];
+    let kinds = [ItemKind::PlainRing, ItemKind::PlainAmulet, ItemKind::Crown];
+    for (i, kind) in kinds.into_iter().enumerate() {
+        for (j, metal) in metals.into_iter().enumerate() {
+            world.lay_item_for_tests(kind, metal, at(45 + i as i32, 11 + j as i32));
+        }
+    }
+    let magic = sim::Magic::from_tiers([3, 3, 3], 1);
+    world.lay_magic_for_tests(ItemKind::MagicRing, magic, at(45, 14));
+    world.lay_magic_for_tests(ItemKind::Amulet, magic, at(46, 14));
+    let known: Vec<_> = world.citizens().iter().map(|(id, _)| id).collect();
+    for x in 45..48 {
+        world.submit(Command::SpawnCitizen { at: at(x, 17) });
+    }
+    world.apply_pending();
+    let all: Vec<_> = world.citizens().iter().map(|(id, _)| id).collect();
+    let new = all.into_iter().filter(|id| !known.contains(id));
+    for (n, citizen) in new.enumerate() {
+        world.seat_noble_for_tests(citizen);
+        for (i, &kind) in kinds.iter().enumerate() {
+            if n == 2 || n == i {
+                let at = world.citizens().get(citizen).expect("here").pos;
+                let item = world.lay_item_for_tests(kind, metals[(n + i) % 3], at);
+                world.submit(Command::WearJewel { citizen, item });
+            }
+        }
+        world.apply_pending();
+    }
 }
 
 #[test]
@@ -131,6 +168,8 @@ fn pictures_of_jewels() {
         ("flat-near", false, at(37, 13), 0.35),
         ("flat-shop", false, at(37, 18), 0.25),
         ("flat-carried", false, at(35, 22), 0.35),
+        ("flat-jewels", false, at(46, 14), 0.3),
+        ("iso-jewels", true, at(46, 14), 0.3),
         ("iso-normal", true, at(39, 16), 1.0),
         ("iso-near", true, at(37, 13), 0.5),
         ("iso-shop", true, at(37, 18), 0.25),
@@ -164,6 +203,8 @@ fn pictures_of_jewels() {
         ("fp-all", at(38, 17), (38.0, 12.5), -0.5),
         ("fp-ruby", at(37, 15), (37.5, 14.2), -0.8),
         ("fp-side", at(41, 13), (38.0, 13.4), -0.5),
+        ("fp-jewels", at(46, 16), (46.5, 13.0), -0.6),
+        ("fp-worn", at(46, 20), (46.5, 17.5), -0.2),
         ("fp-shop", at(37, 20), (37.5, 18.5), -0.5),
         ("fp-carried", hauler.offset(1, 2, 0), spot(hauler), -0.25),
     ] {

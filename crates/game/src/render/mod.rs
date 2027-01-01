@@ -101,6 +101,22 @@ pub struct Kit {
     pub mail: Option<MaterialId>,
     pub greaves: Option<MaterialId>,
     pub shield: Option<MaterialId>,
+    pub jewels: Jewels,
+}
+
+/// The plain jewellery that shows on a figure.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Jewels {
+    pub crown: Option<Jewel>,
+    pub amulet: Option<Jewel>,
+    pub ring: Option<Jewel>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Jewel {
+    pub metal: MaterialId,
+    /// The cut gem set in it.
+    pub gem: Option<MaterialId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -190,6 +206,9 @@ impl CitizenLook {
                 HairStyle::Bun | HairStyle::Tousled => HairStyle::Short,
                 style => style,
             };
+        }
+        if helmed {
+            self.kit.jewels.crown = None;
         }
         if self.stage == LifeStage::Baby {
             self.looks = sim::Looks {

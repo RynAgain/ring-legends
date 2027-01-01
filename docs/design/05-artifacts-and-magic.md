@@ -2,7 +2,7 @@
 
 Magic is rare, learned, predictable and costly. It flavours the world and gives late-game goals, but the colony loop stays the main game (see 00).
 
-Status: built (M9). Aptitude, Arcane as the tenth skill slot, four schools and their foundations, 20 spells (5 per school) with cost and risk shown before casting, learning from an idle gifted teacher within 3 tiles or an arcane book, a ley charge pool shared by casters, strain with injury risk, corruption and Wardings cures, forging tiers 1 to 4 with 12 traits and rings and amulets, lore artifacts as items (unidentified until studied in a library, legend growth capped by material tier), strange moods, The One as an item (worn, skill lift and lock, decline, recovery, longing, theft, ring in the wider world), Keepers, master wizards and their order, curses and Rot thralls with faction opinion of casters. Not built: towers, wizards' apprentices and magic limbs, a separate jewelcrafting workshop, cursed history figures and raiders, werebeast and vampire day-night behaviour. Spells all centre on the caster (no targeting). Hunting needs no weapon.
+Status: built (M9). Aptitude, Arcane as the tenth skill slot, four schools and their foundations, 20 spells (5 per school) with cost and risk shown before casting, learning from an idle gifted teacher within 3 tiles or an arcane book, a ley charge pool shared by casters, strain with injury risk, corruption and Wardings cures, forging tiers 1 to 4 with 12 traits and rings and amulets, lore artifacts as items (unidentified until studied in a library, legend growth capped by material tier), strange moods, The One as an item (worn, skill lift and lock, decline, recovery, longing, theft, ring in the wider world), Keepers, master wizards and their order, curses and Rot thralls with faction opinion of casters. Not built: towers, wizards' apprentices and magic limbs, cursed history figures and raiders, werebeast and vampire day-night behaviour. Spells all centre on the caster (no targeting). Hunting needs no weapon.
 
 ## Design rules
 
@@ -78,6 +78,8 @@ A citizen can put on a magic ring or amulet that lies free (`Command::WearMagic`
 | Carrying | nothing: hauling loads are one constant for every hauler, so there is no number to change |
 
 Remaking an item's magic (re-forging by a feat) reaches the wearer at once. The citizen card's Magic tab does it: "Take off" for each item worn, and "Wear" for the six free rings and amulets nearest the citizen, each with its traits underneath; with two rings or an amulet already worn, a note says to take one off first. No job puts magic on by itself yet.
+
+Plain rings and amulets (#218, see 03) are goods for show. They have their own item kinds (`ItemKind::PlainRing`, `PlainAmulet`, `Crown`), names and pictures, take no magic slot, and no forging, spell or charge can use them. In lists the magic ones are always named "magic ring" and "magic amulet".
 
 ### Material tiers
 

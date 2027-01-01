@@ -57,6 +57,10 @@ pub fn value_percent(kind: ItemKind) -> u64 {
     match kind {
         ItemKind::Arrow | ItemKind::Bolt | ItemKind::BallistaBolt => 10,
         ItemKind::Sword | ItemKind::Hammer | ItemKind::Mail => 150,
+        // A quarter for each bar it takes.
+        ItemKind::PlainRing => 25,
+        ItemKind::PlainAmulet => 50,
+        ItemKind::Crown => 75,
         _ => 100,
     }
 }

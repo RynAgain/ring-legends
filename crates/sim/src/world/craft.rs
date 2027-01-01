@@ -513,13 +513,24 @@ const SCRIPTORIUM: &[Recipe] = &[
     Recipe::bulk(material::LEATHER, 1, 60, material::BINDING, 2),
 ];
 /// Saves keep a recipe's place in this list: new ones go last.
-const JEWELER: &[Recipe] = &[Recipe::bulk(
-    material::GEM,
-    1,
-    super::jewels::CUT_TICKS,
-    material::CUT_GEM,
-    1,
-)];
+const JEWELER: &[Recipe] = &[
+    Recipe::bulk(
+        material::GEM,
+        1,
+        super::jewels::CUT_TICKS,
+        material::CUT_GEM,
+        1,
+    ),
+    Recipe::item(material::SILVER, 1, 120, ItemKind::PlainRing),
+    Recipe::item(material::SILVER, 2, 160, ItemKind::PlainAmulet),
+    Recipe::item(material::SILVER, 3, 240, ItemKind::Crown),
+    Recipe::item(material::GOLD, 1, 120, ItemKind::PlainRing),
+    Recipe::item(material::GOLD, 2, 160, ItemKind::PlainAmulet),
+    Recipe::item(material::GOLD, 3, 240, ItemKind::Crown),
+    Recipe::item(material::SYLUVEL, 1, 160, ItemKind::PlainRing),
+    Recipe::item(material::SYLUVEL, 2, 220, ItemKind::PlainAmulet),
+    Recipe::item(material::SYLUVEL, 3, 320, ItemKind::Crown),
+];
 const QUERN: &[Recipe] = &[
     Recipe::bulk(material::SUNROOT, 2, 120, material::FLOUR, 1),
     Recipe::bulk(material::GOLDGRAIN, 2, 120, material::FLOUR, 2),

@@ -156,10 +156,9 @@ pub(crate) fn item_text(world: &World, item: &sim::Item) -> String {
         Some(book) => book_text(world, book),
         None if item.kind == sim::ItemKind::Ring => "The One".to_string(),
         None => format!(
-            "{} {} {}",
+            "{} {}",
             crate::names::quality_name(item.quality),
-            crate::render::made_of(item.material),
-            crate::names::item_name(item.kind)
+            crate::names::made_item(item.material, item.kind)
         ),
     }
 }
@@ -875,10 +874,9 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             Some(book) => book_text(world, book),
             None if i.kind == ItemKind::Ring => "The One".to_string(),
             None => format!(
-                "{} {} {}{}{}",
+                "{} {}{}{}",
                 quality_name(i.quality),
-                render::made_of(i.material),
-                item_name(i.kind),
+                made_item(i.material, i.kind),
                 i.magic
                     .map_or(String::new(), |m| format!(" ({})", m.describe())),
                 match world.statue(id) {

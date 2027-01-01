@@ -288,6 +288,7 @@ impl World {
     pub(super) fn drop_ring(&mut self, cid: CitizenId) {
         self.take_off_ring(cid);
         self.drop_charms(cid);
+        self.drop_jewels(cid);
     }
 
     /// The raiders who slew the wearer may take the ring off the body:

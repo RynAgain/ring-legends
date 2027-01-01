@@ -78,13 +78,17 @@ pub enum ItemKind {
     Coffin,
     /// Lets a stockpile tile hold more; see [`super::stores`].
     Box,
-    /// Shows a person, a beast or a deed. Saves keep a kind's place in this
-    /// list: a new one goes last.
+    /// Shows a person, a beast or a deed.
     Statue,
+    /// Jewellery with no magic in it; see [`super::jewels`]. Saves keep a
+    /// kind's place in this list: a new one goes last.
+    PlainRing,
+    PlainAmulet,
+    Crown,
 }
 
 impl ItemKind {
-    pub const ALL: [ItemKind; 30] = [
+    pub const ALL: [ItemKind; 33] = [
         ItemKind::Chair,
         ItemKind::Table,
         ItemKind::Bed,
@@ -115,6 +119,9 @@ impl ItemKind {
         ItemKind::Coffin,
         ItemKind::Box,
         ItemKind::Statue,
+        ItemKind::PlainRing,
+        ItemKind::PlainAmulet,
+        ItemKind::Crown,
     ];
 
     pub fn name(self) -> &'static str {
@@ -144,17 +151,28 @@ impl ItemKind {
             ItemKind::Clothes => "clothes",
             ItemKind::Ring => "ring",
             ItemKind::MagicRing => "magic ring",
-            ItemKind::Amulet => "amulet",
+            ItemKind::Amulet => "magic amulet",
             ItemKind::Hammer => "war hammer",
             ItemKind::Coffin => "coffin",
             ItemKind::Box => "box",
             ItemKind::Statue => "statue",
+            ItemKind::PlainRing => "plain ring",
+            ItemKind::PlainAmulet => "plain amulet",
+            ItemKind::Crown => "crown",
         }
     }
 
     /// Whether a forge makes it with magic, which takes arcane skill.
     pub fn is_magic(self) -> bool {
         matches!(self, ItemKind::MagicRing | ItemKind::Amulet)
+    }
+
+    /// Whether people wear it for show.
+    pub fn is_jewellery(self) -> bool {
+        matches!(
+            self,
+            ItemKind::PlainRing | ItemKind::PlainAmulet | ItemKind::Crown
+        )
     }
 
     /// Levels the item lifts a worker; 0 for anything that is no step.
@@ -273,6 +291,7 @@ impl World {
             .chain(self.workshops.values().filter_map(|w| w.barrel))
             .chain(self.store_bins.values().copied())
             .chain(self.the_one.item)
+            .chain(self.jewels.worn.values().flatten().copied())
             .collect()
     }
 
@@ -823,6 +842,18 @@ impl World {
                     .is_some_and(|i| i.carrier.is_none() && i.kind.is_magic() && i.magic.is_some());
                 if !magic || used.insert(worn, c.pos).is_some() {
                     return Err(c.pos);
+                }
+            }
+        }
+        for (&cid, pieces) in &self.jewels.worn {
+            let at = self.citizens.get(cid).map_or(Pos::default(), |c| c.pos);
+            for &worn in pieces {
+                let plain = self
+                    .items
+                    .get(worn)
+                    .is_some_and(|i| i.carrier.is_none() && i.kind.is_jewellery());
+                if !self.citizens.contains(cid) || !plain || used.insert(worn, at).is_some() {
+                    return Err(at);
                 }
             }
         }

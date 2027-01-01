@@ -150,6 +150,8 @@ pub enum ThoughtKind {
     FinePlace,
     /// Was in a grand place or a finer one.
     GrandPlace,
+    /// Glad of the jewellery they wear; the number is the lift.
+    Adorned(i8),
 }
 
 impl ThoughtKind {
@@ -187,7 +189,7 @@ impl ThoughtKind {
             ThoughtKind::Wasting => -4,
             ThoughtKind::Warmed => 2,
             ThoughtKind::Warded => 3,
-            ThoughtKind::Cheered(n) => i32::from(n),
+            ThoughtKind::Cheered(n) | ThoughtKind::Adorned(n) => i32::from(n),
             ThoughtKind::Forsaken => -2,
             ThoughtKind::DemandMet => 5,
             ThoughtKind::DemandFailed => -8,
@@ -290,6 +292,7 @@ impl ThoughtKind {
             ThoughtKind::Warmed => "warmed by a spell",
             ThoughtKind::Warded => "felt safe under a warding",
             ThoughtKind::Cheered(_) => "cheered by what they wear",
+            ThoughtKind::Adorned(_) => "glad of the jewellery they wear",
             ThoughtKind::Forsaken => "forsaken by their god",
             ThoughtKind::DemandMet => "pleased the colony met a demand",
             ThoughtKind::DemandFailed => "insulted that a demand went unmet",
@@ -412,6 +415,15 @@ impl Feelings {
             .retain(|t| !matches!(t.kind, ThoughtKind::Cheered(_)));
         if lift > 0 {
             self.think(ThoughtKind::Cheered(lift.min(i8::MAX as u8) as i8), now);
+        }
+    }
+
+    /// Swaps the jewellery thought for the lift what they wear gives now.
+    fn set_adorned(&mut self, lift: i8, now: u64) {
+        self.thoughts
+            .retain(|t| !matches!(t.kind, ThoughtKind::Adorned(_)));
+        if lift > 0 {
+            self.think(ThoughtKind::Adorned(lift), now);
         }
     }
 
@@ -625,9 +637,11 @@ impl World {
             .is_some_and(|p| p.needs_office() && self.office_of(cid).is_none())
             .then_some(ThoughtKind::NoOffice);
         let regard = self.folk_regard_of(cid);
+        let adorned = self.jewel_joy(cid);
         let c = self.citizens.get_mut(cid).expect("live");
         c.feelings.set_folk_regard(regard, now);
         c.feelings.set_cheer(cheer, now);
+        c.feelings.set_adorned(adorned, now);
         for kind in outside.into_iter().chain(forsaken).chain(officeless) {
             c.feelings.think(kind, now);
         }
