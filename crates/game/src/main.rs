@@ -45,6 +45,10 @@ mod undo;
 mod units;
 mod view;
 mod watch;
+#[allow(dead_code)]
+mod water;
+#[cfg(test)]
+mod water_shots;
 mod worlds;
 
 pub(crate) use action::*;
@@ -221,6 +225,7 @@ fn game(app: &mut App) {
         .init_resource::<ui::map::Ping>()
         .init_resource::<IsoArt>()
         .init_resource::<rain::Rain>()
+        .init_resource::<water::Survey>()
         .init_resource::<Canopy>()
         .init_resource::<IsoBox>()
         .add_systems(Update, apply_ui_scale)
@@ -235,7 +240,15 @@ fn game(app: &mut App) {
                 (camera_controls, iso_camera).run_if(fps::in_fort),
                 pointer.run_if(fps::in_fort),
                 step_sim,
-                (draw_map, draw_iso, canopy, rain::pass, rain::draw).chain(),
+                (
+                    water::survey,
+                    draw_map,
+                    draw_iso,
+                    canopy,
+                    rain::pass,
+                    rain::draw,
+                )
+                    .chain(),
                 sync_citizens,
                 sync_animals,
                 (sync_raiders, sync_monsters, sync_bodies),

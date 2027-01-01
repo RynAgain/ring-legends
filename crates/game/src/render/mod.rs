@@ -717,7 +717,7 @@ impl Around {
 /// Shore edges clockwise from north, followed by the four corners
 /// clockwise from northeast. Nearby water at a different height still
 /// reads as open water when a river or coast crosses a slope.
-fn shore_banks(map: &Map, p: Pos) -> u8 {
+pub(crate) fn shore_banks(map: &Map, p: Pos) -> u8 {
     SIDES
         .into_iter()
         .chain([(1, -1), (1, 1), (-1, 1), (-1, -1)])

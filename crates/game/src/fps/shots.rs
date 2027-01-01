@@ -280,14 +280,16 @@ impl Walk {
         }
     }
 
+    pub(crate) fn stand(&mut self, at: Pos, toward: Vec2, pitch: f32) {
+        let mut s = self.session();
+        s.eye = Eye::at(at);
+        let d = toward - Vec2::new(s.eye.x, s.eye.y);
+        s.yaw = (-d.x).atan2(-d.y);
+        s.pitch = pitch;
+    }
+
     pub(crate) fn picture(&mut self, at: Pos, toward: Vec2, pitch: f32, name: &str) {
-        {
-            let mut s = self.session();
-            s.eye = Eye::at(at);
-            let d = toward - Vec2::new(s.eye.x, s.eye.y);
-            s.yaw = (-d.x).atan2(-d.y);
-            s.pitch = pitch;
-        }
+        self.stand(at, toward, pitch);
         // Sprites finish their glides and doors their sliding.
         for _ in 0..40 {
             self.app.update();

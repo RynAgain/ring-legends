@@ -397,7 +397,7 @@ pub(crate) fn pictures() -> std::path::PathBuf {
 }
 
 /// The game itself, with no window on the screen, looking at `at`.
-fn fort(sim: Sim, at: Pos, waits: bool) -> Walk {
+pub(crate) fn fort(sim: Sim, at: Pos, waits: bool) -> Walk {
     let mut walk = Walk::on(sim, waits);
     let target = walk.target.clone();
     let world = walk.app.world_mut();
@@ -416,7 +416,7 @@ fn fort(sim: Sim, at: Pos, waits: bool) -> Walk {
     walk
 }
 
-fn look(walk: &mut Walk, at: Pos, iso: bool, zoom: f32) {
+pub(crate) fn look(walk: &mut Walk, at: Pos, iso: bool, zoom: f32) {
     let world = walk.app.world_mut();
     world.resource_mut::<View>().z = at.z;
     world.resource_mut::<View>().iso = iso;
@@ -472,7 +472,7 @@ fn pictures_of_rain_storm_and_snow() {
 }
 
 /// Middle and slowest-of-20 frame in milliseconds, over some seconds of play.
-fn pace(walk: &mut Walk) -> (f32, f32) {
+pub(crate) fn pace(walk: &mut Walk) -> (f32, f32) {
     let mut times = Vec::new();
     for i in 0..360 {
         let start = std::time::Instant::now();
