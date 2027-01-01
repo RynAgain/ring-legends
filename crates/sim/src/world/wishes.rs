@@ -13,7 +13,7 @@ use crate::book::{Knowledge, Medium};
 use crate::history::Mark;
 use crate::ownbook::{Fact, Foe, OwnForm, Tie, Voice, Word, own_form};
 use crate::{
-    Attribute, DAY_TICKS, DAYS_PER_YEAR, Event, Facet, Gone, Happened, Home, ItemId,
+    Attribute, BookId, DAY_TICKS, DAYS_PER_YEAR, Event, Facet, Gone, Happened, Home, ItemId,
     Labors, LifeStage, PersonId, Pos, Rng, SettlementId, Sex, YEAR_TICKS,
 };
 
@@ -1342,6 +1342,37 @@ impl World {
                 format!("To {given}, Year {}", self.people.year),
             ],
         })
+    }
+
+    /// How much a memoir or a letter moves a reader: 1, 2 for who knew
+    /// the writer, 3 for kin and friends. 0 for other books and their own.
+    pub(super) fn moved_by(&self, cid: CitizenId, book: BookId) -> i8 {
+        let Some(c) = self.citizens.get(cid) else {
+            return 0;
+        };
+        let Some(b) = self.people.lore.books.get(book as usize) else {
+            return 0;
+        };
+        let moving = matches!(own_form(b), Some(OwnForm::Memoir | OwnForm::Letter));
+        let (true, Some(reader)) = (moving, c.person) else {
+            return 0;
+        };
+        let Some(writer) = b.author else {
+            return 1;
+        };
+        if writer == reader {
+            return 0;
+        }
+        let w = self.people.get(writer);
+        let came = self.people.year - ((self.tick - c.joined) / YEAR_TICKS) as i32;
+        let met = w.home == Home::Colony && w.gone.is_none_or(|(year, _)| year > came);
+        if self.tie(reader, writer).is_some() || c.bonds.friends().any(|f| f == writer) {
+            3
+        } else if met {
+            2
+        } else {
+            1
+        }
     }
 }
 

@@ -77,6 +77,8 @@ pub enum Kind {
     Ambush,
     /// A book destroyed or carried off.
     BookLost,
+    /// Somebody finished a book of their own wish.
+    BookWritten,
     /// A craftsman's strange mood, and what came of it.
     Inspired,
     /// An artifact of the lore reached the colony.
@@ -164,7 +166,7 @@ impl FixKind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 44] = [
+    pub const ALL: [Kind; 45] = [
         Kind::RaidSeen,
         Kind::RaidersOnMap,
         Kind::Siege,
@@ -188,6 +190,7 @@ impl Kind {
         Kind::ChildTaken,
         Kind::Ambush,
         Kind::BookLost,
+        Kind::BookWritten,
         Kind::Inspired,
         Kind::ArtifactCame,
         Kind::StrainHigh,
@@ -257,6 +260,7 @@ impl Kind {
             Kind::ChildTaken => "Child taken",
             Kind::Ambush => "Ambush!",
             Kind::BookLost => "Books lost",
+            Kind::BookWritten => "Books written",
             Kind::Inspired => "Artifact inspired",
             Kind::ArtifactCame => "Artifact came",
             Kind::StrainHigh => "Strain high",
@@ -351,10 +355,11 @@ impl Settings {
                 _ => continue,
             };
             let mut bits: Vec<bool> = bits.chars().map(|c| c == '1').collect();
-            // A file from before struck water had its own kind.
-            if bits.len() + 1 == target.len() {
-                let new = Kind::StruckWater as usize;
-                bits.insert(new, target[new]);
+            // A file from before struck water or written books had a kind.
+            for (missing, new) in [(2, Kind::StruckWater), (1, Kind::BookWritten)] {
+                if bits.len() + missing == target.len() {
+                    bits.insert(new as usize, target[new as usize]);
+                }
             }
             if bits.len() == target.len() {
                 target.copy_from_slice(&bits);
@@ -1213,6 +1218,16 @@ fn magic_news(world: &World, e: &Event) -> Option<Said> {
         })
     };
     Some(match *e {
+        Event::OwnBookWritten { citizen, book, at } => (
+            Kind::BookWritten,
+            format!(
+                "{} wrote {}",
+                who(citizen),
+                world.people().lore.books[book as usize].title
+            ),
+            Some(at),
+            Some(Page::Subject(Subject::Book(book))),
+        ),
         Event::InspirationStruck { citizen } => (
             Kind::Inspired,
             format!(
@@ -1423,6 +1438,35 @@ mod tests {
     use sim::{Command, Labors, Map, Rng, material};
 
     const Z: i32 = 10;
+
+    #[test]
+    fn the_news_of_an_own_book_names_writer_and_title_and_opens_it() {
+        let mut w = world(1);
+        let (citizen, c) = w.citizens().iter().next().unwrap();
+        let at = c.pos;
+        let (medium, folk) = (sim::Medium::Codex, sim::Folk::Men);
+        w.write_book(at, "My Life".into(), None, medium, folk, Vec::new());
+        let book = 0;
+        let (kind, text, place, page) =
+            magic_news(&w, &Event::OwnBookWritten { citizen, book, at }).unwrap();
+        assert_eq!(kind, Kind::BookWritten);
+        assert!(text.ends_with(" wrote My Life"), "{text}");
+        assert_eq!(place, Some(at));
+        let date = String::new();
+        let unit = None;
+        let line = crate::log_block(&Entry {
+            date,
+            kind,
+            text,
+            at: place,
+            page,
+            unit,
+        });
+        let crate::ui::page::Block::Line(cells) = line else {
+            panic!("one line");
+        };
+        assert_eq!(cells[1].action, Some(Action::OpenBook(book)));
+    }
 
     fn world(citizens: i32) -> World {
         world_on(Map::layered(1, 1, 1, Z, &mut Rng::new(1)), citizens)
@@ -2070,14 +2114,14 @@ mod tests {
         s.toggle_shown(Kind::Idle);
         s.save(&dir).unwrap();
         assert_eq!(Settings::load(&dir), s);
-        let mut old = s.to_text().replace("pause ", "").replace("shown ", "");
-        let new = Kind::StruckWater as usize;
-        old = old
-            .lines()
-            .zip(["pause", "shown"])
-            .map(|(bits, name)| format!("{name} {}{}\n", &bits[..new], &bits[new + 1..]))
-            .collect();
-        assert_eq!(Settings::from_text(&old), s, "a file one kind short");
+        let mut old = s.to_text();
+        for (short, new) in [(1, Kind::BookWritten), (2, Kind::StruckWater)] {
+            let at = new as usize + "pause ".len();
+            old = (old.lines())
+                .map(|l| format!("{}{}\n", &l[..at], &l[at + 1..]))
+                .collect();
+            assert_eq!(Settings::from_text(&old), s, "a file {short} kinds short");
+        }
         assert_eq!(
             Settings::from_text("pause 10\nnonsense"),
             Settings::default()
@@ -2086,13 +2130,13 @@ mod tests {
     }
 
     #[test]
-    fn there_are_forty_four_kinds_each_with_its_own_ascii_label_and_the_quiet_ones_never_pause() {
-        assert_eq!(Kind::ALL.len(), 44);
+    fn there_are_forty_five_kinds_each_with_its_own_ascii_label_and_the_quiet_ones_never_pause() {
+        assert_eq!(Kind::ALL.len(), 45);
         let mut labels: Vec<_> = Kind::ALL.iter().map(|k| k.label()).collect();
         assert!(labels.iter().all(|l| l.is_ascii() && !l.is_empty()));
         labels.sort_unstable();
         labels.dedup();
-        assert_eq!(labels.len(), 44, "labels are distinct");
+        assert_eq!(labels.len(), 45, "labels are distinct");
         for (i, kind) in Kind::ALL.into_iter().enumerate() {
             assert_eq!(kind as usize, i, "ALL is in declaration order");
         }

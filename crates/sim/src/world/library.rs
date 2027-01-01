@@ -405,6 +405,11 @@ impl World {
         self.learn_from_guild_book(cid, reading.book);
         if first {
             self.learn_by_librarian(cid, reading.book);
+            let moved = self.moved_by(cid, reading.book);
+            if moved > 0 {
+                let c = self.citizens.get_mut(cid).expect("live");
+                c.feelings.think(ThoughtKind::Moved(moved), now);
+            }
         }
     }
 

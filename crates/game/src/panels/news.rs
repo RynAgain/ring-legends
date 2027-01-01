@@ -356,11 +356,12 @@ fn filter_row(settings: &alerts::Settings, kind: alerts::Kind) -> Row {
 }
 
 /// A log line, newest first: where it happened, and the page it names.
-fn log_block(e: &alerts::Entry) -> Block {
+pub(crate) fn log_block(e: &alerts::Entry) -> Block {
     let mut cells = vec![Cell::new(e.go(), format!("{}: {}", e.date, e.text))];
     cells.extend(e.page.map(|page| {
         let open = match page {
             alerts::Page::Citizen(id) => Action::SelectCitizen(id),
+            alerts::Page::Subject(sim::Subject::Book(id)) => Action::OpenBook(id),
             alerts::Page::Subject(who) => Action::OpenSubject(who),
         };
         widgets::button("Open", open)

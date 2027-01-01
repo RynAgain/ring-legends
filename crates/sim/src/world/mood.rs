@@ -158,6 +158,9 @@ pub enum ThoughtKind {
     NewThing,
     /// Something of their own was stolen, or its chest burnt or smashed.
     LostThing,
+    /// Read somebody's memoir or letter, and how much it moved them: more
+    /// for who knew the writer.
+    Moved(i8),
 }
 
 impl ThoughtKind {
@@ -188,6 +191,7 @@ impl ThoughtKind {
             ThoughtKind::OwnThings => 1,
             ThoughtKind::NewThing => 2,
             ThoughtKind::LostThing => -3,
+            ThoughtKind::Moved(n) => i32::from(n),
             ThoughtKind::FinePlace => FINE_PLACE_MOOD,
             ThoughtKind::GrandPlace => GRAND_PLACE_MOOD,
             ThoughtKind::NoOffice => -2,
@@ -250,7 +254,7 @@ impl ThoughtKind {
                 10 * DAY_TICKS
             }
             ThoughtKind::OwnThings | ThoughtKind::NewThing => 2 * DAY_TICKS,
-            ThoughtKind::LostThing => 4 * DAY_TICKS,
+            ThoughtKind::LostThing | ThoughtKind::Moved(_) => 4 * DAY_TICKS,
             ThoughtKind::DemandMet => 4 * DAY_TICKS,
             ThoughtKind::DemandFailed => 6 * DAY_TICKS,
             ThoughtKind::Inspired => 8 * DAY_TICKS,
@@ -296,6 +300,7 @@ impl ThoughtKind {
             ThoughtKind::OwnThings => "glad of their own things",
             ThoughtKind::NewThing => "pleased with something new of their own",
             ThoughtKind::LostThing => "upset about their own things",
+            ThoughtKind::Moved(_) => "moved by what somebody wrote of their life",
             ThoughtKind::NoOffice => "has no office for the post",
             ThoughtKind::SoakedInRain => "soaked by the rain",
             ThoughtKind::Cold => "cold in the snow",

@@ -443,6 +443,50 @@ fn saves_from_before_load_with_nobody_wishing() {
 }
 
 #[test]
+fn a_memoir_or_letter_moves_who_knew_the_writer_more() {
+    let (mut w, all) = fort(4);
+    w.tick = 3 * YEAR_TICKS;
+    w.people.year += 3;
+    assert!(w.start_wish(all[0]));
+    let item = finish(&mut w, all[0]);
+    let id = w.items.get(item).unwrap().book.unwrap();
+    let Knowledge::Own(Fact::Opens { form, .. }) =
+        &mut w.people.lore.books[id as usize].contents[0]
+    else {
+        panic!("it opens");
+    };
+    *form = OwnForm::Memoir;
+    let writer = person(&w, all[0]);
+    assert_eq!(w.moved_by(all[0], id), 0, "not by their own");
+    assert_eq!(w.moved_by(all[1], id), 2);
+    w.kill(all[0], crate::Death::Slain);
+    assert_eq!(w.moved_by(all[1], id), 2, "they knew them");
+    w.citizens.get_mut(all[2]).unwrap().joined = w.tick;
+    w.people.year += 2;
+    assert_eq!(w.moved_by(all[2], id), 1, "a stranger");
+    w.wishes
+        .lost
+        .insert(person(&w, all[3]), vec![(writer, Tie::Partner)]);
+    assert_eq!(w.moved_by(all[3], id), 3);
+    let at = w.citizens.get(all[1]).unwrap().pos;
+    for _ in 0..2 {
+        let c = w.citizens.get_mut(all[1]).unwrap();
+        c.reading = Some(crate::Reading {
+            at,
+            book: id,
+            left: 1,
+        });
+        w.work_reading(all[1]);
+    }
+    let felt = &w.citizens.get(all[1]).unwrap().feelings.thoughts;
+    let felt = felt
+        .iter()
+        .filter(|t| t.kind == ThoughtKind::Moved(2))
+        .count();
+    assert_eq!(felt, 1);
+}
+
+#[test]
 fn a_master_writes_of_their_craft_and_it_teaches() {
     let (mut w, all) = fort(2);
     let slot = crate::skills::labor_index(Labors::CRAFTING);
