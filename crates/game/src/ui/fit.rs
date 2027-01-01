@@ -31,7 +31,7 @@ pub(crate) fn line_size(look: Look, first: bool) -> Size {
 }
 
 fn icon_room(cell: &Cell) -> f32 {
-    cell.icon.map_or(0.0, |i| i.size() as f32 + ICON_GAP)
+    cell.icon.map_or(0.0, |i| i.size().0 as f32 + ICON_GAP)
 }
 
 /// Pixels of padding either side of a cell's words.

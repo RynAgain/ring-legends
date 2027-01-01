@@ -22,6 +22,7 @@ mod overlay;
 mod pages;
 mod panels;
 mod people_art;
+mod peoplelore;
 mod perf;
 mod planner;
 mod rain;
@@ -842,7 +843,7 @@ mod tests {
         world_sim_seeded(5)
     }
 
-    fn world_sim_seeded(seed: u64) -> Sim {
+    pub(crate) fn world_sim_seeded(seed: u64) -> Sim {
         let atlas = sim::Atlas::generate(seed, 65);
         let site = site::start(&atlas);
         let plan = founding::Plan::standard(&atlas.people, 3);
@@ -3290,7 +3291,7 @@ mod tests {
             undo: undo::Undo::default(),
             site_page: None,
             engine_pick: None,
-            card_tab: ui::inspector::CardTab::Status,
+            card_tab: ui::inspector::CardTab::default(),
             shop_tab: ui::inspector::ShopTab::Orders,
             linking: None,
             write_medium: sim::Medium::Scroll,
@@ -5050,7 +5051,7 @@ mod tests {
     }
 
     #[test]
-    fn the_citizen_inspector_has_five_tabs_with_their_content() {
+    fn the_citizen_inspector_has_six_tabs_with_their_content() {
         let sim = new_sim(1, AREA);
         let mut view = test_view();
         let id = sim.world.citizens().iter().next().unwrap().0;
@@ -5058,8 +5059,12 @@ mod tests {
         let rows = |view: &View| ui::inspector::page(&sim, view).unwrap().flatten();
         let status = rows(&view);
         assert!(status[0].iter().any(|c| c.0 == Some(Action::CloseCard)));
-        let strip: Vec<_> = status[1].iter().map(|c| c.1.as_str()).collect();
-        assert_eq!(strip, ["Status", "Needs", "Work", "Mind", "Magic"]);
+        let strip = status
+            .iter()
+            .find(|r| matches!(r[0].0, Some(Action::CardTab(_))))
+            .expect("a strip");
+        let strip: Vec<_> = strip.iter().map(|c| c.1.as_str()).collect();
+        assert_eq!(strip, ["Who", "Needs", "Work", "Kin", "Gear", "Life"]);
         view.card_tab = ui::inspector::CardTab::Needs;
         assert!(has(&rows(&view), "Food") || has(&rows(&view), "Hunger"));
         view.card_tab = ui::inspector::CardTab::Work;
@@ -5069,7 +5074,7 @@ mod tests {
                 .flatten()
                 .any(|c| matches!(c.0, Some(Action::WorkCell(..))))
         );
-        view.card_tab = ui::inspector::CardTab::Magic;
+        view.card_tab = ui::inspector::CardTab::Gear;
         assert!(!rows(&view).is_empty());
         view.selected = None;
         assert!(ui::inspector::page(&sim, &view).is_none());
@@ -5937,6 +5942,7 @@ mod tests {
         let card = hud::card(&sim, &view).expect("a card");
         assert!(!card.name.is_empty());
         assert!(card.debug.is_empty(), "debug is off");
+        view.card_tab = ui::inspector::CardTab::Gear;
         let page = ui::inspector::page(&sim, &view).expect("a page");
         assert!(format!("{page:?}").contains(&card.clothes));
         view.act(Action::ToggleDebug);
@@ -6846,13 +6852,13 @@ mod tests {
     }
 
     #[test]
-    fn the_magic_tab_wears_and_takes_off_rings_and_amulets_up_to_the_limit() {
+    fn the_gear_tab_wears_and_takes_off_rings_and_amulets_up_to_the_limit() {
         let mut sim = world_sim();
         let id = sim.world.citizens().iter().next().map(|(i, _)| i).unwrap();
         let at = sim.world.citizens().get(id).unwrap().pos;
         let mut view = test_view();
         view.selected = Some(id);
-        view.card_tab = ui::inspector::CardTab::Magic;
+        view.card_tab = ui::inspector::CardTab::Gear;
         let magic = sim::Magic::from_tiers([3, 3, 3], 1);
         let rings: Vec<_> = (0..3)
             .map(|_| {

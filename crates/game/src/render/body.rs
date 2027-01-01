@@ -3,6 +3,7 @@
 //! where the limbs are, so one table of poses serves every folk.
 
 mod hair;
+pub(crate) mod portrait;
 #[cfg(test)]
 mod tests;
 mod worn;
@@ -10,7 +11,7 @@ mod worn;
 use super::pixel::SPRITE;
 use super::{CitizenLook, Facing, Folk, LifeStage, Outfit, Rgb};
 use hair::Skull;
-use sim::{BodyPart, Dye, Face, FaceMark, Hair, Sex};
+use sim::{BodyPart, Dye, Face, FaceMark, Hair, HairStyle, Sex};
 
 const S: i32 = SPRITE as i32;
 const CLEAR: [u8; 4] = [0; 4];
@@ -153,6 +154,23 @@ impl Part {
         for y in y0..=y1 {
             for x in x0..=x1 {
                 f.set(x, y, was.get(x, y));
+            }
+        }
+        self.paint(f);
+    }
+
+    /// Stamped with its own line in the open air, and only a shade of what
+    /// lies under it on the head: an ear leaves no scribble on a cheek.
+    fn rest(&self, f: &mut Frame, outline: Rgb) {
+        let was = f.clone();
+        self.stamp(f, outline);
+        for &(x, y, _) in &self.0 {
+            for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                let (x, y) = (x + dx, y + dy);
+                let under = was.get(x, y);
+                if under[3] != 0 && under != rgba(outline) {
+                    f.set(x, y, rgba(dim([under[0], under[1], under[2]], 0.74)));
+                }
             }
         }
         self.paint(f);
@@ -1007,6 +1025,12 @@ impl Person {
 
         let mut face = Part::default();
         let inset = if b.hw >= 11 { 3 } else { 2 };
+        // Dark hair over an eye would read as no eye at all.
+        if self.capped() {
+            for x in [x0 + inset, x1 - inset] {
+                face.rect(x - 1, x + 1, (top + 4).max(ey - 1), ey + 1, c.skin);
+            }
+        }
         for x in [x0 + inset, x1 - inset] {
             if s.shut {
                 face.rect(x, x + 1, ey + 1, ey + 1, EYE);
@@ -1169,6 +1193,15 @@ impl Person {
                 from.0 + (a.cos() * len).round() as i32,
                 from.1 + (a.sin() * len).round() as i32,
             )
+        };
+        // Short or broad people hold the wide head of a war hammer nearer,
+        // so that none of it is cut off at the edge.
+        let hand = if held.tool == Tool::WarHammer {
+            let tip = at(hand, angle, held.len);
+            let near = |v: i32| v.clamp(5, S - 6);
+            (hand.0 + near(tip.0) - tip.0, hand.1 + near(tip.1) - tip.1)
+        } else {
+            hand
         };
         let across = at((0, 0), angle + 90.0 * way as f32, 1.0);
         let elbow = (
@@ -1553,7 +1586,7 @@ impl Person {
             Folk::Goblin => {
                 h.rect(x1 + 1, x1 + 2, ey + 1, ey + 1, c.skin);
             }
-            Folk::Dwarf => h.rect(x1 + 1, x1 + 2, ey, ey + 2, c.skin),
+            Folk::Dwarf => h.rect(x1 + 1, x1 + 1, ey, ey + 2, c.skin),
             Folk::Orc => h.rect(x1 - 2, x1 + 1, bottom - 2, bottom, c.skin),
             Folk::BoarWildblood => h.rect(x1 + 1, x1 + 3, ey + 1, ey + 3, PINK),
             Folk::HareWildblood => h.rect(x1 + 1, x1 + 1, ey + 1, ey + 2, c.skin),
@@ -1562,7 +1595,7 @@ impl Person {
         }
         h.stamp(f, OUTLINE);
 
-        self.hair_side(f, k);
+        self.hair_side(f, k, ey);
         if folk == Folk::Orc {
             let mut brow = Part::default();
             brow.rect(x1 - 4, x1, ey - 1, ey - 1, c.skin_dark);
@@ -1597,28 +1630,43 @@ impl Person {
             t.stamp(f, OUTLINE);
         }
 
+        // A long ear stands out of a bunch of hair, not under it.
+        let over = matches!(folk, Folk::Elf | Folk::HalfElf) && self.style() == HairStyle::Bunches;
+        if over {
+            self.hair_side_over(f, k, ey);
+        }
         // The near ear, over the hair and well back from the eye.
         let ex = x0 + w / 3;
         let mut ear = Part::default();
         match folk {
             Folk::Elf | Folk::HalfElf => {
-                // Thin past the root, so it reads as an ear and not a wing.
-                let len = match folk {
-                    _ if self.look.looks.ears_lost > 0 => 1,
-                    Folk::Elf => 6,
-                    _ => 4,
+                // A leaf from the jaw's corner up and back to its point.
+                const LEAF: [(i32, i32); 7] = [
+                    (0, 1),
+                    (-1, 1),
+                    (-2, 1),
+                    (-2, 0),
+                    (-3, -1),
+                    (-4, -2),
+                    (-4, -3),
+                ];
+                let rows = match folk {
+                    _ if self.look.looks.ears_lost > 0 => 2,
+                    Folk::Elf => LEAF.len(),
+                    _ => 5,
                 };
-                for k in 0..=len {
-                    let y = ey + 1 - k * 4 / 5;
-                    ear.put(ex - k, y, c.skin);
-                    if k < 2 {
-                        ear.put(ex - k, y - 1, c.skin);
-                        ear.put(ex - k + 1, y, c.skin);
+                let ex = x0 + 2;
+                for (k, &(a, z)) in LEAF[..rows].iter().enumerate() {
+                    let y = ey + 2 - k as i32;
+                    ear.rect(ex + a, ex + z, y, y, c.skin);
+                    if (2..5).contains(&k) && rows > 2 {
+                        ear.put(ex + a + 1, y, c.skin_dark);
                     }
                 }
-                ear.stamp(f, c.skin_dark);
+                ear.rest(f, OUTLINE);
             }
             Folk::Goblin => {
+                let ex = x0 + 2;
                 for k in 0..=6 {
                     let tip = ey - 1 - k * 2 / 3;
                     for y in tip..=tip + (6 - k + 1) / 3 {
@@ -1626,7 +1674,7 @@ impl Person {
                         ear.put(ex - k, y, if inner { PINK } else { c.skin });
                     }
                 }
-                ear.stamp(f, OUTLINE);
+                ear.rest(f, OUTLINE);
             }
             Folk::BoarWildblood => {
                 for (dx, dy) in [(0, 0), (1, 0), (0, -1), (1, -1), (0, -2), (-1, -2)] {
@@ -1649,7 +1697,9 @@ impl Person {
         if self.marked(FaceMark::Birthmark) {
             self.birthmark(f, x1 - 3, ey + 2);
         }
-        self.hair_side_over(f, k, ey);
+        if !over {
+            self.hair_side_over(f, k, ey);
+        }
         self.head_wound(f, Facing::Side, k, ey);
         self.helmet(f, Facing::Side, k);
     }

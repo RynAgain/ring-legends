@@ -1393,6 +1393,78 @@ fn the_orders_button_opens_the_list() {
     assert_eq!(listed(&mut app), 0);
 }
 
+/// The button of the citizen's own page that does `action`, if it is open.
+fn own(app: &mut App, action: Action) -> Option<Entity> {
+    let mut buttons = app.world_mut().query::<(Entity, &UiButton)>();
+    let found: Vec<Entity> = buttons
+        .iter(app.world())
+        .filter(|(_, b)| b.0 == action)
+        .map(|(e, _)| e)
+        .collect();
+    let mut lists = app
+        .world_mut()
+        .query_filtered::<Entity, With<super::page::OwnLines>>();
+    let list = lists.single(app.world()).ok()?;
+    let up = |mut e: Entity| {
+        while let Some(parent) = app.world().get::<ChildOf>(e) {
+            e = parent.parent();
+            if e == list {
+                return true;
+            }
+        }
+        false
+    };
+    found.into_iter().find(|&e| up(e))
+}
+
+#[test]
+fn your_own_page_opens_over_the_view_and_its_clicks_stay_on_it() {
+    use crate::ui::inspector::CardTab;
+    let (mut app, _) = with_a_pick();
+    let close = Action::CloseCard;
+    assert_eq!(own(&mut app, close), None);
+    tap(&mut app, KeyCode::KeyC);
+    app.update();
+    assert!(own(&mut app, close).is_some());
+    assert!(!app.world().resource::<Session>().looking());
+
+    // A click on a tab turns the page and does no work in the world.
+    let tab = own(&mut app, Action::CardTab(CardTab::Gear)).expect("a tab");
+    app.world_mut().entity_mut(tab).insert(Hovered(true));
+    let mut frame = app
+        .world_mut()
+        .query_filtered::<Entity, With<super::page::OwnPage>>();
+    let held = frame.single(app.world()).expect("open");
+    app.world_mut().entity_mut(held).insert(Hovered(true));
+    click(&mut app, MouseButton::Left);
+    assert_eq!(app.world().resource::<View>().card_tab, CardTab::Gear);
+    assert!(own(&mut app, close).is_some(), "the click shut the page");
+    assert!(at_work(&app).is_none());
+
+    let shut = own(&mut app, close).expect("a way out");
+    app.world_mut().entity_mut(shut).insert(Hovered(true));
+    click(&mut app, MouseButton::Left);
+    app.update();
+    assert_eq!(own(&mut app, close), None);
+    assert!(inside(&app));
+    assert!(app.world().resource::<Session>().looking());
+
+    // The button on the bar opens it too, and the key shuts it.
+    let mut buttons = app.world_mut().query::<(Entity, &UiButton)>();
+    let mut found = buttons.iter(app.world());
+    let button = found.find(|(_, b)| b.0 == Action::PlayPage);
+    let button = button.expect("on the bar").0;
+    app.world_mut().resource_mut::<Session>().free = true;
+    app.world_mut().entity_mut(button).insert(Hovered(true));
+    click(&mut app, MouseButton::Left);
+    app.update();
+    assert!(own(&mut app, close).is_some());
+    app.world_mut().entity_mut(button).insert(Hovered(false));
+    tap(&mut app, KeyCode::KeyC);
+    app.update();
+    assert_eq!(own(&mut app, close), None);
+}
+
 #[test]
 fn the_list_on_a_floor_gives_orders_for_it() {
     use crate::tools::Tool;

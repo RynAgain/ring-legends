@@ -121,6 +121,10 @@ impl HairStyle {
 
     /// The words for hair of `colour`, as "red hair in one thick braid".
     pub fn words(self, colour: &str) -> String {
+        let a = match colour.as_bytes() {
+            [b'a' | b'e' | b'i' | b'o' | b'u', ..] => "an",
+            _ => "a",
+        };
         match self {
             HairStyle::Bald => "a bald head".to_string(),
             HairStyle::Cropped => format!("{colour} hair cropped close"),
@@ -131,8 +135,8 @@ impl HairStyle {
             HairStyle::Bun => format!("{colour} hair pinned up in a bun"),
             HairStyle::Braid => format!("{colour} hair in one thick braid"),
             HairStyle::TwoBraids => format!("{colour} hair in two braids"),
-            HairStyle::Topknot => format!("a shaved head with a {colour} topknot"),
-            HairStyle::Crest => format!("a shaved head with a {colour} crest"),
+            HairStyle::Topknot => format!("a shaved head with {a} {colour} topknot"),
+            HairStyle::Crest => format!("a shaved head with {a} {colour} crest"),
             HairStyle::Tuft => format!("a single tuft of {colour} hair"),
             HairStyle::Bunches => format!("{colour} hair in two bunches"),
         }

@@ -6,6 +6,7 @@ use super::hands::{Held, hands};
 use super::hud::{self, hud};
 use super::mesh::{self, Layer, Quads};
 use super::orders;
+use super::page;
 use super::scene::{self, Chunk, Grid, LEVEL};
 use super::slots;
 use super::sway::{self, Swaying};
@@ -75,6 +76,7 @@ pub(crate) fn plugin(app: &mut App) {
             enter_or_leave,
             slots::choose,
             orders::orders,
+            page::page,
             hands,
             controls,
             refresh,
@@ -134,6 +136,8 @@ pub(super) struct Session {
     pub(super) held: Option<Held>,
     /// The list of orders, asked for with its button.
     pub(super) asked: bool,
+    /// The citizen's own page, asked for with its button.
+    pub(super) paged: bool,
     /// This frame's click was for the orders, and is for nothing else.
     pub(super) spent: bool,
     pub(super) tab: Category,
@@ -433,6 +437,7 @@ fn start(commands: &mut Commands, sim: &Sim, who: CitizenId, stores: &mut Stores
             (Action::FirstPerson, "Back to fort (Esc)"),
             (Action::PlayAuto, "Auto (R)"),
             (Action::PlayOrders, "Orders (B)"),
+            (Action::PlayPage, "You (C)"),
             (Action::TogglePause, "Pause (Space)"),
             (Action::Speed(0), "1"),
             (Action::Speed(1), "2"),
@@ -458,6 +463,7 @@ fn start(commands: &mut Commands, sim: &Sim, who: CitizenId, stores: &mut Stores
         menu: None,
         held: None,
         asked: false,
+        paged: false,
         spent: false,
         tab: Category::Dig,
         aimed: None,
@@ -551,6 +557,8 @@ fn controls(
         session.set_auto(&mut sim, auto);
     } else if clicked == Some(Action::PlayOrders) {
         session.asked = true;
+    } else if clicked == Some(Action::PlayPage) {
+        session.paged = true;
     } else if let Some(action) = clicked {
         dispatch(&mut view, &mut sim, action);
     }

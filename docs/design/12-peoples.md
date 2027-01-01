@@ -147,6 +147,8 @@ Each person has a front, a back and a side drawing; the side one is mirrored for
 
 Worn helms, mail, greaves and shields are drawn in their material's colour, and the worst wound of each body part shows as blood, a burn, a bruise or a bandage. A feature too small for 32 pixels (nose, eye colour, freckles, mole, gap tooth) is left to the large drawing of the person's page; `CitizenLook::seen` drops it, so that people drawn alike share a strip.
 
+The large drawing (`render/body/portrait.rs`) and the words of the page (`peoplelore.rs`) both start from the same `CitizenLook`. Every feature the words name changes the drawing, and a test walks every value of every feature for all folk to hold that (see 06, Citizen page).
+
 ## Playing a people
 
 The embark picker (M4) offers any people with a civ in the generated world. Migrants come mostly from the player's own people, with others according to which civs are at peace with them. A colony can hold several peoples; moods track how each feels about the others, from history, not from a fixed table.

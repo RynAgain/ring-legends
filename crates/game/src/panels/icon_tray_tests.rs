@@ -19,7 +19,7 @@ fn every_labor_and_need_has_a_picture_of_its_own() {
     icons.extend(Need::ALL.map(Icon::Need));
     let mut seen = Vec::new();
     for icon in icons {
-        assert_eq!(icon.size(), 16);
+        assert_eq!(icon.size(), (16, 16));
         assert!(icon.rgba().chunks(4).filter(|p| p[3] > 0).count() > 20);
         assert!(!seen.contains(&hash(icon)), "{icon:?} repeats a picture");
         seen.push(hash(icon));
@@ -29,7 +29,7 @@ fn every_labor_and_need_has_a_picture_of_its_own() {
 #[test]
 fn a_good_draws_in_its_own_colour_at_twelve_pixels() {
     let wood = Icon::Goods(material::WOOD);
-    assert_eq!(wood.size(), 12);
+    assert_eq!(wood.size(), (12, 12));
     assert_ne!(hash(wood), hash(Icon::Goods(material::PLANKS)));
     assert_ne!(hash(wood), hash(Icon::Goods(material::GOLD)));
     assert_ne!(

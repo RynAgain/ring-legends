@@ -5,30 +5,34 @@ use crate::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum CardTab {
+    /// The person in words.
     #[default]
-    Status,
+    Who,
     Needs,
     Work,
-    Mind,
-    Magic,
+    Kin,
+    Gear,
+    Life,
 }
 
 impl CardTab {
-    pub(crate) const ALL: [CardTab; 5] = [
-        CardTab::Status,
+    pub(crate) const ALL: [CardTab; 6] = [
+        CardTab::Who,
         CardTab::Needs,
         CardTab::Work,
-        CardTab::Mind,
-        CardTab::Magic,
+        CardTab::Kin,
+        CardTab::Gear,
+        CardTab::Life,
     ];
 
     pub(crate) fn name(self) -> &'static str {
         match self {
-            CardTab::Status => "Status",
+            CardTab::Who => "Who",
             CardTab::Needs => "Needs",
             CardTab::Work => "Work",
-            CardTab::Mind => "Mind",
-            CardTab::Magic => "Magic",
+            CardTab::Kin => "Kin",
+            CardTab::Gear => "Gear",
+            CardTab::Life => "Life",
         }
     }
 }
@@ -55,6 +59,9 @@ impl ShopTab {
 
 /// Letters a line of words holds before the frame is full.
 const LINE_FIT: usize = 38;
+/// Letters and lines there is room for beside the drawing of a person.
+const BESIDE_FIT: usize = 16;
+const BESIDE_LINES: usize = 6;
 const NAME_TINT: Color = Color::srgb(1.0, 0.9, 0.55);
 
 /// A tab strip whose tabs are only as wide as their names.
@@ -118,62 +125,94 @@ fn notes(blocks: &mut Vec<Block>, text: &str, tone: Tone) {
     blocks.push(Block::Note(text.to_string(), tone));
 }
 
-/// The citizen's page: name and close, the tabs, then the open tab.
+/// The citizen's page: name and close, a drawing of them and how they are
+/// now, the tabs, then the open tab.
 pub(crate) fn citizen_page(sim: &Sim, view: &View) -> Option<Page> {
     let card = hud::card(sim, view)?;
+    let id = view.selected?;
+    let citizen = sim.world.citizens().get(id)?;
     let mut name = Cell::text(card.name.clone());
     name.tint = Some(NAME_TINT);
-    let mut head = vec![
-        name,
-        Cell::new(Some(Action::ToggleFollow), "Follow"),
-        Cell::new(Some(Action::CloseCard), "<"),
-    ];
-    if view.selected.is_some_and(|id| sim.world.may_play(id)) {
-        head.insert(1, Cell::new(Some(Action::FirstPerson), "First person"));
+    let mut head = vec![name];
+    // Lived as, they are neither followed nor entered.
+    if view.first_person.is_none() {
+        if sim.world.may_play(id) {
+            head.push(Cell::new(Some(Action::FirstPerson), "First person"));
+        }
+        head.push(Cell::new(Some(Action::ToggleFollow), "Follow"));
     }
+    head.push(Cell::new(Some(Action::CloseCard), "<"));
+    let look = crate::systems::citizen_look_now(&sim.world, id, citizen);
+    let told = peoplelore::told(sim, id, citizen, &look);
+    // Beside the drawing when it all goes there, so the tabs come sooner.
+    let beside = wrap(&format!("{}\n{}", card.who, card.state), BESIDE_FIT);
+    let below = beside.len() > BESIDE_LINES;
+    let drawing = Cell::text(if below {
+        String::new()
+    } else {
+        beside.join(" \n")
+    });
     let mut blocks = vec![
         Block::Line(head),
-        tabs(&CardTab::ALL.map(|t| (t.name(), Action::CardTab(t), view.card_tab == t))),
+        Block::Line(vec![drawing.icon(crate::render::icons::Icon::person(look))]),
     ];
+    if below {
+        notes_of(&mut blocks, &card.who, Tone::Normal);
+        notes_of(&mut blocks, &card.state, Tone::Normal);
+    }
+    for (text, tone) in [
+        (&card.record, Tone::Warn),
+        (&card.injuries, Tone::Bad),
+        (&card.debug, Tone::Dim),
+    ] {
+        notes_of(&mut blocks, text, tone);
+    }
+    blocks.push(tabs(
+        &CardTab::ALL.map(|t| (t.name(), Action::CardTab(t), view.card_tab == t)),
+    ));
     match view.card_tab {
-        CardTab::Status => status_tab(&mut blocks, &card),
+        CardTab::Who => who_tab(&mut blocks, &told),
         CardTab::Needs => needs_tab(&mut blocks, &card),
         CardTab::Work => work_tab(&mut blocks, sim, view, &card),
-        CardTab::Mind => mind_tab(&mut blocks, &card),
-        CardTab::Magic => magic_tab(&mut blocks, sim, view, &card),
+        CardTab::Kin => kin_tab(&mut blocks, &card, &told),
+        CardTab::Gear => gear_tab(&mut blocks, sim, id, &card),
+        CardTab::Life => life_tab(&mut blocks, &told),
     }
     Some(Page {
         blocks: fitted(blocks),
     })
 }
 
-fn status_tab(blocks: &mut Vec<Block>, card: &hud::Card) {
-    for (text, tone) in [
-        (&card.who, Tone::Normal),
-        (&card.state, Tone::Normal),
-        (&card.record, Tone::Warn),
-        (&card.injuries, Tone::Bad),
-        (&card.kin, Tone::Normal),
-        (&card.bonds, Tone::Normal),
-    ] {
-        notes_of(blocks, text, tone);
+fn who_tab(blocks: &mut Vec<Block>, told: &peoplelore::Told) {
+    for (i, text) in told.about.iter().enumerate() {
+        if i > 0 {
+            notes(blocks, "", Tone::Normal);
+        }
+        notes(blocks, text, Tone::Normal);
     }
-    let bedless = card.bedroom.ends_with("none");
-    notes_of(
-        blocks,
-        &card.bedroom,
-        if bedless { Tone::Warn } else { Tone::Normal },
-    );
-    notes_of(
-        blocks,
-        &card.clothes,
-        if card.tattered {
-            Tone::Warn
-        } else {
-            Tone::Normal
-        },
-    );
-    notes_of(blocks, &card.debug, Tone::Dim);
+}
+
+fn kin_tab(blocks: &mut Vec<Block>, card: &hud::Card, told: &peoplelore::Told) {
+    notes_of(blocks, &card.kin, Tone::Normal);
+    for (title, names) in ["Children", "Children gone"].iter().zip(&told.children) {
+        if !names.is_empty() {
+            notes(
+                blocks,
+                &format!("{title}: {}", names.join(", ")),
+                Tone::Normal,
+            );
+        }
+    }
+    notes_of(blocks, &card.bonds, Tone::Normal);
+}
+
+fn life_tab(blocks: &mut Vec<Block>, told: &peoplelore::Told) {
+    for step in &told.life {
+        notes(blocks, step, Tone::Normal);
+    }
+    if told.life.is_empty() {
+        blocks.push(Block::Empty("Nothing is known".into()));
+    }
 }
 
 fn notes_of(blocks: &mut Vec<Block>, text: &str, tone: Tone) {
@@ -197,6 +236,9 @@ fn needs_tab(blocks: &mut Vec<Block>, card: &hud::Card) {
     }
     notes_of(blocks, &card.mood, Tone::Normal);
     notes_of(blocks, &card.thoughts, Tone::Normal);
+    notes_of(blocks, &card.nature, Tone::Normal);
+    notes_of(blocks, &card.faith, Tone::Normal);
+    notes_of(blocks, &card.show, Tone::Normal);
 }
 
 /// The bar colour band for how much of a need is left: green, amber,
@@ -245,12 +287,6 @@ fn work_tab(blocks: &mut Vec<Block>, sim: &Sim, view: &View, card: &hud::Card) {
     }
 }
 
-fn mind_tab(blocks: &mut Vec<Block>, card: &hud::Card) {
-    notes_of(blocks, &card.nature, Tone::Normal);
-    notes_of(blocks, &card.faith, Tone::Normal);
-    notes_of(blocks, &card.show, Tone::Normal);
-}
-
 /// The ring button's words, or none when the ring is out of reach.
 pub(crate) fn ring_label(world: &World, id: CitizenId) -> Option<String> {
     if world.ring_grips(id) {
@@ -264,16 +300,49 @@ pub(crate) fn ring_label(world: &World, id: CitizenId) -> Option<String> {
     }
 }
 
-fn magic_tab(blocks: &mut Vec<Block>, sim: &Sim, view: &View, card: &hud::Card) {
+fn gear_tab(blocks: &mut Vec<Block>, sim: &Sim, id: CitizenId, card: &hud::Card) {
+    let bedless = card.bedroom.ends_with("none");
+    notes_of(
+        blocks,
+        &card.clothes,
+        if card.tattered {
+            Tone::Warn
+        } else {
+            Tone::Normal
+        },
+    );
+    let worn = sim
+        .world
+        .citizens()
+        .get(id)
+        .map_or(&[][..], |c| &c.arms.worn);
+    if !worn.is_empty() {
+        let worn: Vec<String> = worn
+            .iter()
+            .map(|w| {
+                format!(
+                    "{} {}",
+                    crate::render::made_of(w.material),
+                    item_name(w.kind)
+                )
+            })
+            .collect();
+        notes(blocks, &format!("Armed: {}", worn.join(", ")), Tone::Normal);
+    }
+    notes_of(
+        blocks,
+        &card.bedroom,
+        if bedless { Tone::Warn } else { Tone::Normal },
+    );
+    blocks.push(Block::Section("Magic".into()));
+    let bare = blocks.len();
     notes_of(blocks, &card.ring, Tone::Normal);
     notes_of(blocks, &card.curse, Tone::Warn);
-    if let Some(label) = view.selected.and_then(|id| ring_label(&sim.world, id)) {
+    if let Some(label) = ring_label(&sim.world, id) {
         blocks.push(Block::Line(vec![Cell::new(Some(Action::WearRing), label)]));
     }
-    if let Some(id) = view.selected {
-        charm_rows(blocks, &sim.world, id);
-    }
-    if blocks.len() == 2 {
+    charm_rows(blocks, &sim.world, id);
+    if blocks.len() == bare {
         blocks.push(Block::Empty("Untouched".into()));
     }
 }
@@ -375,7 +444,10 @@ pub(crate) fn panel(
     let (Ok(mut node), Ok((entity, mut bar))) = (frame.single_mut(), list.single_mut()) else {
         return;
     };
-    let page = page(&sim, &view);
+    // First person has a page of its own, and laying out this one unseen costs.
+    let page = (view.first_person.is_none())
+        .then(|| page(&sim, &view))
+        .flatten();
     let display = if page.is_some() {
         Display::Flex
     } else {
@@ -400,4 +472,92 @@ pub(crate) fn panel(
         None,
     );
     shown.1 = Some(key);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::test_view;
+    use std::mem::{Discriminant, discriminant};
+
+    /// Every tab of a page in one: its words in a row and what it can do.
+    fn whole(sim: &Sim, view: &mut View) -> (String, Vec<Discriminant<Action>>) {
+        let (mut words, mut can) = (String::new(), Vec::new());
+        for tab in CardTab::ALL {
+            view.card_tab = tab;
+            let page = page(sim, view).expect("a page");
+            for (action, said) in page.flatten().into_iter().flatten() {
+                words += &said;
+                words.push(' ');
+                can.extend(action.map(|a| discriminant(&a)));
+            }
+        }
+        (words, can)
+    }
+
+    #[test]
+    fn all_the_card_knows_and_lets_you_do_is_on_the_page() {
+        let mut sim = new_sim(3, AREA);
+        sim.world.fill_for_tests(40);
+        let ids: Vec<_> = sim.world.citizens().iter().map(|(id, _)| id).collect();
+        let mut view = test_view();
+        view.debug = true;
+        for &id in &ids {
+            view.selected = Some(id);
+            let card = hud::card(&sim, &view).unwrap();
+            let (words, can) = whole(&sim, &mut view);
+            for text in [
+                &card.name,
+                &card.who,
+                &card.state,
+                &card.record,
+                &card.injuries,
+                &card.kin,
+                &card.bonds,
+                &card.mood,
+                &card.thoughts,
+                &card.ring,
+                &card.curse,
+                &card.faith,
+                &card.show,
+                &card.bedroom,
+                &card.clothes,
+                &card.skills,
+                &card.fame,
+                &card.nature,
+                &card.debug,
+            ] {
+                let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                assert!(words.contains(&text), "{text:?} is not on {words}");
+            }
+            for (need, _, word) in card.needs {
+                assert!(words.contains(hud::need_title(need)) && words.contains(word));
+            }
+            let labor = LABORS[0].0;
+            for action in [
+                Action::ToggleFollow,
+                Action::CloseCard,
+                Action::CardTab(CardTab::Who),
+                Action::WorkCell(id, labor),
+                Action::ToggleDoctor,
+            ] {
+                assert!(can.contains(&discriminant(&action)), "{action:?}");
+            }
+            let may = can.contains(&discriminant(&Action::FirstPerson));
+            assert_eq!(may, sim.world.may_play(id));
+        }
+    }
+
+    #[test]
+    fn lived_as_a_citizen_has_the_same_page_but_for_going_in_and_following() {
+        let sim = new_sim(1, AREA);
+        let mut view = test_view();
+        let id = View::adults(&sim.world)[0];
+        view.selected = Some(id);
+        let (fort, can) = whole(&sim, &mut view);
+        view.first_person = Some(id);
+        let (own, may) = whole(&sim, &mut view);
+        assert_eq!(fort.replace("First person Follow ", ""), own);
+        assert_eq!(can.len(), may.len() + 2 * CardTab::ALL.len());
+    }
 }

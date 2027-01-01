@@ -57,6 +57,17 @@ Status: the pixel look is made in code. Soil under open sky is grass with blades
 
 Great monster page: a megabeast, forgotten beast or demon coming into the fort's map opens a site page (`SitePage::Beast`, `beastlore.rs`) and pauses the game whatever the pause setting says (`Watch::take_arrival`, `systems::pause_for_news`); the banner line and News entry stay as they were. The page is a title (its name) and paragraphs built from interchangeable parts by the beast's seed: who tells it (the citizen nearest it when it came, the chronicler or an old tale), how it was first sensed, how it is made and built, its size, strength, hide and attacks in words against a citizen, a threat line with what its material does to it, and its history. One beast always reads the same, two of one kind do not. Clicking the beast on the map opens the same page, and its legends page carries the same text.
 
+Citizen page (issue 227): the inspector's page for a person, `ui/inspector.rs`. At the top the name, First person, Follow and "<", a large drawing of them (`render/body/portrait.rs`: head and shoulders with the whole figure beside it, made from the same features as the small one, so hurts, worn metal, lost ears and grey hair show on both), folk, age and posts and what they are doing next to it (under it when long), then offences and injuries. Below are six tabs:
+
+- **Who**: a few paragraphs in words (`peoplelore.rs`), how they look, what they are like, what they are good at, what they have been through and whom they love or cannot stand. The sentences are picked by the person's own number, so one person always reads the same, and only what the sim knows is told.
+- **Needs**: the three need bars, mood and its reasons, attributes, tastes, faith and the last show seen or given.
+- **Work**: skills, masterworks, the labor cells (click raises, right-click lowers) and Doctor.
+- **Kin**: family, living and lost children, friends and rivals.
+- **Gear**: clothes, arms worn, bedroom, curses, The One and the charms to put on or take off.
+- **Life**: every step of their life, oldest first.
+
+In first person the same page opens for the citizen lived as, with `C` or the You button on the bar, and closes with "<", `C` or `Esc`; First person and Follow are left off it.
+
 ## Fort plan buttons
 
 The build tray has a "Fort plan" group: one button per phase of

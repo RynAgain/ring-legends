@@ -607,6 +607,19 @@ fn dump_looks() {
     }
     sheet(&rows, 32, 4).save(&out.join("builds.png"));
 
+    // The heaviest thing held, on the thinnest and the broadest.
+    let mut rows = Vec::new();
+    for folk in Folk::ALL {
+        for size in [-1, 1] {
+            let mut look = plain(folk, if size < 0 { Sex::Female } else { Sex::Male });
+            (look.looks.girth, look.looks.height) = (size, -size);
+            (look.looks.strength, look.looks.toughness) = (size, size);
+            let swing = |facing| art.citizen_frames(CitizenLook { facing, ..look }, Pose::Smash);
+            rows.push(sides.into_iter().flat_map(swing).collect());
+        }
+    }
+    sheet(&rows, 32, 4).save(&out.join("hammer.png"));
+
     let mut rows = Vec::new();
     for sex in [Sex::Female, Sex::Male] {
         for facing in sides {
@@ -729,4 +742,134 @@ fn dump_looks() {
         );
     }
     sheet(&rows, 32, 4).save(&out.join("arms.png"));
+
+    // Side faces close up.
+    let rows: Vec<Vec<Vec<u8>>> = [Folk::Dwarf, Folk::Elf, Folk::HalfElf, Folk::Men]
+        .into_iter()
+        .chain([Folk::BoarWildblood, Folk::Goblin])
+        .map(|folk| {
+            (0..n)
+                .rev()
+                .filter(|&id| {
+                    let p = people.get(id);
+                    p.folk == folk && p.gone.is_none() && p.stage(people.year) >= LifeStage::Child
+                })
+                .take(7)
+                .map(|id| draw(person(id), Facing::Side))
+                .collect()
+        })
+        .collect();
+    sheet(&rows, 32, 8).save(&out.join("sides.png"));
+
+    // Dark hair on a pale face shows at once whether both eyes do.
+    let dark: Vec<_> = (0..n)
+        .rev()
+        .filter(|&id| {
+            let p = people.get(id);
+            matches!(person(id).looks.hair, sim::Hair::Black)
+                && p.gone.is_none()
+                && p.stage(people.year) >= LifeStage::Child
+        })
+        .take(35)
+        .map(|id| draw(person(id), Facing::Front))
+        .collect();
+    let rows: Vec<_> = dark.chunks(7).map(<[_]>::to_vec).collect();
+    sheet(&rows, 32, 8).save(&out.join("fronts.png"));
+
+    dump_portraits(&out, people, person, &whole);
+}
+
+/// The large drawings of the page: two grown people of each folk and sex,
+/// the young and the old, then hair, marks, wounds and armour.
+fn dump_portraits(
+    out: &Path,
+    people: &sim::Register,
+    person: &dyn Fn(sim::PersonId) -> CitizenLook,
+    whole: &dyn Fn(sim::MaterialId) -> super::Kit,
+) {
+    use super::Hurt;
+    use super::body::portrait::{HIGH, WIDE, portrait};
+    use sim::{Beard, Eyes, Face, FaceMark, HairStyle, Nose, material as m};
+    // The sheet takes squares: a portrait stands in the middle of one.
+    let tile = |look: CitizenLook| {
+        let mut out = vec![0u8; WIDE * WIDE * 4];
+        for (i, c) in portrait(look).into_iter().enumerate() {
+            let at = i + (WIDE - HIGH) / 2 * WIDE;
+            out[at * 4..at * 4 + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+        }
+        out
+    };
+    let n = people.len() as sim::PersonId;
+    let of = |folk, sex, stage, k: usize| {
+        (0..n)
+            .rev()
+            .filter(|&id| {
+                let p = people.get(id);
+                (p.folk, p.sex) == (folk, sex) && p.gone.is_none() && p.stage(people.year) == stage
+            })
+            .take(k)
+            .map(|id| tile(person(id)))
+            .collect::<Vec<_>>()
+    };
+    let rows: Vec<_> = Folk::ALL
+        .into_iter()
+        .map(|folk| {
+            [Sex::Female, Sex::Male]
+                .into_iter()
+                .flat_map(|sex| of(folk, sex, LifeStage::Adult, 2))
+                .collect()
+        })
+        .collect();
+    sheet(&rows, WIDE, 3).save(&out.join("portraits.png"));
+    let rows: Vec<_> = [LifeStage::Baby, LifeStage::Child, LifeStage::Elder]
+        .into_iter()
+        .map(|stage| {
+            [Folk::Men, Folk::Dwarf, Folk::Elf, Folk::Orc, Folk::Goblin]
+                .into_iter()
+                .flat_map(|folk| of(folk, Sex::Female, stage, 1))
+                .collect()
+        })
+        .collect();
+    sheet(&rows, WIDE, 3).save(&out.join("portraits_ages.png"));
+
+    let base = |sex| CitizenLook::colony(LifeStage::Adult, sex, Outfit::Tunic);
+    let with = |sex, change: &dyn Fn(&mut CitizenLook)| {
+        let mut look = base(sex);
+        look.looks.hair = sim::Hair::Auburn;
+        change(&mut look);
+        tile(look)
+    };
+    let mut all = Vec::new();
+    for style in HairStyle::ALL {
+        all.push(with(Sex::Female, &|l| l.looks.style = style));
+    }
+    for beard in Beard::ALL {
+        all.push(with(Sex::Male, &|l| l.looks.beard = beard));
+    }
+    for eyes in Eyes::ALL {
+        all.push(with(Sex::Female, &|l| l.looks.eyes = eyes));
+    }
+    for nose in Nose::ALL {
+        all.push(with(Sex::Male, &|l| l.looks.nose = nose));
+    }
+    for face in Face::ALL {
+        all.push(with(Sex::Female, &|l| l.looks.face = face));
+    }
+    for mark in FaceMark::ALL {
+        all.push(with(Sex::Female, &|l| l.looks.marks[0] = Some(mark)));
+    }
+    for part in 0..4 {
+        for hurt in [Hurt::Cut, Hurt::Burn, Hurt::Dressed] {
+            all.push(with(Sex::Male, &|l| l.hurts[part] = hurt));
+        }
+    }
+    for metal in [m::IRON_BAR, m::COPPER_BAR] {
+        all.push(with(Sex::Male, &|l| l.kit = whole(metal)));
+    }
+    all.push(with(Sex::Male, &|l| {
+        l.folk = Folk::Elf;
+        l.looks.ears_lost = 1;
+    }));
+    let rows: Vec<_> = all.chunks(7).map(<[_]>::to_vec).collect();
+    sheet(&rows, WIDE, 3).save(&out.join("portraits_parts.png"));
 }

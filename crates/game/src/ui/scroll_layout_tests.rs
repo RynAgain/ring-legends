@@ -377,6 +377,21 @@ fn a_citizens_own_page_scrolls_inside_the_right_column() {
 }
 
 #[test]
+fn the_forts_page_is_not_laid_out_in_first_person() {
+    let mut app = app((1280, 720), 100, 3, true);
+    let frame = one::<CardPanel>(&mut app);
+    let display = |app: &App| app.world().get::<Node>(frame).unwrap().display;
+    assert_eq!(display(&app), Display::Flex);
+    let who = app.world().resource::<View>().selected;
+    app.world_mut().resource_mut::<View>().first_person = who;
+    frames(&mut app, 2);
+    assert_eq!(display(&app), Display::None);
+    app.world_mut().resource_mut::<View>().first_person = None;
+    frames(&mut app, 2);
+    assert_eq!(display(&app), Display::Flex);
+}
+
+#[test]
 fn the_open_combat_log_keeps_its_button_and_shows_only_whole_lines() {
     use bevy::ecs::system::RunSystemOnce;
     let blows: Vec<String> = (0..12)

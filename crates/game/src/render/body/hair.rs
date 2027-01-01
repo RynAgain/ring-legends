@@ -16,7 +16,7 @@ pub(super) struct Skull {
 }
 
 impl Person {
-    fn style(&self) -> HairStyle {
+    pub(super) fn style(&self) -> HairStyle {
         use HairStyle::*;
         match self.look.looks.style {
             Topknot | Crest | Tuft if self.helm().is_some() => Bald,
@@ -148,7 +148,10 @@ impl Person {
                     }
                 }
             }
-            _ => h.rect(x0 + 2, x0 + self.b.hw / 2 - 1, top + 4, top + 4, c.hair),
+            _ if top + 4 < ey => {
+                h.rect(x0 + 2, x0 + self.b.hw / 2 - 1, top + 4, top + 4, c.hair);
+            }
+            _ => {}
         }
         for x in [x0 + 4, x0 + 5, x1 - 5] {
             h.put(x, top + 1, c.hair_light);
@@ -378,7 +381,7 @@ impl Person {
         h.stamp(f, OUTLINE);
     }
 
-    pub(super) fn hair_side(&self, f: &mut Frame, k: Skull) {
+    pub(super) fn hair_side(&self, f: &mut Frame, k: Skull, ey: i32) {
         let c = self.c;
         let Skull {
             x0,
@@ -437,7 +440,7 @@ impl Person {
         };
         h.round(x0, x1, top, top + low, (3, 0), c.hair);
         h.round(x0, x0 + back, top + 3, down, (0, 2), c.hair);
-        if !matches!(self.style(), HairStyle::Cropped | HairStyle::Bun) {
+        if top + 4 < ey - 1 && !matches!(self.style(), HairStyle::Cropped | HairStyle::Bun) {
             h.rect(x1 - 3, x1, top + 4, top + 4, c.hair);
         }
         h.put(x0 + 4, top + 1, c.hair_light);

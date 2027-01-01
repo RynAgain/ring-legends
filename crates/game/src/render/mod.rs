@@ -3,7 +3,7 @@
 //! directly.
 
 mod baked;
-mod body;
+pub(crate) mod body;
 mod creature_frames;
 pub(crate) mod flora;
 mod frames;

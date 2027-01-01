@@ -252,6 +252,8 @@ pub(crate) enum Action {
     PlayAuto,
     /// Opens the list of orders to give in first person.
     PlayOrders,
+    /// First person only: the page of whoever is being lived as.
+    PlayPage,
     /// Opens a hub on the tab it was last on; closes it when it is open.
     Hub(Hub),
     /// A top bar chip: opens its panel.

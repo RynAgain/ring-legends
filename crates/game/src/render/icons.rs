@@ -3,8 +3,9 @@
 //! a good six, each dot two pixels, so they come out 16 and 12 pixels.
 //! `Icons` makes each image once; a cell that wants one carries an `Icon`.
 
-use super::Rgb;
+use super::body::portrait;
 use super::item_art::goods_icon_pixel;
+use super::{CitizenLook, Facing, Rgb};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
@@ -19,6 +20,8 @@ pub(crate) enum Icon {
     Labor(u8),
     Need(Need),
     Goods(MaterialId),
+    /// The large drawing of a person.
+    Person(CitizenLook),
 }
 
 /// Pixels to a dot.
@@ -129,35 +132,51 @@ fn art_of(icon: Icon) -> Option<&'static Art> {
     match icon {
         Icon::Labor(i) => LABOR_ART.get(usize::from(i)),
         Icon::Need(need) => NEED_ART.get(Need::ALL.iter().position(|&n| n == need)?),
-        Icon::Goods(_) => None,
+        Icon::Goods(_) | Icon::Person(_) => None,
     }
 }
 
 impl Icon {
-    /// Pixels to a side.
-    pub(crate) fn size(self) -> usize {
+    /// A person's drawing, the same whichever way their figure is turned.
+    pub(crate) fn person(look: CitizenLook) -> Icon {
+        Icon::Person(CitizenLook {
+            facing: Facing::Front,
+            ..look
+        })
+    }
+
+    /// Pixels across and down.
+    pub(crate) fn size(self) -> (usize, usize) {
         match self {
-            Icon::Goods(_) => SMALL * SCALE,
-            _ => LARGE * SCALE,
+            Icon::Goods(_) => (SMALL * SCALE, SMALL * SCALE),
+            Icon::Person(_) => (portrait::WIDE * SCALE, portrait::HIGH * SCALE),
+            _ => (LARGE * SCALE, LARGE * SCALE),
         }
     }
 
-    /// The pixel `x`, `y` from the corner, none where the icon is clear.
-    pub(crate) fn pixel(self, x: usize, y: usize) -> Option<Rgb> {
-        let (dx, dy) = (x / SCALE, y / SCALE);
+    /// The dot `x`, `y` from the corner, none where the icon is clear.
+    fn dot(self, x: usize, y: usize) -> Option<Rgb> {
         match self {
-            Icon::Goods(material) => goods_icon_pixel(material, dx, dy),
-            _ => palette(*art_of(self)?[dy].as_bytes().get(dx)?),
+            Icon::Goods(material) => goods_icon_pixel(material, x, y),
+            _ => palette(*art_of(self)?[y].as_bytes().get(x)?),
         }
     }
 
     /// RGBA, row by row from the top.
     pub(crate) fn rgba(self) -> Vec<u8> {
-        let size = self.size();
-        let mut out = Vec::with_capacity(size * size * 4);
-        for y in 0..size {
-            for x in 0..size {
-                match self.pixel(x, y) {
+        let (wide, high) = self.size();
+        let drawn = match self {
+            Icon::Person(look) => portrait::portrait(look),
+            _ => Vec::new(),
+        };
+        let mut out = Vec::with_capacity(wide * high * 4);
+        for y in (0..high).map(|y| y / SCALE) {
+            for x in (0..wide).map(|x| x / SCALE) {
+                let dot = match drawn.get(y * wide / SCALE + x) {
+                    Some(&c) => Some(c),
+                    None => self.dot(x, y),
+                };
+                match dot {
                     Some([r, g, b]) => out.extend([r, g, b, 255]),
                     None => out.extend([0, 0, 0, 0]),
                 }
@@ -173,14 +192,18 @@ pub(crate) struct Icons(HashMap<Icon, Handle<Image>>);
 
 impl Icons {
     fn handle(&mut self, images: &mut Assets<Image>, icon: Icon) -> Handle<Image> {
+        if matches!(icon, Icon::Person(_)) && !self.0.contains_key(&icon) {
+            // Only the last person looked at is kept.
+            self.0.retain(|i, _| !matches!(i, Icon::Person(_)));
+        }
         self.0
             .entry(icon)
             .or_insert_with(|| {
-                let size = icon.size() as u32;
+                let (width, height) = icon.size();
                 let mut image = Image::new(
                     Extent3d {
-                        width: size,
-                        height: size,
+                        width: width as u32,
+                        height: height as u32,
                         depth_or_array_layers: 1,
                     },
                     TextureDimension::D2,

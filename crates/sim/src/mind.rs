@@ -308,7 +308,9 @@ impl Mind {
         let mood = Facet::ALL
             .iter()
             .filter_map(|&f| pick(self.facet(f), f.words()));
-        let tastes: Vec<&str> = self.likes().map(taste_word).collect();
+        let mut tastes: Vec<&str> = self.likes().map(taste_word).collect();
+        // A parent's taste may be the one they had already.
+        tastes.dedup();
         let likes = if tastes.is_empty() {
             String::new()
         } else {

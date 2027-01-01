@@ -209,7 +209,6 @@ pub(crate) fn citizen_look(
 }
 
 /// How a citizen looks, worked out afresh.
-#[cfg(test)]
 pub(crate) fn citizen_look_now(
     world: &World,
     id: CitizenId,
@@ -2204,6 +2203,7 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
         | Action::FirstPerson
         | Action::PlayAuto
         | Action::PlayOrders
+        | Action::PlayPage
         | Action::Link(_) => return None,
     })
 }

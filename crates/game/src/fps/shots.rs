@@ -648,6 +648,10 @@ fn costs_with_a_crowd() {
             );
         };
         frames(&mut walk, "fort view");
+        let who = crate::view::View::adults(&walk.sim().world)[0];
+        let mut view = walk.app.world_mut().resource_mut::<crate::view::View>();
+        view.selected = Some(who);
+        frames(&mut walk, "fort view with a page open");
         walk.enter();
         frames(&mut walk, "first person");
     }
@@ -750,6 +754,69 @@ fn picture_of_the_words_over_it() {
         assert!(sim.world.at_work().is_some());
     }
     walk.picture(at, middle(front), -0.9, "work.png");
+}
+
+#[test]
+#[ignore = "draws with the GPU"]
+fn pictures_of_your_own_page() {
+    use crate::ui::inspector::CardTab;
+    use crate::view::View;
+    let mut world = mat();
+    world.fill_for_tests(40);
+    let mut walk = Walk::on(crate::Sim::running(world), true);
+    walk.hour(sim::DAY_TICKS / 2);
+    let adults = View::adults(&walk.sim().world);
+    // The fort's own camera, into the same picture.
+    let mut camera = walk
+        .app
+        .world_mut()
+        .query_filtered::<Entity, With<crate::shell_spawn::MainCamera>>();
+    let camera = camera.single(walk.app.world()).expect("one camera");
+    walk.app.world_mut().entity_mut(camera).insert((
+        RenderTarget::Image(walk.target.clone().into()),
+        bevy::ui::IsDefaultUiCamera,
+    ));
+    // What the fort's panels are laid out for.
+    let window = Window {
+        resolution: (W, H).into(),
+        ..default()
+    };
+    let window = walk
+        .app
+        .world_mut()
+        .spawn((window, bevy::window::PrimaryWindow))
+        .id();
+    for (i, tab) in CardTab::ALL.into_iter().enumerate() {
+        let mut view = walk.app.world_mut().resource_mut::<View>();
+        view.selected = Some(adults[i * 5 % adults.len()]);
+        view.card_tab = tab;
+        for _ in 0..10 {
+            walk.app.update();
+        }
+        let target = walk.target.clone();
+        shoot(
+            &mut walk.app,
+            target,
+            &format!("fort_page_{}.png", tab.name()),
+        );
+    }
+    walk.app.world_mut().despawn(window);
+    walk.enter();
+    let who = walk.session().who;
+    let at = walk.sim().world.citizens().get(who).expect("live").pos;
+    let grid = walk.session().grid.clone();
+    let way = WAYS
+        .into_iter()
+        .max_by_key(|&w| run(&grid, at, w))
+        .expect("four ways");
+    for tab in CardTab::ALL {
+        walk.app.world_mut().resource_mut::<View>().card_tab = tab;
+        if tab == CardTab::ALL[0] {
+            walk.session().paged = true;
+        }
+        let name = format!("own_page_{}.png", tab.name());
+        walk.picture(at, ahead(at, way, 5), -0.1, &name);
+    }
 }
 
 #[test]

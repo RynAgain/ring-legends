@@ -254,12 +254,12 @@ const BAR_GAP: f32 = 4.0;
 const ICON_GAP: f32 = fit::ICON_GAP;
 
 fn spawn_icon(commands: &mut Commands, icon: crate::render::icons::Icon) -> Entity {
-    let side = Val::Px(icon.size() as f32);
+    let (width, height) = icon.size();
     commands
         .spawn((
             Node {
-                width: side,
-                height: side,
+                width: Val::Px(width as f32),
+                height: Val::Px(height as f32),
                 flex_shrink: 0.0,
                 ..default()
             },

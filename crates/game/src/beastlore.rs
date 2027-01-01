@@ -171,11 +171,11 @@ pub(crate) fn describe(seed: u64, brief: &Brief, witness: Option<&str>) -> Vec<S
     out
 }
 
-fn pick<'a>(rng: &mut Rng, from: &[&'a str]) -> &'a str {
+pub(crate) fn pick<'a>(rng: &mut Rng, from: &[&'a str]) -> &'a str {
     from[rng.range_i32(0, from.len() as i32) as usize]
 }
 
-fn cap(text: &str) -> String {
+pub(crate) fn cap(text: &str) -> String {
     let mut chars = text.chars();
     chars
         .next()
@@ -183,12 +183,12 @@ fn cap(text: &str) -> String {
         .unwrap_or_default()
 }
 
-fn a_or_an(word: &str) -> String {
+pub(crate) fn a_or_an(word: &str) -> String {
     let an = word.starts_with(['a', 'e', 'i', 'o', 'u']);
     format!("{} {word}", if an { "an" } else { "a" })
 }
 
-fn number(n: i32) -> String {
+pub(crate) fn number(n: i32) -> String {
     const WORDS: [&str; 13] = [
         "no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
         "eleven", "twelve",
