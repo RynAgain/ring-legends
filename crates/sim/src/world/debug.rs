@@ -4,10 +4,11 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Expecting, Weather, travel};
+use super::mechanism::Held;
+use super::{Expecting, Mech, Weather, travel};
 use crate::{
-    Area, Command, DAY_TICKS, Death, DigKind, Home, ItemKind, LifeStage, MaterialId, Need, Pos,
-    Rng, SettlementId, Species, TreatyKind,
+    Area, Command, DAY_TICKS, Death, DeathCause, DigKind, Home, ItemKind, LifeStage, MaterialId,
+    Need, PersonId, Pos, Rng, SettlementId, Species, TreatyKind,
 };
 
 const DEBUG_SALT: u64 = 0x9e6c_63d0_876a_68e5;
@@ -94,11 +95,11 @@ pub enum DebugAction {
         material: MaterialId,
         count: u16,
     },
-    /// Every citizen and animal in the area is made whole.
+    /// Every citizen, animal, raider and monster in the area is made whole.
     Heal {
         area: Area,
     },
-    /// Every citizen and animal in the area dies.
+    /// Every person and animal in the area dies.
     Kill {
         area: Area,
     },
@@ -378,13 +379,7 @@ impl super::World {
         let map = &self.world_map;
         let hostile = self.raid_sources();
         let mut towns: Vec<(bool, u32, SettlementId)> = (0..map.settlements.len() as SettlementId)
-            .filter_map(|t| {
-                Some((
-                    !hostile.contains(&t),
-                    map.days_away[usize::from(t)]?,
-                    t,
-                ))
-            })
+            .filter_map(|t| Some((!hostile.contains(&t), map.days_away[usize::from(t)]?, t)))
             .collect();
         towns.sort_unstable();
         towns.into_iter().map(|(_, _, t)| t).find(|&t| {
@@ -444,7 +439,7 @@ impl super::World {
     }
 
     /// Whoever is carrying a child, else one who could be.
-    fn debug_mother(&self) -> Option<(crate::CitizenId, crate::PersonId, Expecting)> {
+    fn debug_mother(&self) -> Option<(crate::CitizenId, PersonId, Expecting)> {
         let folk = || {
             self.citizens
                 .iter()
@@ -491,6 +486,18 @@ impl super::World {
                 a.wounds = Default::default();
             }
         }
+        let raiders: Vec<_> = self.raiders.iter().map(|(id, _)| id).collect();
+        for id in raiders {
+            let r = self.raiders.get_mut(id).expect("just listed");
+            if area.contains(r.pos) {
+                r.body = Default::default();
+            }
+        }
+        for m in &mut self.monsters.list {
+            if area.contains(m.pos) {
+                m.body = Default::default();
+            }
+        }
     }
 
     fn debug_kill(&mut self, area: Area) {
@@ -513,6 +520,74 @@ impl super::World {
             .collect();
         for id in beasts {
             self.kill_animal(id);
+        }
+        let raiders: Vec<_> = self
+            .raiders
+            .iter()
+            .filter(|(_, r)| area.contains(r.pos))
+            .map(|(id, _)| id)
+            .collect();
+        for id in raiders {
+            self.slay_raider(id);
+        }
+        // With no raider left the fight, which ends bands, no longer runs.
+        self.finish_bands();
+        self.bury_monsters(|m| area.contains(m.pos));
+        self.debug_kill_outsiders(area);
+    }
+
+    /// The people on the map who are neither citizens nor raiders: guests,
+    /// traders, those waiting at the edge, and the caged and jailed.
+    fn debug_kill_outsiders(&mut self, area: Area) {
+        let mut dead: Vec<PersonId> = Vec::new();
+        let spot = self.stay_spot();
+        if let Some(stay) = &self.stay
+            && area.contains(spot.unwrap_or(stay.at))
+        {
+            dead.extend(&stay.party.members);
+            self.stay = None;
+        }
+        if let Some(visit) = &self.visit
+            && area.contains(visit.depot)
+        {
+            dead.extend(&visit.party.members);
+            self.visit = None;
+        }
+        self.petitions.retain(|p| {
+            let here = area.contains(p.at);
+            if here {
+                dead.extend(&p.party.members);
+            }
+            !here
+        });
+        self.prisoners.retain(|p| {
+            let here = area.contains(p.cell);
+            if here {
+                dead.push(p.person);
+            }
+            !here
+        });
+        let mut beasts: Vec<(Pos, crate::Species)> = Vec::new();
+        for (&p, mech) in &mut self.mechs {
+            if let Mech::Trap(trap) = mech
+                && area.contains(p)
+            {
+                match trap.held.take() {
+                    Some(Held::Raider(person)) => dead.push(person),
+                    Some(Held::Beast(species)) => beasts.push((p, species)),
+                    None => {}
+                }
+            }
+        }
+        // A caged beast is only its kind: made an animal again to die as one.
+        for (p, species) in beasts {
+            let id = self.add_animal(p, species, None);
+            self.kill_animal(id);
+        }
+        for person in dead {
+            if self.people.get(person).alive() {
+                self.people.die(person, DeathCause::Colony(Death::Bled));
+            }
         }
     }
 

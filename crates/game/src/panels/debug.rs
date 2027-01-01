@@ -1,6 +1,8 @@
 //! The Debug panel: starts events, places and changes things, and runs
 //! time ahead. Everything it does to the world is a [`Command::Debug`].
 
+use std::sync::Mutex;
+
 use super::*;
 use crate::ui::{Block, Cell, Tone, widgets};
 use sim::{
@@ -83,7 +85,13 @@ pub(crate) struct State {
     labor: usize,
     level: u8,
     pub(crate) jump: Option<Jump>,
+    blocked: Mutex<Option<(Moment, Blocked)>>,
 }
+
+/// The colony, its tick and the commands applied to it: while these stand,
+/// so do the reasons events are blocked, and some take long to find.
+type Moment = (u64, u64, u64);
+type Blocked = [Option<&'static str>; DebugEvent::ALL.len()];
 
 /// A list the panel steps through.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -180,6 +188,19 @@ pub(crate) enum Cheat {
 }
 
 impl State {
+    fn blocked(&self, world: &World, era: u64) -> Blocked {
+        let now = (era, world.tick(), world.commands_applied());
+        let mut held = self.blocked.lock().expect("never poisoned");
+        match *held {
+            Some((then, blocked)) if then == now => blocked,
+            _ => {
+                let blocked = DebugEvent::ALL.map(|e| world.debug_blocked(e));
+                *held = Some((now, blocked));
+                blocked
+            }
+        }
+    }
+
     /// Takes in a click that changes only what is picked or the clock.
     pub(crate) fn apply(&mut self, cheat: Cheat) {
         match cheat {
@@ -276,13 +297,14 @@ fn picker(label: &str, pick: Pick) -> Block {
 
 pub(crate) fn debug_page(
     world: &World,
+    era: u64,
     state: &State,
     held: Tool,
     selected: Option<CitizenId>,
 ) -> Page {
     let mut blocks = vec![Block::Section("Events".into())];
-    for event in DebugEvent::ALL {
-        blocks.push(Block::Line(vec![match world.debug_blocked(event) {
+    for (event, why) in DebugEvent::ALL.into_iter().zip(state.blocked(world, era)) {
+        blocks.push(Block::Line(vec![match why {
             None => button(Cheat::Event(event), event.name()),
             Some(why) => Cell::text(format!("{}: {why}", event.name())).tone(Tone::Dim),
         }]));

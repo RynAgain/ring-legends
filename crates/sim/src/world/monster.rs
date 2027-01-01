@@ -702,7 +702,7 @@ impl World {
         self.monsters_trade_blows(&fighters);
         self.monsters_move();
         self.spring_traps();
-        self.bury_monsters();
+        self.bury_monsters(Monster::dead);
     }
 
     /// Whether a citizen at `at` sees a monster at `p`.
@@ -1158,15 +1158,15 @@ impl World {
     }
 
     /// Removes the monsters that fell this tick.
-    fn bury_monsters(&mut self) {
+    pub(super) fn bury_monsters(&mut self, felled: impl Fn(&Monster) -> bool) {
         let fallen: Vec<Monster> = self
             .monsters
             .list
             .iter()
-            .filter(|m| m.dead())
+            .filter(|m| felled(m))
             .cloned()
             .collect();
-        self.monsters.list.retain(|m| !m.dead());
+        self.monsters.list.retain(|m| !felled(m));
         for m in fallen {
             self.log_combat(format!("{} is slain", m.name));
             self.events.push(Event::MonsterSlain { at: m.pos });
@@ -1494,7 +1494,7 @@ mod tests {
         w.monsters.list[0]
             .body
             .hurt_part(BodyPart::Torso, Wound::Cut, 5);
-        w.bury_monsters();
+        w.bury_monsters(Monster::dead);
         assert!(w.monsters.list.is_empty());
         assert_eq!(w.people.lore.beasts[0].slain, Some(w.people.year));
     }

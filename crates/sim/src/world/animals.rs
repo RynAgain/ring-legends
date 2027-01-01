@@ -477,7 +477,7 @@ impl World {
         self.events.push(Event::AnimalSpawned { animal, at });
     }
 
-    fn add_animal(&mut self, at: Pos, species: Species, home: Option<Pos>) -> AnimalId {
+    pub(super) fn add_animal(&mut self, at: Pos, species: Species, home: Option<Pos>) -> AnimalId {
         self.animals.insert(Animal {
             species,
             pos: at,

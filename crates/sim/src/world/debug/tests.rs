@@ -1,9 +1,11 @@
 use super::*;
 use crate::save::ELECTION_VERSION;
+use crate::world::Mech;
+use crate::world::mechanism::Held;
 use crate::world::testkit::{Z, citizen, hall, hostile_colony};
 use crate::{
-    Allegiance, DigOrder, Event, Folk, Furniture, Labors, MAX_LEVEL, Piece, Register, World,
-    material, save_debug_used,
+    Allegiance, BodyPart, DigOrder, Event, Folk, Furniture, Labors, MAX_LEVEL, Piece, Register,
+    World, Wound, material, save_debug_used,
 };
 
 fn act(w: &mut World, action: DebugAction) {
@@ -272,4 +274,125 @@ fn a_debug_action_marks_the_save_and_older_saves_load_unmarked() {
     let bytes = w.save_bytes();
     assert!(marked(&bytes));
     assert!(World::load_bytes(&bytes).unwrap().debug_used());
+}
+
+#[test]
+fn a_called_raid_and_the_beasts_are_healed_and_killed_for_real() {
+    let mut w = hostile_colony(-80, 6);
+    event(&mut w, DebugEvent::Raid);
+    let raiders: Vec<_> = w
+        .raiders
+        .iter()
+        .map(|(id, r)| (id, r.person, r.pos))
+        .collect();
+    assert!(!raiders.is_empty());
+    let hurt = raiders[0].0;
+    w.raiders.get_mut(hurt).unwrap().body = crate::Body::wounded_for_tests();
+    let area = Area::single(raiders[0].2);
+    act(&mut w, DebugAction::Heal { area });
+    assert_eq!(w.raiders.get(hurt).unwrap().body, Default::default());
+    for &(_, _, pos) in &raiders {
+        act(
+            &mut w,
+            DebugAction::Kill {
+                area: Area::single(pos),
+            },
+        );
+    }
+    assert!(w.raiders.is_empty() && w.bands.is_empty() && !w.raid_out());
+    for &(_, person, _) in &raiders {
+        assert!(!w.people.get(person).alive());
+    }
+
+    let at = w.citizens().iter().next().unwrap().1.pos;
+    w.wake_demon(at);
+    w.put_beast_for_tests(at);
+    let size = w.monsters.list[1].size;
+    w.monsters.list[1]
+        .body
+        .hurt_part(BodyPart::Leg, Wound::Cut, size / 2);
+    let area = Area::single(at);
+    act(&mut w, DebugAction::Heal { area });
+    assert_eq!(w.monsters.list[1].body, Default::default());
+    let seen = w.events().len();
+    act(&mut w, DebugAction::Kill { area });
+    assert!(w.monsters.list.is_empty());
+    assert!(w.people.lore.beasts.last().unwrap().slain.is_some());
+    let slain = w.events()[seen..]
+        .iter()
+        .filter(|e| matches!(e, Event::MonsterSlain { .. }));
+    assert_eq!(slain.count(), 2);
+    w.step();
+    w.check_invariants().unwrap();
+}
+
+#[test]
+fn guests_traders_the_waiting_and_the_held_die_too() {
+    let mut w = hostile_colony(0, 6);
+    event(&mut w, DebugEvent::Newcomers);
+    let petition = w.petitions()[0].clone();
+    let adults = w.people.adults_at(crate::Home::Town(petition.party.from));
+    let mut others = adults
+        .into_iter()
+        .filter(|p| !petition.party.members.contains(p));
+    let at = w.citizens().iter().next().unwrap().1.pos;
+    let party = |p| {
+        let mut party = petition.party.clone();
+        party.members = vec![p];
+        party
+    };
+    let guest = others.next().unwrap();
+    let trader = others.next().unwrap();
+    let jailed = others.next().unwrap();
+    let caged = others.next().unwrap();
+    w.begin_stay_for_tests(party(guest), crate::VisitorKind::Performer, at);
+    w.begin_visit_for_tests(&party(trader), at);
+    w.prisoners.push(crate::Prisoner {
+        person: jailed,
+        cell: at,
+        until: u64::MAX,
+    });
+    let mut trap = crate::Trap::new(crate::MechKind::CageTrap);
+    trap.held = Some(Held::Raider(caged));
+    w.mechs.insert(at, Mech::Trap(trap));
+
+    let pen = Pos::new(at.x + 1, at.y, at.z);
+    let mut trap = crate::Trap::new(crate::MechKind::CageTrap);
+    trap.held = Some(Held::Beast(crate::Species::Fernstag));
+    w.mechs.insert(pen, Mech::Trap(trap));
+    let animals = w.animals().iter().count();
+    let carcasses = |w: &World| {
+        w.piles()
+            .values()
+            .filter(|g| g.material == material::CARCASS)
+            .map(|g| u32::from(g.amount))
+            .sum::<u32>()
+    };
+    let before = carcasses(&w);
+    act(
+        &mut w,
+        DebugAction::Kill {
+            area: Area::single(pen),
+        },
+    );
+    assert!(w.trap_at(pen).unwrap().held.is_none());
+    assert!(carcasses(&w) > before && w.animals().iter().count() <= animals);
+
+    let spot = w.stay_spot().unwrap_or(at);
+    for p in [spot, at, petition.at] {
+        act(
+            &mut w,
+            DebugAction::Kill {
+                area: Area::single(p),
+            },
+        );
+    }
+    assert!(w.stay().is_none() && w.visit().is_none());
+    assert!(w.petitions().is_empty() && w.prisoners().is_empty());
+    for p in [guest, trader, jailed, caged]
+        .into_iter()
+        .chain(petition.party.members)
+    {
+        assert!(!w.people.get(p).alive(), "{p}");
+    }
 }

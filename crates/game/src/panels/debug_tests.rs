@@ -36,7 +36,7 @@ fn the_panel_is_off_until_settings_turns_it_on() {
 fn buttons_and_map_tools_order_the_world_through_commands() {
     let mut sim = new_sim(1, AREA);
     let mut view = test_view();
-    let page = debug_page(&sim.world, &view.cheats, view.tool, None).flatten();
+    let page = debug_page(&sim.world, sim.era, &view.cheats, view.tool, None).flatten();
     let has = |a: Action| page.iter().flatten().any(|c| c.0 == Some(a));
     for event in DebugEvent::ALL {
         let open = sim.world.debug_blocked(event).is_none();
@@ -132,4 +132,30 @@ fn a_save_of_a_fort_that_used_the_panel_is_marked_in_the_list() {
     assert!(labels.iter().any(|l| l.starts_with("Used (debug used), ")));
     assert!(labels.iter().any(|l| l.starts_with("Clean, ")));
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn blocked_reasons_are_found_once_until_the_tick_or_a_command_moves() {
+    let sim = new_sim(1, AREA);
+    let view = test_view();
+    let events = |world: &World, era: u64| {
+        let page = debug_page(world, era, &view.cheats, view.tool, None);
+        page.lines()
+    };
+    let first = events(&sim.world, 0);
+    let mut other = new_sim(1, AREA).world;
+    let at = other.citizens().iter().next().unwrap().1.pos;
+    let all = Command::Debug(sim::DebugAction::Kill {
+        area: Area::new(Pos::new(0, 0, at.z), Pos::new(4096, 4096, at.z)),
+    });
+    other.submit(all);
+    other.apply_pending();
+    // The same colony, tick and command count: nothing is asked again.
+    let mut stale = new_sim(1, AREA).world;
+    stale.submit(Command::Debug(sim::DebugAction::Jump));
+    stale.apply_pending();
+    let held = events(&stale, 0);
+    assert_eq!(events(&other, 0), held);
+    assert_ne!(events(&other, 1), held);
+    assert_eq!(events(&sim.world, 0), first);
 }
