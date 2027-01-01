@@ -9,7 +9,7 @@ use super::World;
 use super::raid::RAID_WARNING_DAYS;
 use crate::{
     Allegiance, Event, Home, Party, PersonId, Pos, Purpose, Rng, SettlementId, SettlementKind,
-    Shelter, TOWN_ROOM, VisitorKind,
+    Shelter, TOWN_ROOM, TreatyKind, VisitorKind,
 };
 
 const MIGRANT_SALT: u64 = 0x510e_527f_ade6_82d1;
@@ -49,7 +49,8 @@ impl World {
     }
 
     /// Each season the stage sets how many families the colony draws, each
-    /// from a friendly town: a fuller town and an ally more likely.
+    /// from a friendly town: a fuller town and an ally more likely. Under
+    /// a migration treaty a second family comes along.
     pub(super) fn send_migrants(&mut self) {
         if self.lost || self.citizens.is_empty() || self.under_raid() {
             return;
@@ -92,11 +93,18 @@ impl World {
                 })
                 .expect("a roll under the total")
                 .clone();
-            let adults = self.people.adults_at(Home::Town(t));
-            let pick = adults[rng.range_i32(0, adults.len() as i32) as usize];
-            let mut members = self.people.family(pick);
-            members.truncate(MIGRANT_MAX);
-            self.set_out(Purpose::Migrants, members, t, route);
+            let realm = self.world_map.settlements[usize::from(t)].faction;
+            let treaty = self.world_map.holds(realm, TreatyKind::Migration);
+            for _ in 0..1 + usize::from(treaty) {
+                let adults = self.people.adults_at(Home::Town(t));
+                if adults.is_empty() {
+                    break;
+                }
+                let pick = adults[rng.range_i32(0, adults.len() as i32) as usize];
+                let mut members = self.people.family(pick);
+                members.truncate(MIGRANT_MAX);
+                self.set_out(Purpose::Migrants, members, t, route.clone());
+            }
             left -= 1;
         }
     }

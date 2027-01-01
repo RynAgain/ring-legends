@@ -699,7 +699,7 @@ impl WorldMap {
             .any(|t| t.faction == faction && t.kind == kind)
     }
 
-    /// How many times more often a faction's towns send migrants.
+    /// How much likelier migrants are to come from a faction's towns.
     pub fn migration_boost(&self, faction: FactionId) -> f32 {
         let mut boost = 1.0;
         if self.holds(faction, TreatyKind::Migration) {
