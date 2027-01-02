@@ -23,7 +23,7 @@ A stamp is a saved plan for an area that does every step of a room or block, not
 A stamp is a grid of cells relative to an anchor. Each cell can carry any of these layers, applied in order:
 
 1. **Dig:** floor, stairs, channel, ramp, remove (the M1 dig kinds).
-2. **Smooth and engrave:** which walls and floors to finish.
+2. **Smooth and engrave:** which walls and floors to finish. A wall is worked from the floor beside it, or from the floor cornering it (the inside corners of a dug room).
 3. **Construct:** walls, floors, doors, fortifications where there is no rock.
 4. **Furniture:** bed, cabinet, chest, table, chair, light, and so on. Each is a request for "any bed of at least this quality", not one specific item.
 5. **Zone:** bedroom, dormitory, dining hall, office, stockpile with its filter, and so on.

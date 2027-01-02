@@ -16,7 +16,7 @@ const ENGRAVE_TRIPS_PER_PASS: usize = 4;
 const SUBJECT_LEN: usize = 72;
 const ENGRAVE_SALT: u64 = 0x9b05_688c_2b3e_6c1f;
 
-/// A citizen cutting a tile from `stand`, the tile or one beside it.
+/// A citizen cutting a tile from `stand`, the tile or one next to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Engrave {
     pub at: Pos,
@@ -53,15 +53,20 @@ impl World {
         })
     }
 
-    /// Where a citizen stands to cut `p`: on a floor, else beside a wall.
-    pub(super) fn engrave_stand(&self, p: Pos) -> Option<Pos> {
-        if self.map.walkable(p) {
-            return Some(p);
-        }
-        [(0, -1), (1, 0), (0, 1), (-1, 0)]
+    /// Where a citizen can stand to work on `p`: on a floor, else beside a
+    /// wall, else corner to corner with it, as the corner of a dug room is
+    /// only reached that way. Best first.
+    pub(super) fn engrave_stands(&self, p: Pos) -> impl Iterator<Item = Pos> + '_ {
+        let on = self.map.walkable(p);
+        let wall = self.map.get(p).is_some_and(|t| t.shape() == Shape::Wall);
+        let sides = [(0, -1), (1, 0), (0, 1), (-1, 0)];
+        let corners = [(-1, -1), (1, -1), (1, 1), (-1, 1)];
+        let beside = sides
             .into_iter()
-            .map(|(dx, dy)| p.offset(dx, dy, 0))
-            .find(|&q| self.map.walkable(q))
+            .chain(corners.into_iter().filter(move |_| wall))
+            .map(move |(dx, dy)| p.offset(dx, dy, 0))
+            .filter(move |&q| !on && self.map.walkable(q));
+        on.then_some(p).into_iter().chain(beside)
     }
 
     /// The tiles ordered engraved.
@@ -115,15 +120,12 @@ impl World {
             if waiting.is_empty() || trips == ENGRAVE_TRIPS_PER_PASS {
                 break;
             }
-            let Some(stand) = self.engrave_stand(at) else {
+            let Some(stand) = self.engrave_stands(at).find(|&s| {
+                let region = self.reach.region(&self.map, s);
+                region.is_some_and(|r| waiting.any_in(r))
+            }) else {
                 continue;
             };
-            let Some(region) = self.reach.region(&self.map, stand) else {
-                continue;
-            };
-            if !waiting.any_in(region) {
-                continue;
-            }
             let Some((cid, path)) = self.nearest_waiting(stand, 1, &mut waiting).pop() else {
                 continue;
             };
@@ -362,12 +364,14 @@ mod tests {
     #[test]
     fn a_citizen_stands_on_a_floor_or_beside_a_wall() {
         let w = testkit::hall();
-        assert_eq!(w.engrave_stand(at(10, 5)), Some(at(10, 5)));
-        assert_eq!(w.engrave_stand(at(10, 16)), Some(at(10, 15)));
-        assert_eq!(w.engrave_stand(at(10, -1)), Some(at(10, 0)));
-        assert_eq!(w.engrave_stand(at(40, 5)), Some(at(39, 5)));
-        assert_eq!(w.engrave_stand(at(-1, 5)), Some(at(0, 5)));
-        assert_eq!(w.engrave_stand(at(40, 16)), None);
+        let stand = |p| w.engrave_stands(p).next();
+        assert_eq!(stand(at(10, 5)), Some(at(10, 5)));
+        assert_eq!(stand(at(10, 16)), Some(at(10, 15)));
+        assert_eq!(stand(at(10, -1)), Some(at(10, 0)));
+        assert_eq!(stand(at(40, 5)), Some(at(39, 5)));
+        assert_eq!(stand(at(-1, 5)), Some(at(0, 5)));
+        assert_eq!(stand(at(40, 16)), Some(at(39, 15)), "a corner");
+        assert_eq!(stand(at(41, 17)), None);
     }
 
     #[test]

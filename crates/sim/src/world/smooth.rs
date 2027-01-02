@@ -19,7 +19,7 @@ pub const SPLENDID_ROOM: u32 = 150;
 /// Smoothers one assignment pass sends out.
 const SMOOTH_TRIPS_PER_PASS: usize = 4;
 
-/// A citizen smoothing a tile from `stand`, the tile or one beside it.
+/// A citizen smoothing a tile from `stand`, the tile or one next to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Smooth {
     pub at: Pos,
@@ -237,15 +237,12 @@ impl World {
             if waiting.is_empty() || trips == SMOOTH_TRIPS_PER_PASS {
                 break;
             }
-            let Some(stand) = self.engrave_stand(at) else {
+            let Some(stand) = self.engrave_stands(at).find(|&s| {
+                let region = self.reach.region(&self.map, s);
+                region.is_some_and(|r| waiting.any_in(r))
+            }) else {
                 continue;
             };
-            let Some(region) = self.reach.region(&self.map, stand) else {
-                continue;
-            };
-            if !waiting.any_in(region) {
-                continue;
-            }
             let Some((cid, path)) = self.nearest_waiting(stand, 1, &mut waiting).pop() else {
                 continue;
             };
@@ -330,5 +327,138 @@ impl World {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::autofort::{AutoPart, PartCfg};
+    use super::super::autoplan_life::plan_bedroom;
+    use super::super::testkit::{self, Z};
+    use super::*;
+    use crate::{Map, Post, Rank, Tile, ZoneKind};
+
+    /// A room of floor, 3 by 2 from 10,10, dug in solid rock, with one
+    /// citizen in it. The corners of its walls are at 9,9, 13,9, 9,12 and 13,12.
+    fn dug_room() -> (World, CitizenId) {
+        dug(&[])
+    }
+
+    /// The same, with more floor dug elsewhere before anyone looked.
+    fn dug(more: &[Pos]) -> (World, CitizenId) {
+        let mut map = Map::new(2, 2, 1, Tile::new(material::STONE, Shape::Wall));
+        for y in 10..12 {
+            for x in 10..13 {
+                map.set(Pos::new(x, y, Z), Tile::new(material::STONE, Shape::Floor));
+            }
+        }
+        map.reveal_from([Pos::new(11, 11, Z)]);
+        for &p in more {
+            let floor = Tile::new(material::STONE, Shape::Floor);
+            map.set(p, floor.with_revealed(true));
+        }
+        let mut w = World::new(map);
+        let cid = testkit::citizen(&mut w, 11, 11);
+        w.citizens.get_mut(cid).unwrap().labors = Labors::ALL;
+        (w, cid)
+    }
+
+    fn corners() -> [Pos; 4] {
+        [(9, 9), (13, 9), (9, 12), (13, 12)].map(|(x, y)| Pos::new(x, y, Z))
+    }
+
+    fn walls() -> Area {
+        Area::new(Pos::new(9, 9, Z), Pos::new(13, 12, Z))
+    }
+
+    #[test]
+    fn a_dug_room_is_smoothed_and_engraved_corners_and_all() {
+        let (mut w, _) = dug_room();
+        w.mark_smooth(walls(), true);
+        assert!(corners().iter().all(|p| w.smooth.contains(p)), "revealed");
+        for _ in 0..6000 {
+            w.step();
+        }
+        assert!(w.smooth.is_empty(), "left: {:?}", w.smooth);
+        assert!(walls().positions().all(|p| w.smoothed.contains(&p)));
+        w.mark_engrave(walls(), true);
+        for _ in 0..12000 {
+            w.step();
+        }
+        assert!(w.engrave.is_empty(), "left: {:?}", w.engrave);
+        assert!(corners().iter().all(|&p| w.engraving(p).is_some()));
+    }
+
+    /// The bedroom over the dug room, and what the auto fort does next.
+    fn next_step(w: &World) -> String {
+        plan_bedroom(w, &PartCfg::new(AutoPart::BedroomQuality))[0]
+            .label
+            .clone()
+    }
+
+    fn bedroom(w: &mut World, owner: CitizenId) {
+        let area = Area::new(Pos::new(10, 10, Z), Pos::new(12, 11, Z));
+        w.set_zone(area, Some(ZoneKind::Bedroom));
+        w.furniture.insert(Pos::new(12, 11, Z), Furniture::Bed);
+        let (zone, _) = w.zone_at(area.min()).expect("zone");
+        // As the auto fort does it: not locked by the player.
+        w.zones.get_mut(zone).expect("zone").owner = Some(owner);
+        // The noble's room is raised the furthest.
+        w.posts[Post::Noble.code()] = Some(owner);
+        w.rank = Rank::Village;
+    }
+
+    #[test]
+    fn the_auto_forts_bedroom_goes_on_past_the_smoothing() {
+        let (mut w, cid) = dug_room();
+        bedroom(&mut w, cid);
+        let first = plan_bedroom(&w, &PartCfg::new(AutoPart::BedroomQuality));
+        assert!(first[0].label.starts_with("Smooth"), "{}", first[0].label);
+        for c in first[0].commands.clone() {
+            w.submit(c);
+        }
+        for _ in 0..6000 {
+            w.step();
+        }
+        let next = next_step(&w);
+        assert!(next.starts_with("Engrave"), "{next}, left: {:?}", w.smooth);
+    }
+
+    #[test]
+    fn an_order_nobody_can_reach_does_not_hold_up_the_room() {
+        let (mut w, cid) = dug_room();
+        bedroom(&mut w, cid);
+        let corner = Pos::new(9, 9, Z);
+        let room = w.zones().iter().next().expect("zone").1.clone();
+        let rest: Vec<Pos> = w.room_box(&room).positions().collect();
+        w.smoothed.extend(rest);
+        w.smoothed.remove(&corner);
+        w.smooth.insert(corner);
+        let waiting = next_step(&w);
+        assert!(
+            !waiting.starts_with("Engrave"),
+            "{waiting}: somebody can get there"
+        );
+        // The one floor that corners it is walled up again.
+        w.map
+            .set(Pos::new(10, 10, Z), Tile::new(material::STONE, Shape::Wall));
+        w.step();
+        assert!(w.engrave_stands(corner).next().is_none());
+        assert!(w.smooth.contains(&corner));
+        let next = next_step(&w);
+        assert!(
+            next.starts_with("Engrave"),
+            "the corner holds it up: {next}"
+        );
+    }
+
+    #[test]
+    fn a_sealed_hollow_behind_a_corner_does_not_keep_it_rough() {
+        let (mut w, _) = dug(&[Pos::new(14, 9, Z)]);
+        w.mark_smooth(walls(), true);
+        for _ in 0..6000 {
+            w.step();
+        }
+        assert!(walls().positions().all(|p| w.smoothed.contains(&p)));
     }
 }

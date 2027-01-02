@@ -659,11 +659,22 @@ impl World {
         }
     }
 
+    /// Whether somebody in the room could get to where `p` is worked on.
+    fn reached_from(&self, room: Area, p: Pos) -> bool {
+        let region = |q| self.reach.region(&self.map, q);
+        self.engrave_stands(p)
+            .filter_map(region)
+            .any(|r| room.positions().any(|q| region(q) == Some(r)))
+    }
+
     /// The next step to raise a room's value, or `None` when nothing is
     /// left to do or smoothing is still being done there.
     fn room_step(&self, z: &Zone, owner: &str) -> Option<Proposal> {
         let area = self.room_box(z);
-        if area.positions().any(|p| self.smooth_marks().contains(&p)) {
+        if area
+            .positions()
+            .any(|p| self.smooth_marks().contains(&p) && self.reached_from(z.area, p))
+        {
             return None;
         }
         let rough = area.positions().any(|p| self.smooth_open(p));
