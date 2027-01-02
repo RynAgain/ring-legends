@@ -863,8 +863,8 @@ impl World {
         }
     }
 
-    /// Moves every animal on `at` to `landing`, which a caller found
-    /// walkable, when `at` stopped being walkable.
+    /// Moves every animal, raider and monster on `at` to `landing`, which a
+    /// caller found walkable, when `at` stopped being walkable.
     pub(super) fn displace_animals(&mut self, at: Pos, landing: Pos) {
         for index in 0..self.animals.slot_count() {
             let Some(id) = self.animals.id_at(index) else {
@@ -885,6 +885,10 @@ impl World {
                 r.pos = landing;
                 r.path.clear();
             }
+        }
+        for m in self.monsters.list.iter_mut().filter(|m| m.pos == at) {
+            m.pos = landing;
+            m.path.clear();
         }
     }
 }

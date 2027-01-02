@@ -1047,4 +1047,15 @@ mod tests {
         assert_eq!(w.jobs().len(), 0);
         assert_eq!(w.fluid.intakes.len(), 4);
     }
+
+    #[test]
+    fn a_monster_is_pushed_out_of_new_obsidian() {
+        let mut w = hall();
+        let p = Pos::new(10, 5, Z);
+        w.place_megabeast(crate::BeastKind::Roc, p);
+        w.quench(p);
+        assert!(!w.map.walkable(p), "obsidian");
+        let at = w.monsters.list[0].pos;
+        assert!(at != p && w.map.walkable(at), "left at {at:?}");
+    }
 }

@@ -989,12 +989,6 @@ impl World {
             under[k] = self.map.get(q);
             self.close_tile(q, Tile::new(material::BLOCK, Shape::Wall), landing);
         }
-        for m in self.monsters.list.iter_mut() {
-            if zone.contains(&m.pos) {
-                m.pos = landing;
-                m.path.clear();
-            }
-        }
         self.set_piston(p, |pi| {
             pi.extended = true;
             pi.under = under;
@@ -1934,6 +1928,29 @@ mod tests {
             assert_eq!(done, crushes, "demon {demon}");
             assert!(w.combat_log().iter().any(|l| l.contains("moving wall")));
         }
+    }
+
+    #[test]
+    fn a_rising_bridge_pushes_a_monster_clear() {
+        let mut w = scene(1, 1);
+        let p = Pos::new(M - 6, M + 3, Z);
+        w.map.set(p, Tile::new(material::STONE, Shape::Floor));
+        w.map.reveal_from([p]);
+        w.reach.link(&w.map, p);
+        w.submit(Command::PlaceMechanism {
+            area: Area::single(p),
+            kind: MechKind::Bridge,
+        });
+        w.apply_pending();
+        w.place_megabeast(BeastKind::Roc, p);
+        let Some(Mech::Bridge(b)) = w.mechs.get_mut(&p) else {
+            panic!("a bridge");
+        };
+        b.want_raised = true;
+        w.settle_bridge(p);
+        assert!(!w.map.walkable(p), "raised");
+        let at = w.monsters.list[0].pos;
+        assert!(at != p && w.map.walkable(at), "left at {at:?}");
     }
 
     #[test]
