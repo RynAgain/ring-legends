@@ -120,6 +120,8 @@ pub enum Kind {
     WaterShort,
     /// Citizens in tattered clothes.
     Ragged,
+    /// Too few winter clothes, with the cold near.
+    NoWinterClothes,
 }
 
 /// Which fix a policy alert asks for, for the fix buttons to fill in.
@@ -136,6 +138,7 @@ pub enum FixKind {
     Power,
     Water,
     Clothes,
+    WinterClothes,
 }
 
 impl FixKind {
@@ -150,6 +153,7 @@ impl FixKind {
             FixKind::Power => Kind::PowerShort,
             FixKind::Water => Kind::WaterShort,
             FixKind::Clothes => Kind::Ragged,
+            FixKind::WinterClothes => Kind::NoWinterClothes,
         }
     }
 
@@ -160,13 +164,13 @@ impl FixKind {
             FixKind::Food | FixKind::Drink => AutoPart::Food,
             FixKind::Workshop => AutoPart::Production,
             FixKind::Power | FixKind::Water => AutoPart::Machines,
-            FixKind::Clothes => AutoPart::Clothing,
+            FixKind::Clothes | FixKind::WinterClothes => AutoPart::Clothing,
         }
     }
 }
 
 impl Kind {
-    pub const ALL: [Kind; 45] = [
+    pub const ALL: [Kind; 46] = [
         Kind::RaidSeen,
         Kind::RaidersOnMap,
         Kind::Siege,
@@ -212,6 +216,7 @@ impl Kind {
         Kind::PowerShort,
         Kind::WaterShort,
         Kind::Ragged,
+        Kind::NoWinterClothes,
     ];
 
     fn is_death(self) -> bool {
@@ -282,6 +287,7 @@ impl Kind {
             Kind::PowerShort => "Power short",
             Kind::WaterShort => "Water short",
             Kind::Ragged => "Tattered clothes",
+            Kind::NoWinterClothes => "Winter clothes",
         }
     }
 
@@ -355,8 +361,12 @@ impl Settings {
                 _ => continue,
             };
             let mut bits: Vec<bool> = bits.chars().map(|c| c == '1').collect();
-            // A file from before struck water or written books had a kind.
-            for (missing, new) in [(2, Kind::StruckWater), (1, Kind::BookWritten)] {
+            // A file from before one of these had a kind, the oldest first.
+            for (missing, new) in [
+                (3, Kind::StruckWater),
+                (2, Kind::BookWritten),
+                (1, Kind::NoWinterClothes),
+            ] {
                 if bits.len() + missing == target.len() {
                     bits.insert(new as usize, target[new as usize]);
                 }
@@ -2129,7 +2139,11 @@ mod tests {
         s.save(&dir).unwrap();
         assert_eq!(Settings::load(&dir), s);
         let mut old = s.to_text();
-        for (short, new) in [(1, Kind::BookWritten), (2, Kind::StruckWater)] {
+        for (short, new) in [
+            (1, Kind::NoWinterClothes),
+            (2, Kind::BookWritten),
+            (3, Kind::StruckWater),
+        ] {
             let at = new as usize + "pause ".len();
             old = (old.lines())
                 .map(|l| format!("{}{}\n", &l[..at], &l[at + 1..]))
@@ -2144,13 +2158,13 @@ mod tests {
     }
 
     #[test]
-    fn there_are_forty_five_kinds_each_with_its_own_ascii_label_and_the_quiet_ones_never_pause() {
-        assert_eq!(Kind::ALL.len(), 45);
+    fn there_are_forty_six_kinds_each_with_its_own_ascii_label_and_the_quiet_ones_never_pause() {
+        assert_eq!(Kind::ALL.len(), 46);
         let mut labels: Vec<_> = Kind::ALL.iter().map(|k| k.label()).collect();
         assert!(labels.iter().all(|l| l.is_ascii() && !l.is_empty()));
         labels.sort_unstable();
         labels.dedup();
-        assert_eq!(labels.len(), 45, "labels are distinct");
+        assert_eq!(labels.len(), 46, "labels are distinct");
         for (i, kind) in Kind::ALL.into_iter().enumerate() {
             assert_eq!(kind as usize, i, "ALL is in declaration order");
         }

@@ -23,6 +23,10 @@ const FILL_WARN: u8 = 75;
 pub const POWER_BAD: u8 = 50;
 pub const POWER_WARN: u8 = 90;
 
+/// Days before the cold at which too few winter clothes are worth a word:
+/// time for a loom to make a set for each of a small colony.
+const COLD_WARN_DAYS: u64 = 30;
+
 const GOOD: Color = Color::srgb(0.55, 0.9, 0.55);
 const WARN: Color = Color::srgb(1.0, 0.75, 0.35);
 const BAD: Color = Color::srgb(0.95, 0.45, 0.4);
@@ -77,6 +81,36 @@ pub struct Snapshot {
     pub report: NeedsReport,
     pub spots: Spots,
     pub districts: Vec<DistrictBeds>,
+    pub clothes: Clothes,
+}
+
+/// Sets of clothes: citizens due one, and spare ones to give them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Clothes {
+    pub due: usize,
+    pub spare: usize,
+    /// The same of winter clothes, where it gets cold.
+    pub winter: Option<(usize, usize)>,
+    /// With winter clothes short, the days until they are needed, if that
+    /// is soon.
+    pub cold_in: Option<u64>,
+}
+
+impl Clothes {
+    fn take(world: &World) -> Clothes {
+        let (due, spare) = (
+            world.due_winter_clothes_count(),
+            world.spare_winter_clothes(),
+        );
+        Clothes {
+            due: world.due_clothes_count(),
+            spare: world.spare_clothes(),
+            winter: world.gets_cold().then_some((due, spare)),
+            cold_in: (due > spare)
+                .then(|| world.winter_wear_within(COLD_WARN_DAYS))
+                .flatten(),
+        }
+    }
 }
 
 impl Snapshot {
@@ -86,6 +120,7 @@ impl Snapshot {
             report: world.needs_report(),
             spots: spots(world),
             districts: world.district_beds(),
+            clothes: Clothes::take(world),
         }
     }
 
@@ -271,6 +306,50 @@ fn seats_line(report: &NeedsReport) -> Line {
     }
 }
 
+fn clothes_lines(snap: &Snapshot) -> Vec<Line> {
+    let c = &snap.clothes;
+    let many = |due: usize| due * 4 >= snap.report.beds.people;
+    let status = match c.due > c.spare {
+        true if many(c.due) => Status::Bad,
+        true => Status::Warn,
+        false => Status::Good,
+    };
+    let text = format!("Clothes {} due, {} spare", c.due, c.spare);
+    let mut out = vec![row(text, status, None, Some(FixKind::Clothes))];
+    if let Some((due, spare)) = c.winter {
+        let (when, status) = match c.cold_in {
+            Some(0) if many(due) => (", cold now".to_string(), Status::Bad),
+            Some(0) => (", cold now".to_string(), Status::Warn),
+            Some(d) => (format!(", cold in {d}d"), Status::Warn),
+            None if due > spare => (String::new(), Status::Plain),
+            None => (String::new(), Status::Good),
+        };
+        let text = format!("Winter clothes {due} due, {spare} spare{when}");
+        out.push(row(text, status, None, Some(FixKind::WinterClothes)));
+    }
+    out
+}
+
+fn winter_gap(snap: &Snapshot) -> Option<Gap> {
+    let days = snap.clothes.cold_in?;
+    let (due, spare) = snap.clothes.winter?;
+    let who = match due - spare {
+        1 => "1 citizen".to_string(),
+        n => format!("{n} citizens"),
+    };
+    let when = match days {
+        0 => "it is cold".to_string(),
+        1 => "cold in 1 day".to_string(),
+        n => format!("cold in {n} days"),
+    };
+    Some(gap(
+        FixKind::WinterClothes,
+        format!("No winter clothes for {who}, {when}"),
+        days == 0 && due * 4 >= snap.report.beds.people,
+        None,
+    ))
+}
+
 fn workshop_lines(snap: &Snapshot) -> Vec<Line> {
     snap.report
         .workshops
@@ -394,6 +473,7 @@ fn lines(snap: &Snapshot) -> Vec<Line> {
         stock_line("Drink", &r.drink, snap.spots.stockpile, FixKind::Drink),
         seats_line(r),
     ]);
+    out.extend(clothes_lines(snap));
     out.extend(workshop_lines(snap));
     out.extend(store_lines(snap));
     out.push(jobs_line(r));
@@ -498,7 +578,7 @@ fn goal(what: FixKind) -> Option<FixGoal> {
         FixKind::Food => FixGoal::Food,
         FixKind::Drink => FixGoal::Drink,
         FixKind::Workshop => FixGoal::Starved,
-        FixKind::Clothes => FixGoal::Clothes,
+        FixKind::Clothes | FixKind::WinterClothes => FixGoal::Clothes,
         FixKind::Power | FixKind::Water => return None,
     })
 }
@@ -691,6 +771,7 @@ pub fn gaps(snap: &Snapshot) -> Vec<Gap> {
         store_gap(snap),
         power_gap(r, snap.spots.short_power),
         water_gap(snap),
+        winter_gap(snap),
     ]
     .into_iter()
     .flatten()

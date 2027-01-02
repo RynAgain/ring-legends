@@ -1560,7 +1560,12 @@ fn chest_page(world: &World, at: Pos) -> Vec<PanelLine> {
         ));
         let holds = match (piece, world.things_of(id)) {
             (sim::Furniture::Wardrobe, _) => {
-                format!("Clothes: {}", hud::spares_text(world.pack_sets(id)))
+                let other = match world.set_away(id) {
+                    Some(_) if world.in_winter_clothes(id) => "normal set, ",
+                    Some(_) => "winter set, ",
+                    None => "",
+                };
+                format!("Clothes: {other}{}", hud::spares_text(world.pack_sets(id)))
             }
             (_, []) => "Empty".to_string(),
             (_, own) => capital(&hud::things_text(world, own)),

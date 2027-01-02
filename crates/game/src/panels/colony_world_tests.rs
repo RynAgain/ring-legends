@@ -248,6 +248,12 @@ fn calm_snapshot() -> planner::Snapshot {
     snap.report.machines.water.pumps_running = snap.report.machines.water.pumps;
     snap.districts.clear();
     snap.spots.starved.clear();
+    snap.clothes = planner::Clothes {
+        due: 0,
+        spare: 0,
+        winter: None,
+        cold_in: None,
+    };
     snap
 }
 
@@ -298,6 +304,50 @@ fn the_next_thing_is_the_top_unmet_need_and_gone_when_none() {
     let (text, fix) = planner::next_need(&snap).expect("a need is unmet");
     assert_eq!(fix, alerts::FixKind::Food);
     assert!(text.starts_with("Food"), "{text}");
+}
+
+/// Told a month ahead, not in summer, and not once there are enough.
+#[test]
+fn too_few_winter_clothes_are_told_before_the_cold() {
+    let mut sim = new_sim(1, AREA);
+    let text = |sim: &Sim, day: u64| {
+        let world = crate::land_shots::later(sim, ("", day, 0)).world;
+        let gaps = planner::gaps(&planner::Snapshot::take(&world));
+        let mut gaps = gaps.into_iter();
+        gaps.find(|g| g.what == alerts::FixKind::WinterClothes)
+            .map(|g| g.text)
+    };
+    let climate = |sim: &mut Sim, temperature| {
+        let mut map = sim.world.world_map().clone();
+        map.climate = Some(sim::Climate {
+            temperature,
+            rain: 50,
+        });
+        sim.world.set_world_map(map);
+    };
+    climate(&mut sim, 20);
+    assert!((60..160).step_by(10).all(|day| text(&sim, day).is_none()));
+    climate(&mut sim, 6);
+    assert_eq!(text(&sim, 60), None);
+    let first = (60..160)
+        .find(|&day| text(&sim, day).is_some())
+        .expect("a warning");
+    let people = sim.world.citizens().len();
+    assert_eq!(
+        text(&sim, first).unwrap(),
+        format!("No winter clothes for {people} citizens, cold in 30 days")
+    );
+    assert!(text(&sim, first + 30).unwrap().ends_with(", it is cold"));
+    let at = sim.world.citizens().iter().next().unwrap().1.pos;
+    for _ in 0..people {
+        sim.world.submit(Command::AddItem {
+            at,
+            kind: sim::ItemKind::WinterClothes,
+            material: sim::material::CLOTH,
+        });
+    }
+    sim.world.apply_pending();
+    assert_eq!(text(&sim, first), None);
 }
 
 #[test]

@@ -311,6 +311,15 @@ fn gear_tab(blocks: &mut Vec<Block>, sim: &Sim, id: CitizenId, card: &hud::Card)
             Tone::Normal
         },
     );
+    notes_of(
+        blocks,
+        &card.winter_clothes,
+        if card.no_winter_clothes {
+            Tone::Warn
+        } else {
+            Tone::Normal
+        },
+    );
     let worn = sim
         .world
         .citizens()
@@ -553,6 +562,7 @@ mod tests {
                 &card.show,
                 &card.bedroom,
                 &card.clothes,
+                &card.winter_clothes,
                 &card.things,
                 &card.skills,
                 &card.fame,

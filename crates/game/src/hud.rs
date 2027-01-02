@@ -300,6 +300,11 @@ pub(crate) struct Card {
     pub bedroom: String,
     /// "Clothes: cloth, 43 days left, 5 spares".
     pub clothes: String,
+    /// "Winter clothes: cloth, 90 days left, in the wardrobe", or empty
+    /// where it never gets cold.
+    pub winter_clothes: String,
+    /// It gets cold here, and they have no winter clothes.
+    pub no_winter_clothes: bool,
     /// "Own things: bone carving, copper coin", or empty.
     pub things: String,
     pub tattered: bool,
@@ -421,11 +426,15 @@ pub(crate) fn card(sim: &Sim, view: &View) -> Option<Card> {
             }
         ),
         clothes: clothes_line(
-            world.clothes_left(id),
-            world.clad_warm(id),
+            set_of(world, id, false),
             world.pack_sets(id),
             world.hangs_clothes(id),
         ),
+        winter_clothes: match set_of(world, id, true) {
+            SetOf { days: 0, .. } if !world.gets_cold() => String::new(),
+            set => winter_line(set, world.hangs_clothes(id)),
+        },
+        no_winter_clothes: world.gets_cold() && world.winter_left(id) == 0,
         things: match world.things_of(id) {
             [] => String::new(),
             own => format!("Own things: {}", things_text(world, own)),
@@ -460,20 +469,69 @@ pub(crate) fn spares_text(spares: usize) -> String {
     }
 }
 
-/// What they wear, how long it lasts and the spare sets they have.
-fn clothes_line(days: u16, warm: bool, spares: usize, hung: bool) -> String {
-    let made_of = if warm { "warm leather" } else { "cloth" };
-    let worn = match days {
-        0 => "rags".to_string(),
-        1 => format!("{made_of}, 1 day left"),
-        n => format!("{made_of}, {n} days left"),
-    };
-    let place = if hung && spares > 0 {
-        " in the wardrobe"
+/// One of the two sets of clothes someone has.
+#[derive(Clone, Copy)]
+struct SetOf {
+    days: u16,
+    warm: bool,
+    on: bool,
+}
+
+fn set_of(world: &World, id: CitizenId, winter: bool) -> SetOf {
+    let on = world.in_winter_clothes(id) == winter;
+    let (days, warm) = if on {
+        (world.clothes_left(id), world.clad_warm(id))
     } else {
-        ""
+        let away = world.set_away(id);
+        away.map_or((0, false), |a| (a.left, a.made == material::LEATHER))
     };
-    format!("Clothes: {worn}, {}{place}", spares_text(spares))
+    SetOf { days, warm, on }
+}
+
+fn days_left(days: u16) -> String {
+    match days {
+        1 => "1 day left".to_string(),
+        n => format!("{n} days left"),
+    }
+}
+
+/// Where a set that is not on is kept.
+fn kept(hung: bool) -> &'static str {
+    if hung {
+        "in the wardrobe"
+    } else {
+        "in the pack"
+    }
+}
+
+/// Their normal set, how long it lasts and the spare ones they have.
+fn clothes_line(set: SetOf, spares: usize, hung: bool) -> String {
+    let made_of = if set.warm { "warm leather" } else { "cloth" };
+    let normal = match (set.days, set.on) {
+        (0, true) => "rags".to_string(),
+        (0, false) => "none".to_string(),
+        (n, true) => format!("{made_of}, {}", days_left(n)),
+        (n, false) => format!("{made_of}, {}, {}", days_left(n), kept(hung)),
+    };
+    let spares = spares_text(spares)
+        + if hung && spares > 0 {
+            " in the wardrobe"
+        } else {
+            ""
+        };
+    format!("Clothes: {normal}, {spares}")
+}
+
+fn winter_line(set: SetOf, hung: bool) -> String {
+    if set.days == 0 {
+        return "Winter clothes: none".to_string();
+    }
+    let made_of = if set.warm { "leather" } else { "cloth" };
+    let place = if set.on { "worn" } else { kept(hung) };
+    format!(
+        "Winter clothes: {made_of}, {}, {place}",
+        days_left(set.days)
+    )
 }
 
 /// How many masterworks they made, as the history tells it.
@@ -2421,7 +2479,7 @@ pub(crate) fn idle_blow(line: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{care_words, clothes_line, idle_blow, phrases, water_words};
+    use super::{SetOf, care_words, clothes_line, idle_blow, phrases, water_words, winter_line};
     use sim::{Area, Command, Map, Pos, Shape, Tile, World, material};
 
     #[test]
@@ -2462,31 +2520,56 @@ mod tests {
 
     #[test]
     fn clothes_say_what_they_are_how_long_they_last_and_the_spares() {
-        for (days, warm, spares, hung, said) in [
+        let set = |days, warm, on| SetOf { days, warm, on };
+        for (set, spares, hung, said) in [
             (
-                43,
-                false,
+                set(43, false, true),
                 5,
                 false,
                 "Clothes: cloth, 43 days left, 5 spares",
             ),
             (
-                1,
-                true,
+                set(1, true, true),
                 1,
                 false,
                 "Clothes: warm leather, 1 day left, 1 spare",
             ),
-            (0, true, 0, true, "Clothes: rags, no spares"),
+            (set(0, true, true), 0, true, "Clothes: rags, no spares"),
+            (set(0, false, false), 0, true, "Clothes: none, no spares"),
             (
-                9,
-                false,
+                set(9, false, true),
                 2,
                 true,
                 "Clothes: cloth, 9 days left, 2 spares in the wardrobe",
             ),
+            (
+                set(9, false, false),
+                0,
+                false,
+                "Clothes: cloth, 9 days left, in the pack, no spares",
+            ),
         ] {
-            assert_eq!(clothes_line(days, warm, spares, hung), said);
+            assert_eq!(clothes_line(set, spares, hung), said);
+        }
+        for (set, hung, said) in [
+            (
+                set(90, true, true),
+                true,
+                "Winter clothes: leather, 90 days left, worn",
+            ),
+            (
+                set(1, false, false),
+                true,
+                "Winter clothes: cloth, 1 day left, in the wardrobe",
+            ),
+            (
+                set(8, false, false),
+                false,
+                "Winter clothes: cloth, 8 days left, in the pack",
+            ),
+            (set(0, false, false), true, "Winter clothes: none"),
+        ] {
+            assert_eq!(winter_line(set, hung), said);
         }
     }
 
