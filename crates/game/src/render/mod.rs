@@ -542,6 +542,11 @@ impl TreeLook {
         !self.cave && self.wood != material::PINE
     }
 
+    /// Whether moss grows on it, at the foot.
+    pub fn mossy(&self) -> bool {
+        !self.cave && self.part == sim::TreePart::Base && pixel::form(self.form).shape == 1
+    }
+
     /// A grown tree's crown casts a shadow; a sapling, trunk or branch
     /// does not.
     pub fn shades(&self) -> bool {

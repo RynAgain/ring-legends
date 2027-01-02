@@ -1135,7 +1135,7 @@ mod tests {
                 form,
             };
             (0..32 * 32)
-                .map(|i| trunk_side(look, i % 32, i / 32))
+                .map(|i| trunk_side(look, Default::default(), i % 32, i / 32))
                 .collect::<Vec<_>>()
         };
         let seen: BTreeSet<_> = (0..TREE_FORMS).map(bark).collect();

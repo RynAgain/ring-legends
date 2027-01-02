@@ -146,6 +146,12 @@ fn on(cover: u8, x: i32, y: i32, under: Option<i32>, leaves: bool) -> Option<Rgb
     lies.then(|| if under == Some(deep) { SHADED } else { LIT })
 }
 
+/// Snow banked against what stands, at a pixel `up` pixels over the ground.
+pub(crate) fn banked(cover: u8, x: i32, up: i32) -> Option<Rgb> {
+    let deep = i32::from(cover) * 2 + (noise(x / 3, 0, 91) % 3) as i32 - 1;
+    (cover > 0 && up <= deep).then_some(if up == deep { SHADED } else { LIT })
+}
+
 /// Bark as bright as this would be lost before snow but for an [`EDGE`].
 const PALE: u8 = 150;
 const EDGE: Rgb = [92, 98, 110];

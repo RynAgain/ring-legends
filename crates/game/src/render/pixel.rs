@@ -688,7 +688,7 @@ const fn scaled(c: Rgb, percent: u32) -> Rgb {
 /// [`super::tree_form`]). Lengths are pixels of a tile.
 pub(super) struct Form {
     /// Which of the kind's four crown outlines.
-    shape: u8,
+    pub(super) shape: u8,
     /// Crown size against the full one.
     size: f32,
     /// How far the crown leans off its stem, east when positive.
@@ -1066,6 +1066,18 @@ fn sapling_pixel(look: TreeLook, px: i32, py: i32) -> Option<Rgb> {
     }
 }
 
+/// Moss at a pixel of a trunk's foot: brown where the grass is, and under
+/// the snow that banks against it.
+fn moss(year: Year, px: i32, py: i32) -> Rgb {
+    let up = PX - 1 - py;
+    if let Some(snow) = snow::banked(year.cover, px, up) {
+        return snow;
+    }
+    let c = mix(MOSS, [136, 128, 66], year.dry() * 0.6);
+    let c = mix(c, [110, 104, 58], year.turn() * 0.5);
+    mix(c, [98, 84, 60], year.bare() * (0.8 - year.fresh() * 0.4))
+}
+
 /// Bark with a lit left edge and dark grain, the same on every trunk level
 /// so the column reads as one tree.
 fn bark(n: u8, half: i32, px: i32, py: i32) -> Rgb {
@@ -1164,7 +1176,7 @@ fn branch_pixel(n: u8, px: i32, py: i32) -> Option<Rgb> {
 
 /// What a trunk's side shows in first person, which is a third as wide as
 /// it is tall on screen, so the bark's pattern is spread out across it.
-pub(crate) fn trunk_side(look: TreeLook, x: i32, y: i32) -> Rgb {
+pub(crate) fn trunk_side(look: TreeLook, year: Year, x: i32, y: i32) -> Rgb {
     let f = form(look.form);
     // A mark painted round the trunk.
     if look.marked && (11..15).contains(&y) {
@@ -1197,9 +1209,9 @@ pub(crate) fn trunk_side(look: TreeLook, x: i32, y: i32) -> Rgb {
     let (kx, ky) = (x % 13 - 6, (y + i32::from(look.form) * 5) % 31 - 15);
     // Ragged at its top, thickest at the ground.
     let reach = PX - 5 - (noise(column / 2, 0, 5) % 12) as i32;
-    let moss = look.part == TreePart::Base && f.shape == 1 && row >= reach;
-    if moss && noise(column, row / 2, 9) % 6 < (row - reach) as u32 + 2 {
-        MOSS
+    let mossy = look.mossy() && row >= reach;
+    if mossy && noise(column, row / 2, 9) % 6 < (row - reach) as u32 + 2 {
+        moss(year, column, row)
     } else if f.shape >= 2 && kx == 0 && ky * ky <= 4 {
         scale(c, 0.72)
     } else {
@@ -1234,7 +1246,11 @@ pub(super) fn standing_tree(look: TreeLook, year: Year, px: i32, py: i32) -> Opt
         marked: false,
         ..look
     };
-    let leaves = tree_pixel(look, px, py).is_some_and(|c| c == LEAVES || c == LEAVES_DARK);
+    let plain = tree_pixel(look, px, py)?;
+    if plain == MOSS {
+        return Some(moss(year, px, py));
+    }
+    let leaves = plain == LEAVES || plain == LEAVES_DARK;
     snow::upon(year.cover, (px, py), leaves && !look.sheds(), |x, y| {
         let y = y.max(least);
         let c = tree_pixel(look, x, y)?;
@@ -2456,6 +2472,13 @@ mod tests {
         }
     }
 
+    fn look_of(form: u8) -> TreeLook {
+        TreeLook {
+            form,
+            ..look(TreePart::Base)
+        }
+    }
+
     fn cave_look(part: TreePart) -> TreeLook {
         TreeLook {
             cave: true,
@@ -2511,6 +2534,40 @@ mod tests {
                     TreePart::ALL[j]
                 );
             }
+        }
+    }
+
+    #[test]
+    fn moss_browns_with_the_year_and_goes_under_snow() {
+        let summer = Year::default();
+        let winter = Year {
+            bare: 4,
+            turn: 4,
+            ..summer
+        };
+        let snowed = Year { cover: 4, ..winter };
+        let foot = TreeLook {
+            form: (0..TREE_FORMS)
+                .find(|&n| look_of(n).mossy())
+                .expect("a mossy form"),
+            ..look(TreePart::Base)
+        };
+        type Show<'a> = &'a dyn Fn(Year, i32, i32) -> Option<Rgb>;
+        let flat: Show = &|year, x, y| standing_tree(foot, year, x, y);
+        let side: Show = &|year, x, y| Some(trunk_side(foot, year, x, y));
+        for show in [flat, side] {
+            let mossy: Vec<_> = (0..PX * PX)
+                .map(|i| (i % PX, i / PX))
+                .filter(|&(x, y)| show(summer, x, y) == Some(MOSS))
+                .collect();
+            assert!(mossy.len() > 20);
+            for &(x, y) in &mossy {
+                let [r, g, _] = show(winter, x, y).unwrap();
+                assert!(r > g, "green in winter");
+            }
+            let white = |&&(x, y): &&(i32, i32)| show(snowed, x, y).unwrap()[2] > 200;
+            let low = mossy.iter().filter(|(_, y)| *y > 25);
+            assert!(low.clone().count() > 0 && low.clone().all(|p| white(&p)));
         }
     }
 

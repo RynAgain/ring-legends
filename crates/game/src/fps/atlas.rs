@@ -185,6 +185,7 @@ impl Tex {
         match self {
             Tex::Ground(..) | Tex::Outdoor(..) | Tex::Grown(..) => true,
             Tex::Tree(tree) => !tree.cave,
+            Tex::Bark(tree) => tree.mossy(),
             _ => false,
         }
     }
@@ -412,7 +413,7 @@ fn paint(art: &dyn Art, tex: Tex) -> Vec<[u8; 4]> {
         ),
         Tex::Bark(tree) => opaque(
             (0..PX * PX)
-                .map(|i| trunk_side(tree, (i % PX) as i32, (i / PX) as i32))
+                .map(|i| trunk_side(tree, art.drawn(), (i % PX) as i32, (i / PX) as i32))
                 .collect(),
         ),
         Tex::Tree(tree) => with(Decor {
