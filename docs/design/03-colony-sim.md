@@ -33,12 +33,16 @@ Status: in. `World::lost`, `Event::ColonyLost` at the last death and `Command::S
 
 ## Bodies and tombs
 
-- An adult citizen who dies on the map leaves a body where they fell. It lies on the floor below if they fell, and is washed to the nearest dry floor from deep water. Magma leaves none. Raiders, animals and beasts leave none yet.
+- An adult citizen who dies on the map leaves a body where they fell. It lies on the floor below if they fell, and is washed to the nearest dry floor from deep water. Magma leaves none.
+- **Strangers (#257).** A raider, or anyone else who never lived here, leaves a body of their own folk the same way, in the same list (`World.remains`), and is drawn in rough sacking where the colony's dead lie in linen. Their arms and loot fall as before. The hover and a click name them, their folk and the year. Animals leave carcasses, great beasts bones and demons ash.
 - Bodies are a list of their own in the world, not items: a body has no material, quality or worth and is never stored, sold or stolen.
 - A hauler carries a body to a free tile of a Tomb zone on any level they can walk to. A tile with a coffin comes first, and with the Family housing rule the tomb of their kin before that. Without a free tile the body waits. Nobody goes to a body, or to a grave, beside raiders, beasts, fire or magma.
 - Coffins are made of wood at the carpenter, of stone at the stonecutter and of metal at the forge, and set up from the Build menu. Taking one down leaves whoever lay in it in a plain grave. Digging away or walling up a grave brings the body out, to be buried again.
 - Grief, in mood lost and days from the death: for kin 12 for up to 20 days while the body lies, 6 for up to 10 in a grave, 5 in a coffin; for a friend 8 for up to 12, then 4 for up to 6, or 3 in a coffin. A burial replaces the grief of the death and never adds to it.
-- The auto fort lays out its tomb as before and makes no coffins.
+- **Burial pit (#257).** A zone for strangers, 8 to a tile (`PIT_HOLDS`). Haulers take the colony's own dead to their graves first, then strangers to the pit, at most 3 at once (`TRIPS_AT_ONCE`), and never to a tomb. Without a pit nobody is asked to do anything. The ground shows how full it is, and its page lists who lies there. Clearing the zone leaves them under the ground.
+- A stranger who lies out is bones after 10 days (`BODY_DAYS`) and gone 20 days later (`BONE_DAYS`). At most 24 bodies and 24 heaps of bones lie about (`BODIES_KEPT`): the oldest turn to bones, and then to nothing, first. These bones are no goods and no craft takes them.
+- Strangers lying within 6 tiles lower the mood by 1. Nobody grieves for them.
+- The auto fort lays out its tomb as before, and makes no coffins and no pit.
 
 ## Statues and fine rooms
 
@@ -66,7 +70,8 @@ Status: in. `World::lost`, `Event::ColonyLost` at the last death and `Command::S
 
 - The butcher gives a bone with each carcass (`BUTCHER_BONES`). A big animal leaves more carcasses, so it gives more: a burrowhop 1, a fernstag 3, a tuskhog 4, a gloomback 8.
 - A carcass rots into bones, one for each unit lost. One still lying off the stockpiles after 10 days (`CARCASS_PASSES`) is all bones.
-- A slain great beast of flesh leaves 12 bones of its own kind (wyrm, giant, roc, hydra, titan, or beast bone for a forgotten beast). Demons, cave animals and beasts of ice, smoke and the like leave none.
+- A slain great beast of flesh leaves 12 bones of its own kind (wyrm, giant, roc, hydra, titan, or beast bone for a forgotten beast). Cave animals and beasts of ice, smoke and the like leave none.
+- **Demon ash (#257).** A slain demon falls apart into 3 units of ash (`ASH_LEFT`) of what it was made of: iron, gold, obsidian, ice, salt, mist, smoke, fire, shadow or blood demon ash (`material::ash_of`). Each has its own colour and look. Nothing else gives it. A unit is worth 300, more than a flawless cut diamond (240). It is used as a cut gem is, see below.
 - The carpenter works bone into arrows, bolts, carvings, helms, mail and greaves. Armour of bone is as strong as wood, of beast bone as copper: both are weaker than iron. Carvings are for trade and wealth.
 - The colony keeps 80 plain bones (`BONES_KEPT`). Every 2 days half of those over it crumble, into the compost bin if there is one. Beast bones and carvings never crumble.
 - A citizen's body is not goods: it never rots, is never butchered and leaves no bones.
@@ -153,6 +158,7 @@ One screen lists every good the settlement has, where it is, how much is reserve
 - **Cut gems (#218).** A jeweler's workshop, built from 3 wood and 1 rough stone, cuts one rough gem into one cut gem. The cutter's skill sets how well: cut, fine cut or flawless, worth 1.5, 2 or 3 times the rough gem (`sim::CUT_PERCENT`), by the same roll that gives a made thing its quality. The work is the Crafting labor, like all other bench work with small tools. An order takes any gem or one named kind. Each gem and each cut lies on its own tile. The auto fort builds no jeweler and cuts nothing by itself.
 - **Plain jewellery (#218).** The jeweler makes rings (1 bar), amulets (2) and crowns (3) of silver, gold or syluvel. They hold no magic and no charge, and are not worn in a magic ring's place (see 05). Each bar made to jewellery is worth two and a half bars at plain quality and twelve and a half at masterwork. Once a day each citizen past infancy puts on at most one free piece: one ring and one amulet each, and a crown only for the noble or the ruler who lives here. Those with the least go first, and what lies in a vault stays there. Each piece worn lifts their mood by 1. The citizen card's Gear tab wears and takes off pieces by hand. A dead wearer's pieces lie where they fell.
 - **Gems set in things (#218).** The jeweler sets one cut gem in a finished ring, amulet, crown, chair, table, bed, coffin, chest, wardrobe, sword, war hammer, spear, shield, helm or statue that lies free. The crafter brings the thing to the bench as a brewer brings a barrel. The gem adds one and a half times its own worth (`sim::SET_PERCENT`), its name ends the name of the thing ("plain wood chair set with a fine cut ruby"), and it shows in the picture. A thing holds one gem, and it stays for good, also through a wearer's hands. Magic things and artifacts take none. A piece with a gem adds 2 to the value of the room it stands in, and worn jewellery with a gem lifts the mood by 2, up to 3 in all. One more kind is one more line in the jeweler's recipes and a spot for the gem in its picture.
+- **Demon ash set in things (#257).** One unit of ash goes wherever a cut gem goes, by the same orders ("sword set with fire demon ash"). An order for any cut gem takes ash too; an order can name one gem or one ash. A set gem or ash does nothing in a fight.
 
 ### Wood
 

@@ -72,7 +72,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Room value and quality | Match | M3 | Shown live while you build |
 | Zones: meeting area, bedroom, dormitory, dining hall, office | Improve | M2 | Stamps place, furnish and zone rooms in bulk, and a housing policy assigns them (see 11). Citizens claim a free bed on first sleep, couples share, manual choices win |
 | Zones: pen and pasture, pit and pond, garbage dump, water source, fishing, fruit gathering, sand and clay collection | Match | M2 (garbage, water, fruit), M3 (rest) | Started: the Gather order (Orders, drag an area) sends a farmer to pick ripe berries from wild bushes; tree fruit waits for ladders. |
-| Zones: hospital, tomb, barracks, archery range, dungeon, animal training | Match (hospital built) | M3 (hospital, tomb, training), M5 (dungeon), M7 (barracks, archery) | |
+| Zones: hospital, tomb, burial pit, barracks, archery range, dungeon, animal training | Match (hospital built) | M3 (hospital, tomb, training), M5 (dungeon), M7 (barracks, archery) | |
 | Room value from furniture, floors and walls; overlapping rooms | Improve | M2 | Value shown live while you build |
 | Burrows: assign citizens, limit workshop material sourcing to a burrow | Match | M2 | Also used for civilian alerts. In: painting, assigning, work and bed limits. Material sourcing limit built: a bench fetches input only from piles in its burrow |
 | Forbid and dump designations | Match | M2 | Plus auto-junk (see 07) |
@@ -142,7 +142,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Migrants and petitions | Improve | M4 + M5 | Migrants are real figures with pasts |
 | Visitors (performers, scholars, mercenaries, monster hunters) | Match | M5 | |
 | Strange moods and artifacts | Replace | M9 | Inspiration with material-tier rules (see 05) |
-| Ghosts, burial, coffins, memorial slabs | Match (burial and coffins built) | M3 | |
+| Ghosts, burial, coffins, memorial slabs | Match (burial, coffins and burial pits for strangers built) | M3 | |
 | Clothing and nudity thoughts | Match | M3 | |
 | Cave adaptation, sunlight and outdoors thoughts | Match | M3 | |
 | Children, play and childhood memories | Match | M3 | |

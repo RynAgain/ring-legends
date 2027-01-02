@@ -49,7 +49,7 @@ All original, defined in defs.
 
 ## Casting cost
 
-- **Charge** from a ley site or a charged focus item.
+- **Charge** from a ley site or a charged focus item, which can also be a magic item made of a fine gem or of demon ash (+10).
 - **Strain** builds on the caster per cast and fades with rest. The UI shows the strain bar and the injury risk at the current level, so every risk is a known number. A strain injury is a bruise that never bleeds; a caster it kills is logged as `Death::Strained` ("ley strain"), and a beating in justice (a tantrum with nothing to smash) as `Death::Beaten` ("a beating"), not as `Bled`. Neither starts the director's recovery window, which only `Death::Slain` does. Save version 61.
 - **Corruption** comes only from dark schools and heavy strain. It is slow, visible and partly curable through Wardings.
 - **The rot** is corruption of 30 or more, shown as "sickened by corruption" and then "wasting from corruption". A citizen with it is sick, except the undead, who only rot away. The sick go to a free hospital bed in a Hospital zone before any bedroom or dormitory, like the hurt, and lie there while sick. A doctor (the Doctor flag, Medicine labor) walks to them and treats them where they lie: each treatment takes 10 off their corruption and one unit of medicine from the stores, or 2 with none. Medicine is a good the kitchen boils from 3 berries or 3 dimcap (one unit each); the doctor takes it from any stockpile with no hauling trip. The cured go back to work; with no doctor the sick keep their bed, and with no hospital they sleep in their own.
@@ -87,7 +87,7 @@ Plain rings and amulets (#218, see 03) are goods for show. They have their own i
 |---|---|---|
 | 1 | Wood, bone, copper | One weak passive (+small skill or resistance) |
 | 2 | Silver, bronze, common gems | One passive |
-| 3 | Gold, fine steel, flawless gems | Two passives |
+| 3 | Gold, fine steel, flawless gems, demon ash | Two passives |
 | 4 | Star-iron, deep crystal (from ley sites or meteor falls) | Passives plus one active power |
 | 5 | Mythic materials found only through history (a fallen titan's heart-stone, ...) | Legendary effects |
 
