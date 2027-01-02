@@ -11,6 +11,7 @@ mod book;
 mod command;
 mod faith;
 pub mod fortplan;
+mod grievance;
 mod ground;
 mod history;
 mod inherit;
@@ -71,6 +72,7 @@ pub use book::{
 };
 pub use command::{Area, Command, Death, DigKind, DigOrder, Event, Labors, Priority, Select};
 pub use faith::{Deity, SPHERES};
+pub use grievance::{Feuds, Grievance, Outcome, Wrong};
 pub use ground::{
     Aquifer, CAVERN_HEADROOM, DEEP_LEVELS, Flora, Ground, SKY, TALL_LEVELS, TALL_SKY, Terrain,
     sky_for,

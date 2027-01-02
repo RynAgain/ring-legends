@@ -8,6 +8,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::grievance::Grievance;
 use crate::history::Happened;
 use crate::inherit::{Kin, RAISE_AFTER, Successor, successor};
 use crate::people::{Allegiance, Folk, Home, PersonId, Register};
@@ -312,6 +313,10 @@ pub(crate) fn loot(
         people.rings[i].hands = RingHands::Held(taker);
         // The realm it was first taken from, until that realm has it back.
         people.rings[i].taken_from = (!won_back).then_some(was.taken_from.unwrap_or(loser));
+        if !won_back {
+            let what = Grievance::Ring { ring: i as u32 };
+            people.feuds.note(loser, Some(winner), what, year);
+        }
         people.history.push(
             year,
             Happened::RingLooted {
@@ -349,6 +354,11 @@ pub(crate) fn loot(
         .last()
         .is_some_and(|(from, _)| from == winner);
     people.ring = Some(taker);
+    if !won_back {
+        people
+            .feuds
+            .note(loser, Some(winner), Grievance::Star, year);
+    }
     people.history.push(
         year,
         Happened::StarTaken {

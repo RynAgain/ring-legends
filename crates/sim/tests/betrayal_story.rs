@@ -23,8 +23,11 @@ fn at_war(a: &Atlas, year: i32, realm: u16, other: Option<u16>) -> bool {
         .take_while(|e| e.year <= year)
     {
         match e.what {
-            Happened::WarDeclared { realm: x, against } => open.push((x, against)),
-            Happened::PeaceMade { a, b } => {
+            Happened::WarDeclared { realm: x, against }
+            | Happened::WarFor {
+                realm: x, against, ..
+            } => open.push((x, against)),
+            Happened::PeaceMade { a, b } | Happened::PeaceOver { a, b, .. } => {
                 open.retain(|&(x, y)| !((x == a && y == b) || (x == b && y == a)));
             }
             _ => {}

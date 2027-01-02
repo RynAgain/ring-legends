@@ -411,9 +411,9 @@ fn kinds_seen(atlas: &Atlas) -> std::collections::BTreeSet<&'static str> {
         .entries()
         .iter()
         .map(|e| match e.what {
-            Happened::WarDeclared { .. } => "war",
+            Happened::WarDeclared { .. } | Happened::WarFor { .. } => "war",
             Happened::Battle { .. } => "battle",
-            Happened::PeaceMade { .. } => "peace",
+            Happened::PeaceMade { .. } | Happened::PeaceOver { .. } => "peace",
             Happened::Ruined { .. } => "ruin",
             Happened::Reclaimed { .. } => "reclaim",
             Happened::Betrayal { .. } => "betrayal",
@@ -566,7 +566,9 @@ fn wars_end_in_time_and_peace_holds_for_a_truce() {
         }
         let mut declared: Vec<(i32, u16, u16)> = Vec::new();
         for e in atlas.people.history.entries() {
-            if let Happened::WarDeclared { realm, against } = e.what {
+            if let Happened::WarDeclared { realm, against }
+            | Happened::WarFor { realm, against, .. } = e.what
+            {
                 declared.push((e.year, realm.min(against), realm.max(against)));
             }
         }
@@ -579,7 +581,8 @@ fn wars_end_in_time_and_peace_holds_for_a_truce() {
         }
         for &(a, b, ended) in &lore.peaces {
             for e in atlas.people.history.entries() {
-                if let Happened::WarDeclared { realm, against } = e.what
+                if let Happened::WarDeclared { realm, against }
+                | Happened::WarFor { realm, against, .. } = e.what
                     && (realm.min(against), realm.max(against)) == (a.min(b), a.max(b))
                     && e.year > ended
                 {

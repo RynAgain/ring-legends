@@ -89,6 +89,8 @@ impl Group {
 pub fn group_of(what: &Happened) -> Group {
     match what {
         Happened::WarDeclared { .. }
+        | Happened::WarFor { .. }
+        | Happened::PeaceOver { .. }
         | Happened::Battle { .. }
         | Happened::SoughtDeath { .. }
         | Happened::SoughtBeast { .. }
@@ -174,6 +176,7 @@ pub fn group_of(what: &Happened) -> Group {
         | Happened::ColonyHostile { .. }
         | Happened::ColonyPeace { .. }
         | Happened::ColonyWar { .. }
+        | Happened::ColonyWarFor { .. }
         | Happened::WarTribute { .. }
         | Happened::WarLapsed { .. }
         | Happened::ReliefCame { .. } => Group::Colony,
@@ -1486,7 +1489,7 @@ pub fn lines_of_battle(records: &[&Entry], names: &Names, known: &Known) -> (Vec
             Happened::Battle {
                 attacker, defender, ..
             } => (mark(attacker, Spot::Origin), mark(defender, Spot::Field)),
-            Happened::WarDeclared { realm, against } => {
+            Happened::WarDeclared { realm, against } | Happened::WarFor { realm, against, .. } => {
                 let seat =
                     |f: sim::FactionId| names.factions[usize::from(f)].towns.first().copied();
                 (
@@ -2308,11 +2311,11 @@ mod tests {
         let known = Known::of(&names, false);
         let seat = |f: sim::FactionId| names.factions[usize::from(f)].towns.first().copied();
         let wars = records_where(&names, |h| {
-            matches!(h, Happened::WarDeclared { realm, against }
+            matches!(h, Happened::WarFor { realm, against, .. }
                 if seat(*realm).is_some() && seat(*against).is_some())
         });
         let entry = wars.first().expect("a world has wars");
-        let Happened::WarDeclared { realm, against } = entry.what else {
+        let Happened::WarFor { realm, against, .. } = entry.what else {
             unreachable!()
         };
         let (_, lines) = lines_of_battle(&[entry], &names, &known);
@@ -2373,7 +2376,10 @@ mod tests {
         let names = names_of_atlas(&atlas);
         let known = Known::of(&names, false);
         let rest = records_where(&names, |h| {
-            !matches!(h, Happened::Battle { .. } | Happened::WarDeclared { .. })
+            !matches!(
+                h,
+                Happened::Battle { .. } | Happened::WarDeclared { .. } | Happened::WarFor { .. }
+            )
         });
         assert!(!rest.is_empty());
         assert_eq!(lines_of_battle(&rest, &names, &known), (vec![], vec![]));

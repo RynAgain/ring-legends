@@ -10,6 +10,7 @@
 use std::hash::{Hash, Hasher};
 
 use crate::ItemKind;
+use crate::grievance::{Grievance, Outcome};
 use crate::lore::{Arrival, Feat};
 use crate::people::{DeathCause, Home, Person, PersonId, Register, Sex};
 use crate::settlement::{Faction, FactionId, Settlement, SettlementId, SettlementKind};
@@ -565,6 +566,27 @@ pub enum Happened {
         from: FactionId,
         won_back: bool,
     },
+    /// `realm` declared war on `against`: over what, and the year of it.
+    /// None is bad blood, with no wrong to name.
+    WarFor {
+        realm: FactionId,
+        against: FactionId,
+        why: Option<(Grievance, i32)>,
+    },
+    /// `a` and `b` made peace, and this came of what `a` went to war over.
+    PeaceOver {
+        a: FactionId,
+        b: FactionId,
+        what: Grievance,
+        since: i32,
+        outcome: Outcome,
+    },
+    /// `realm` went to war with the colony over this.
+    ColonyWarFor {
+        realm: FactionId,
+        why: Grievance,
+        since: i32,
+    },
 }
 
 /// Who has the First Star: its holder, nobody since they died, or the colony.
@@ -940,6 +962,20 @@ impl Happened {
             Happened::CampFounded { place: p, from, .. } => place(p) || place(from),
             Happened::RoadBuilt { from, to, .. } => place(from) || place(to),
             Happened::WarDeclared { realm: f, against } => realm(f) || realm(against),
+            Happened::WarFor {
+                realm: f,
+                against,
+                why,
+            } => {
+                let about = why.and_then(|(what, _)| what.subject());
+                realm(f) || realm(against) || about == Some(who)
+            }
+            Happened::PeaceOver { a, b, what, .. } => {
+                realm(a) || realm(b) || what.subject() == Some(who)
+            }
+            Happened::ColonyWarFor { realm: f, why, .. } => {
+                who == Subject::Colony || realm(f) || why.subject() == Some(who)
+            }
             Happened::Battle {
                 attacker,
                 defender,
@@ -1231,6 +1267,22 @@ impl Happened {
             Happened::CampFounded { place, from, .. } => vec![Place(place), Place(from)],
             Happened::RoadBuilt { from, to, .. } => vec![Place(from), Place(to)],
             Happened::WarDeclared { realm, against } => vec![Realm(realm), Realm(against)],
+            Happened::WarFor {
+                realm,
+                against,
+                why,
+            } => [Realm(realm), Realm(against)]
+                .into_iter()
+                .chain(why.and_then(|(what, _)| what.subject()))
+                .collect(),
+            Happened::PeaceOver { a, b, what, .. } => [Realm(a), Realm(b)]
+                .into_iter()
+                .chain(what.subject())
+                .collect(),
+            Happened::ColonyWarFor { realm, why, .. } => [Colony, Realm(realm)]
+                .into_iter()
+                .chain(why.subject())
+                .collect(),
             Happened::Battle {
                 attacker,
                 defender,
@@ -1426,12 +1478,112 @@ impl Line {
         .person(names, made_for, None)
     }
 
+    /// The thing a war is over, by name.
+    fn thing(self, names: &Names, what: Grievance) -> Line {
+        match what {
+            Grievance::Slain { who } => self.text("the death of").person(names, who, None),
+            Grievance::Town { place } => self.place(names, place),
+            Grievance::Artifact { artifact } => self.link(
+                names.people.lore.artifacts[usize::from(artifact)]
+                    .name
+                    .clone(),
+                Subject::Artifact(artifact),
+            ),
+            Grievance::Ring { ring } => {
+                let r = names.people.rings[ring as usize];
+                self.ring(names, "the", ring, r.element, r.made_for)
+            }
+            Grievance::Star => self.link("the First Star", Subject::Ring),
+            Grievance::Treaty => self.text("the broken treaty"),
+            Grievance::Tribute { town } => self.text("the tribute from").place(names, town),
+            Grievance::Raid { town } => self.text("the raid on").place(names, town),
+            Grievance::Greed => self.text("what the colony holds"),
+        }
+    }
+
+    /// Why a war began, ending the sentence.
+    fn over(self, names: &Names, what: Grievance, since: i32) -> Line {
+        match what {
+            Grievance::Slain { .. } => self
+                .text("over")
+                .thing(names, what)
+                .text(format!("in year {since}.")),
+            Grievance::Town { .. } => self
+                .text("over the loss of")
+                .thing(names, what)
+                .text(format!("in year {since}.")),
+            Grievance::Artifact { .. } => self
+                .text("over")
+                .thing(names, what)
+                .text(format!(", stolen in year {since}.")),
+            Grievance::Ring { .. } | Grievance::Star => self
+                .text("over")
+                .thing(names, what)
+                .text(format!(", taken in year {since}.")),
+            Grievance::Treaty => self.text(format!("over the treaty broken in year {since}.")),
+            Grievance::Tribute { .. } | Grievance::Raid { .. } => self
+                .text("over")
+                .thing(names, what)
+                .text(format!("in year {since}.")),
+            Grievance::Greed => self.text("for no wrong done them, only for what it holds."),
+        }
+    }
+
+    /// What a peace made of the war's grievance, ending the sentence.
+    fn came_of(
+        self,
+        names: &Names,
+        what: Grievance,
+        outcome: Outcome,
+        a: FactionId,
+        b: FactionId,
+    ) -> Line {
+        match outcome {
+            Outcome::Regained => self
+                .thing(names, what)
+                .text("is back with the")
+                .realm(names, a)
+                .text("."),
+            Outcome::Kept => match what {
+                Grievance::Town { .. } => self.thing(names, what).text("was not given back."),
+                _ => self
+                    .text("the")
+                    .realm(names, b)
+                    .text("kept")
+                    .thing(names, what)
+                    .text("."),
+            },
+            Outcome::Lost => self
+                .text("neither side holds")
+                .thing(names, what)
+                .text("now."),
+            Outcome::Avenged => self.thing(names, what).text("was avenged."),
+            Outcome::Unanswered => self.thing(names, what).text("went unanswered."),
+        }
+    }
+
     fn realm(self, names: &Names, id: FactionId) -> Line {
         self.link(
             names.factions[usize::from(id)].name.clone(),
             Subject::Realm(id),
         )
     }
+}
+
+/// Why a realm went to war with the colony, as plain words from "over" on.
+pub(crate) fn colony_war_words(names: &Names, why: Grievance, since: i32) -> String {
+    let line = match why {
+        Grievance::Star => Line(Vec::new())
+            .text("for")
+            .thing(names, why)
+            .text(", which the colony holds."),
+        Grievance::Ring { .. } => Line(Vec::new())
+            .text("for")
+            .thing(names, why)
+            .text(", which the colony holds."),
+        _ => Line(Vec::new()).over(names, why, since),
+    };
+    plain(&line.0)
 }
 
 /// What killed them, as the verb phrase after the dead person's name.
@@ -2241,6 +2393,39 @@ impl Entry {
                 .text("declared war on the")
                 .realm(names, against)
                 .text("."),
+            Happened::WarFor {
+                realm,
+                against,
+                why,
+            } => {
+                let line = line
+                    .text("The")
+                    .realm(names, realm)
+                    .text("declared war on the")
+                    .realm(names, against);
+                match why {
+                    Some((what, since)) => line.over(names, what, since),
+                    None => line.text("out of bad blood, with no wrong to name."),
+                }
+            }
+            Happened::PeaceOver {
+                a,
+                b,
+                what,
+                outcome,
+                ..
+            } => line
+                .text("The")
+                .realm(names, a)
+                .text("and the")
+                .realm(names, b)
+                .text("made peace;")
+                .came_of(names, what, outcome, a, b),
+            Happened::ColonyWarFor { realm, why, since } => line
+                .text("The")
+                .realm(names, realm)
+                .text("went to war with the colony")
+                .text(colony_war_words(names, why, since)),
             Happened::Battle {
                 attacker,
                 defender,

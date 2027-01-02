@@ -119,7 +119,7 @@ fn no_peace_is_made_with_a_warren_while_its_demon_lives() {
         let atlas = world(seed, ATLAS_SIZES[1], 250);
         let warren = |f: u16| atlas.factions[usize::from(f)].is_warren();
         for e in atlas.people.history.entries() {
-            if let Happened::PeaceMade { a, b } = e.what
+            if let Happened::PeaceMade { a, b } | Happened::PeaceOver { a, b, .. } = e.what
                 && warren(a) != warren(b)
             {
                 let (w, _) = if warren(a) { (a, b) } else { (b, a) };

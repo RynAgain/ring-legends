@@ -602,6 +602,9 @@ pub struct Register {
     /// behind the world, not here, so old saves still read.
     #[serde(skip)]
     pub rings: Vec<crate::LesserRing>,
+    /// Wrongs between realms, and with the colony; saved behind the rings.
+    #[serde(skip)]
+    pub feuds: crate::grievance::Feuds,
     /// Lets the daily look at the rings stop early.
     #[serde(skip)]
     pub(crate) rings_seen: crate::lesser::Seen,

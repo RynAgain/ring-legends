@@ -32,9 +32,11 @@ pub(crate) const MAGIC: &[u8; 4] = b"RLSV";
 /// 104, 105: never used.
 /// 106: strangers' bodies and burial pits behind the rings, a last zone
 /// kind and thought, and the ash of demons among the materials.
-/// 107: taken by other work.
-/// 108: lying snow, last of all before the debug mark.
-pub const SAVE_VERSION: u32 = 108;
+/// 107: never used.
+/// 108: lying snow behind the bodies.
+/// 109: the wrongs between realms, last of all before the debug mark, and
+/// new history records.
+pub const SAVE_VERSION: u32 = 109;
 /// The oldest save still read; its labor experience counts on the old
 /// curve.
 pub(crate) const OLD_CURVE_VERSION: u32 = 74;
@@ -88,11 +90,15 @@ const RINGS_VERSION: u32 = 103;
 const STRANGERS_VERSION: u32 = 106;
 /// The first version that saves lying snow, behind the strangers.
 const SNOW_VERSION: u32 = 108;
+/// Saves from this one on keep the wrongs between realms, behind the snow.
+const FEUDS_VERSION: u32 = 109;
 pub(crate) const HEADER: usize = MAGIC.len() + 4;
 const ATLAS_MAGIC: &[u8; 4] = b"RLWD";
-pub const ATLAS_VERSION: u32 = 26;
+pub const ATLAS_VERSION: u32 = 27;
 /// The last world file without the list of rings behind it.
 const ATLAS_BEFORE_RINGS: u32 = 25;
+/// The last atlas with no wrongs between realms behind its rings.
+const ATLAS_BEFORE_FEUDS: u32 = 26;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum LoadError {
@@ -135,7 +141,9 @@ impl World {
         let out = postcard::to_extend(self, out).expect("a world always serializes");
         let out = postcard::to_extend(&self.people().rings, out).expect("rings always serialize");
         let out = postcard::to_extend(&self.strangers, out).expect("bodies always serialize");
-        let mut out = postcard::to_extend(&self.snow, out).expect("snow always serializes");
+        let out = postcard::to_extend(&self.snow, out).expect("snow always serializes");
+        let mut out =
+            postcard::to_extend(&self.people().feuds, out).expect("feuds always serialize");
         out.push(u8::from(self.debug_used()));
         out
     }
@@ -146,6 +154,13 @@ impl World {
     pub(crate) fn save_bytes_as(&self, version: u32) -> Vec<u8> {
         let mut bytes = self.save_bytes();
         bytes[MAGIC.len()..HEADER].copy_from_slice(&version.to_le_bytes());
+        // The wrongs between realms are not in older saves.
+        if version < FEUDS_VERSION {
+            let mark = bytes.pop().expect("the debug mark");
+            let list = postcard::to_allocvec(&self.people().feuds).expect("feuds");
+            bytes.truncate(bytes.len() - list.len());
+            bytes.push(mark);
+        }
         if version < SNOW_VERSION {
             let mark = bytes.pop().expect("the debug mark");
             let snow = bytes.split_off(bytes.len() - 2);
@@ -388,6 +403,14 @@ impl World {
             world.snow = snow;
             rest
         };
+        let rest = if version < FEUDS_VERSION {
+            rest
+        } else {
+            let (feuds, rest) =
+                postcard::take_from_bytes(rest).map_err(|e| LoadError::Corrupt(e.to_string()))?;
+            world.people_mut().feuds = feuds;
+            rest
+        };
         if !rest.is_empty() {
             return Err(LoadError::Corrupt(format!("{} trailing bytes", rest.len())));
         }
@@ -414,7 +437,8 @@ impl Atlas {
         out.extend_from_slice(ATLAS_MAGIC);
         out.extend_from_slice(&ATLAS_VERSION.to_le_bytes());
         let out = postcard::to_extend(self, out).expect("an atlas always serializes");
-        postcard::to_extend(&self.people.rings, out).expect("rings always serialize")
+        let out = postcard::to_extend(&self.people.rings, out).expect("rings always serialize");
+        postcard::to_extend(&self.people.feuds, out).expect("feuds always serialize")
     }
 
     pub fn load_bytes(bytes: &[u8]) -> Result<Atlas, LoadError> {
@@ -435,6 +459,14 @@ impl Atlas {
             let (rings, rest) =
                 postcard::take_from_bytes(rest).map_err(|e| LoadError::Corrupt(e.to_string()))?;
             atlas.people.rings = rings;
+            rest
+        };
+        let rest = if version <= ATLAS_BEFORE_FEUDS {
+            rest
+        } else {
+            let (feuds, rest) =
+                postcard::take_from_bytes(rest).map_err(|e| LoadError::Corrupt(e.to_string()))?;
+            atlas.people.feuds = feuds;
             rest
         };
         if !rest.is_empty() || atlas.regions().len() != (atlas.size * atlas.size) as usize {

@@ -11,6 +11,7 @@ use crate::Biome;
 use crate::LifeStage;
 use crate::army::{ARMY_MAX, Army, ArmyGoal, clash};
 use crate::beast::{BEAST_NAMES, BeastKind, Megabeast};
+use crate::grievance::Grievance;
 use crate::history::{Mark, Method, Motive};
 use crate::lore::{Artifact, Cause, Goal, GoalKind, Grudge, Holder, Ruin, War, Work};
 use crate::names::Tongue;
@@ -28,6 +29,8 @@ const LONGEST_WAR: i32 = 10;
 const HUNT_ODDS: f32 = 0.08;
 /// Years a hunt rides before it is called off and may be raised again.
 const HUNT_YEARS: i32 = 4;
+const BITTER_ODDS: f32 = 0.02;
+const WRONG_ODDS: f32 = 0.025;
 /// Realms rally this many times their numbers against a warren.
 const HUNTERS_RALLY: (usize, usize) = (5, 2);
 /// A warren realm with fewer adults than this is left alone.
@@ -323,14 +326,16 @@ fn bitter_pairs(atlas: &Realms) -> BTreeSet<(FactionId, FactionId)> {
     pairs
 }
 
-fn war_odds(rel: i8, bitter: bool) -> f32 {
+/// `bitter` is a grudge or an oath between their people, `wronged` a real
+/// wrong one realm did the other.
+fn war_odds(rel: i8, bitter: bool, wronged: bool) -> f32 {
     let base = match rel {
         ..=-51 => 0.012,
         -50..=-11 => 0.004,
         -10..=-1 => 0.001,
         _ => 0.0,
     };
-    base + if bitter { 0.03 } else { 0.0 }
+    base + if bitter { BITTER_ODDS } else { 0.0 } + if wronged { WRONG_ODDS } else { 0.0 }
 }
 
 /// Whether the realms are a warren and a realm of another folk: a war
@@ -362,6 +367,7 @@ fn nearest_towns(
 }
 
 fn wars(atlas: &mut Realms, rng: &mut Rng, seated: &mut Vec<Succeeded>) {
+    crate::grievance::prune(atlas.people, atlas.settlements, atlas.factions);
     declare_wars(atlas, rng);
     for war in atlas.people.lore.wars.clone() {
         battle(atlas, rng, war, seated);
@@ -388,10 +394,16 @@ fn declare_wars(atlas: &mut Realms, rng: &mut Rng) {
     for a in 0..realms {
         for b in a + 1..realms {
             let hunt = is_hunt(atlas, a, b);
+            let feuds = &atlas.people.feuds;
+            let (by_a, by_b) = (feuds.ripe(a, b, year), feuds.ripe(b, a, year));
             let odds = if hunt {
                 HUNT_ODDS
             } else {
-                war_odds(atlas.relations.get(a, b), bitter.contains(&(a, b)))
+                war_odds(
+                    atlas.relations.get(a, b),
+                    bitter.contains(&(a, b)),
+                    by_a.is_some() || by_b.is_some(),
+                )
             };
             if odds <= 0.0 || !rng.chance(odds) {
                 continue;
@@ -411,19 +423,35 @@ fn declare_wars(atlas: &mut Realms, rng: &mut Rng) {
             let (realm, against) = match hunt {
                 true if hunter_first => (a, b),
                 true => (b, a),
-                false if rng.chance(0.5) => (a, b),
-                false => (b, a),
+                false => match (by_a, by_b) {
+                    (Some(_), None) => (a, b),
+                    (None, Some(_)) => (b, a),
+                    _ if rng.chance(0.5) => (a, b),
+                    _ => (b, a),
+                },
             };
+            let wrong = if realm == a { by_a } else { by_b };
+            let why = wrong.map(|i| {
+                let since = atlas.people.feuds.wrongs[i].since;
+                (atlas.people.feuds.fight(i, year), since)
+            });
             atlas.people.lore.wars.push(War {
                 a: realm,
                 b: against,
                 since: year,
                 battles: 0,
             });
-            atlas
-                .people
-                .history
-                .push(year, Happened::WarDeclared { realm, against });
+            // A hunt nobody was wronged into needs no words.
+            let what = if hunt && why.is_none() {
+                Happened::WarDeclared { realm, against }
+            } else {
+                Happened::WarFor {
+                    realm,
+                    against,
+                    why,
+                }
+            };
+            atlas.people.history.push(year, what);
         }
     }
 }
@@ -450,10 +478,19 @@ fn make_peace(atlas: &mut Realms, war: War) {
     lore.peaces
         .retain(|&(x, y, _)| (x, y) != (war.a.min(war.b), war.a.max(war.b)));
     lore.peaces.push((war.a.min(war.b), war.a.max(war.b), year));
-    atlas
-        .people
-        .history
-        .push(year, Happened::PeaceMade { a: war.a, b: war.b });
+    let (a, b) = (war.a, war.b);
+    let settled = crate::grievance::settle(atlas.people, atlas.settlements, a, b, war.since);
+    let what = match settled {
+        Some((what, since, outcome)) => Happened::PeaceOver {
+            a,
+            b,
+            what,
+            since,
+            outcome,
+        },
+        None => Happened::PeaceMade { a, b },
+    };
+    atlas.people.history.push(year, what);
 }
 
 /// Adults a battle leaves alive in a town, so a war never empties it.
@@ -669,6 +706,7 @@ fn battle(atlas: &mut Realms, rng: &mut Rng, war: War, seated: &mut Vec<Succeede
     // The slain ruler fell on the losing side; `hero` slew a demon.
     let fallen: Vec<PersonId> = dead[..lost_count].iter().copied().chain(slain).collect();
     crate::lesser::loot(atlas.people, atlas.factions, &fallen, won_realm, lost_realm);
+    note_the_slain(atlas, &fallen, slain, won_realm, lost_realm);
     if slain.is_some() {
         seated.extend(crate::rule::succeed(atlas.people, atlas.factions));
     }
@@ -680,6 +718,38 @@ fn battle(atlas: &mut Realms, rng: &mut Rng, war: War, seated: &mut Vec<Succeede
     if razed || sacked {
         ruin(atlas, rng, defender, att_realm);
     }
+}
+
+/// The dead of a battle a realm cannot forget: its ruler and the ruler's
+/// kin. Its own ruler slain pays for those it mourned.
+fn note_the_slain(
+    atlas: &mut Realms,
+    fallen: &[PersonId],
+    ruler: Option<PersonId>,
+    won: FactionId,
+    lost: FactionId,
+) {
+    let year = atlas.people.year;
+    if ruler.is_some() {
+        atlas.people.feuds.avenge(won, lost);
+    }
+    let seat = atlas.factions[usize::from(lost)].ruler;
+    for &who in fallen {
+        // Not `family`: it reads the whole register, for every battle.
+        if Some(who) == ruler || seat.is_some_and(|r| atlas.people.direct_kin(r, who)) {
+            let what = Grievance::Slain { who };
+            atlas.people.feuds.note(lost, Some(won), what, year);
+        }
+    }
+}
+
+/// A work taken from `from` wrongs the realm that lives there.
+fn note_theft(atlas: &mut Realms, artifact: u16, from: SettlementId, by: PersonId) {
+    let robbed = atlas.settlements[usize::from(from)].faction;
+    let thieves = realm_of(atlas, by);
+    let what = Grievance::Artifact { artifact };
+    let year = atlas.people.year;
+    atlas.people.feuds.note(robbed, thieves, what, year);
 }
 
 /// Every living person who seeks a death in battle, whatever the realm.
@@ -948,6 +1018,8 @@ fn ruin(atlas: &mut Realms, rng: &mut Rng, place: SettlementId, by: FactionId) {
         .people
         .history
         .push(year, Happened::Ruined { place, by });
+    let town = Grievance::Town { place };
+    atlas.people.feuds.note(was, Some(by), town, year);
     if let (Some(a), Some(b)) = (ruler_of(atlas, was), ruler_of(atlas, by)) {
         add_grudge(atlas, a, b, Cause::LandTaken);
     }
@@ -960,6 +1032,7 @@ fn ruin(atlas: &mut Realms, rng: &mut Rng, place: SettlementId, by: FactionId) {
         match thief.filter(|_| rng.chance(0.7)) {
             Some(by) => {
                 atlas.people.lore.artifacts[i].holder = Holder::Person(by);
+                note_theft(atlas, artifact, place, by);
                 let what = Happened::ArtifactStolen {
                     artifact,
                     from: place,
@@ -1366,6 +1439,7 @@ fn move_works(atlas: &mut Realms, rng: &mut Rng) {
                 };
                 if rng.chance(0.03) {
                     atlas.people.lore.artifacts[i].holder = Holder::Person(by);
+                    note_theft(atlas, artifact, place, by);
                     let what = Happened::ArtifactStolen {
                         artifact,
                         from: place,
@@ -2596,10 +2670,11 @@ mod tests {
                 Some(DeathCause::Battle { by: warren })
             );
         }
-        // Another realm's old orcs may have gone after another warren.
+        // Only the first death sought of each quarry a year is told.
         let line = (atlas.people.history.entries().iter())
             .rev()
-            .find(|e| matches!(e.what, Happened::SoughtDeath { person, .. } if dead.contains(&person)))
+            .take_while(|e| e.year == atlas.people.year)
+            .find(|e| matches!(e.what, Happened::SoughtDeath { against, .. } if against == Some(warren)))
             .map(|e| crate::plain(&e.sentence(&names(&atlas))))
             .expect("a death sought");
         let name = atlas.factions[usize::from(warren)].name.clone();
@@ -3271,5 +3346,182 @@ mod tests {
         });
         let war = methods(&mut atlas);
         assert!(war.contains(&Method::Camp) && war.contains(&Method::Poison));
+    }
+
+    /// Two realms of townsfolk within reach of each other.
+    fn neighbours(atlas: &mut Atlas) -> (FactionId, FactionId) {
+        let realms = Realms::of(atlas);
+        let n = realms.factions.len() as FactionId;
+        (0..n)
+            .flat_map(|a| (0..n).map(move |b| (a, b)))
+            .find(|&(a, b)| {
+                a != b
+                    && !is_hunt(&realms, a, b)
+                    && !is_warren_realm(&realms, a)
+                    && realms.factions[usize::from(a)].towns.len() >= 2
+                    && ruler_of(&realms, a).is_some()
+                    && ruler_of(&realms, b).is_some()
+                    && nearest_towns(&realms, a, b).is_some()
+            })
+            .expect("two neighbours")
+    }
+
+    /// Runs `declare_wars` until `a` and `b` are at war, and returns the record.
+    fn war_between(atlas: &mut Atlas, a: FactionId, b: FactionId) -> Happened {
+        let mut rng = Rng::new(9);
+        for _ in 0..5000 {
+            atlas.people.lore.wars.clear();
+            let from = atlas.people.history.len();
+            declare_wars(&mut Realms::of(atlas), &mut rng);
+            for e in &atlas.people.history.entries()[from..] {
+                if let Happened::WarFor { realm, against, .. } = e.what
+                    && (realm.min(against), realm.max(against)) == (a.min(b), a.max(b))
+                {
+                    return e.what.clone();
+                }
+            }
+            for w in &mut atlas.people.feuds.wrongs {
+                w.fought = None;
+                w.wars = 0;
+            }
+        }
+        panic!("no war");
+    }
+
+    fn words(atlas: &Atlas, what: Happened) -> String {
+        let names = crate::Names {
+            people: &atlas.people,
+            settlements: &atlas.settlements,
+            factions: &atlas.factions,
+            first_king: None,
+            length: 0,
+            history_seed: 0,
+        };
+        let entry = crate::Entry {
+            year: atlas.people.year,
+            what,
+        };
+        crate::plain(&entry.sentence(&names))
+    }
+
+    #[test]
+    fn a_wrong_makes_war_likelier() {
+        for rel in [-80, -30, -5, 20] {
+            assert!(war_odds(rel, false, true) > war_odds(rel, false, false));
+        }
+    }
+
+    #[test]
+    fn a_ruined_town_goes_from_deed_to_war_to_peace() {
+        let mut atlas = Atlas::generate(5, ATLAS_SIZES[0]);
+        let (a, b) = neighbours(&mut atlas);
+        atlas.people.feuds = Default::default();
+        atlas.people.lore.peaces.clear();
+        let town = atlas.factions[usize::from(a)].towns[1];
+        let name = atlas.settlements[usize::from(town)].name.clone();
+        let year = atlas.people.year;
+        ruin(&mut Realms::of(&mut atlas), &mut Rng::new(1), town, b);
+
+        let war = war_between(&mut atlas, a, b);
+        let what = Grievance::Town { place: town };
+        assert_eq!(
+            war,
+            Happened::WarFor {
+                realm: a,
+                against: b,
+                why: Some((what, year))
+            }
+        );
+        assert!(war.subjects().contains(&crate::Subject::Place(town)));
+        let said = words(&atlas, war.clone());
+        assert!(
+            said.ends_with(&format!("over the loss of {name} in year {year}.")),
+            "{said}"
+        );
+
+        let since = atlas.people.year;
+        make_peace(
+            &mut Realms::of(&mut atlas),
+            War {
+                a,
+                b,
+                since,
+                battles: 0,
+            },
+        );
+        let peace = atlas
+            .people
+            .history
+            .entries()
+            .last()
+            .expect("a record")
+            .what
+            .clone();
+        assert!(words(&atlas, peace).ends_with(&format!("made peace; {name} was not given back.")));
+        assert_eq!(atlas.people.feuds.wrongs.len(), 1, "it may be fought again");
+    }
+
+    #[test]
+    fn a_work_won_back_is_settled_and_no_reason_again() {
+        let mut atlas = Atlas::generate(5, ATLAS_SIZES[0]);
+        let (a, b) = neighbours(&mut atlas);
+        atlas.people.feuds = Default::default();
+        atlas.people.lore.peaces.clear();
+        let (ours, theirs) = (
+            atlas.factions[usize::from(a)].ruler.expect("a ruler"),
+            atlas.factions[usize::from(b)].ruler.expect("a ruler"),
+        );
+        let home = atlas.factions[usize::from(a)].towns[0];
+        atlas.people.lore.artifacts.push(Artifact {
+            name: "Pale Cup".to_string(),
+            work: Work::Cup,
+            maker: ours,
+            made: 0,
+            holder: Holder::Person(theirs),
+        });
+        let artifact = atlas.people.lore.artifacts.len() as u16 - 1;
+        note_theft(&mut Realms::of(&mut atlas), artifact, home, theirs);
+        let war = war_between(&mut atlas, a, b);
+        assert!(words(&atlas, war).contains("over Pale Cup, stolen in year "));
+
+        atlas.people.lore.artifacts[usize::from(artifact)].holder = Holder::Person(ours);
+        let since = atlas.people.year;
+        make_peace(
+            &mut Realms::of(&mut atlas),
+            War {
+                a,
+                b,
+                since,
+                battles: 0,
+            },
+        );
+        let peace = atlas
+            .people
+            .history
+            .entries()
+            .last()
+            .expect("a record")
+            .what
+            .clone();
+        let said = words(&atlas, peace);
+        assert!(said.contains("Pale Cup is back with the "), "{said}");
+        assert!(atlas.people.feuds.wrongs.is_empty());
+    }
+
+    #[test]
+    fn a_war_with_no_wrong_says_so_and_a_slain_ruler_is_one() {
+        let mut atlas = Atlas::generate(5, ATLAS_SIZES[0]);
+        let (a, b) = neighbours(&mut atlas);
+        atlas.people.feuds = Default::default();
+        atlas.people.lore.peaces.clear();
+        atlas.relations.set(a, b, -80);
+        let war = war_between(&mut atlas, a, b);
+        assert!(words(&atlas, war).ends_with("out of bad blood, with no wrong to name."));
+
+        let ruler = atlas.factions[usize::from(a)].ruler.expect("a ruler");
+        note_the_slain(&mut Realms::of(&mut atlas), &[ruler], Some(ruler), b, a);
+        let slain = Grievance::Slain { who: ruler };
+        assert_eq!(atlas.people.feuds.wrongs[0].what, slain);
+        assert_eq!(atlas.people.feuds.wrongs[0].to, a);
     }
 }
