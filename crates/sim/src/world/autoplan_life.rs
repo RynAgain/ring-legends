@@ -494,111 +494,148 @@ pub(super) fn plan_barrels(world: &World, drink: &StockRow, out: &mut Vec<Propos
     });
 }
 
-/// The recipe a bench would make clothes with, if it can.
-fn clothes_recipe(shop: &Workshop) -> Option<u8> {
+/// The recipe a bench would make clothes of this kind with, if it can.
+fn clothes_recipe(shop: &Workshop, kind: ItemKind) -> Option<u8> {
     shop.kind
         .recipes()
         .iter()
-        .position(|r| r.product == Product::Item(ItemKind::Clothes))
+        .position(|r| r.product == Product::Item(kind))
         .map(|i| i as u8)
 }
 
-/// Sets of clothes kept ahead of the citizens who are due one.
-pub(super) fn plan_clothing(world: &World, _: &PartCfg) -> Vec<Proposal> {
+/// What the part knows of one kind of clothes.
+struct Clothing {
+    kind: ItemKind,
+    /// Starts the labels.
+    title: &'static str,
+    /// What is wrong, for the labels.
+    wrong: String,
+    /// Whether anything is wrong that is worth a word without a bench.
+    bad: bool,
+    due: usize,
+    spare: usize,
+}
+
+/// Sets of clothes kept ahead of the citizens who are due one: normal ones
+/// first, and once nobody lacks one the winter ones, where it gets cold.
+pub(super) fn plan_clothing(world: &World, cfg: &PartCfg) -> Vec<Proposal> {
+    let tattered = world.tattered_count();
+    let normal = Clothing {
+        kind: ItemKind::Clothes,
+        title: "Clothes",
+        wrong: format!("{tattered} citizens in tattered clothes"),
+        bad: tattered > 0,
+        due: world.due_clothes_count(),
+        spare: world.spare_clothes(),
+    };
+    let mut out = plan_sets(world, cfg, &normal);
+    let lacks = normal.due > normal.spare;
+    if lacks || !world.gets_cold() || out.iter().any(|p| !p.commands.is_empty()) {
+        return out;
+    }
+    let due = world.due_winter_clothes_count();
+    let winter = Clothing {
+        kind: ItemKind::WinterClothes,
+        title: "Winter clothes",
+        wrong: format!("{due} citizens without winter clothes"),
+        bad: due > 0,
+        due,
+        spare: world.spare_winter_clothes(),
+    };
+    out.extend(plan_sets(world, cfg, &winter));
+    out
+}
+
+fn plan_sets(world: &World, cfg: &PartCfg, sets: &Clothing) -> Vec<Proposal> {
     let mut out = Vec::new();
-    let (due, tattered, spare) = (
-        world.due_clothes_count(),
-        world.tattered_count(),
-        world.spare_clothes(),
-    );
-    let target = (due + CLOTHES_SPARE).min(CLOTHES_CAP);
-    let benches: Vec<(Pos, &Workshop)> = world
+    let recipe_of = |w: &Workshop| clothes_recipe(w, sets.kind);
+    let target = (sets.due + CLOTHES_SPARE).min(CLOTHES_CAP);
+    let benches: Vec<(Pos, &Workshop, u8)> = world
         .workshops
         .iter()
-        .filter(|(_, w)| clothes_recipe(w).is_some())
-        .map(|(&at, w)| (at, w))
+        .filter_map(|(&at, w)| Some((at, w, recipe_of(w)?)))
         .collect();
+    let Clothing { title, wrong, .. } = sets;
     if benches.is_empty() {
-        if tattered > 0 {
-            let label = format!("{tattered} citizens in tattered clothes, no loom or tannery");
-            out.push(advice(label, None));
+        if sets.spare < sets.due
+            && let Some(bench) = clothes_bench(world, cfg, sets.kind)
+        {
+            out.push(bench);
+        } else if sets.bad {
+            out.push(advice(format!("{wrong}, no loom or tannery"), None));
         }
         return out;
     }
-    if spare >= target {
-        plan_clothes_stop(world, &benches, &mut out);
+    if sets.spare >= target {
+        out.extend(clothes_stop(world, sets, &benches));
         return out;
     }
-    let on = |w: &Workshop| clothes_recipe(w).is_some_and(|r| w.keep_of(r) > 0);
-    if let Some(&(at, w)) = benches.iter().find(|(_, w)| on(w)) {
-        let r = clothes_recipe(w).expect("filtered");
+    if let Some(&(at, w, r)) = benches.iter().find(|&&(_, w, r)| w.keep_of(r) > 0) {
         if usize::from(w.keep_of(r)) < target {
-            let label = format!("{tattered} in tattered clothes: keep {target} sets");
+            let label = format!("{wrong}: keep {target} sets");
             out.push(keep_change(at, r, target as u16, w.keep_of(r), label));
         }
         return out;
     }
-    let ready = benches.iter().find(|(at, w)| {
-        let recipe = w.kind.recipes()[usize::from(clothes_recipe(w).expect("filtered"))];
-        w.is_idle() && !world.is_manual(*at) && world.stock(recipe.input) >= u32::from(recipe.cost)
-    });
-    match ready {
-        Some(&(at, w)) => out.push(clothes_switch(at, w, target)),
-        None => {
-            let label =
-                format!("{tattered} citizens in tattered clothes, no cloth or leather to spare");
-            out.push(advice(label, None));
+    // A bench that keeps the other kind of clothes may keep both.
+    let clothes_only = |w: &Workshop| {
+        let makes = |r: u8| w.kind.recipes()[usize::from(r)].product;
+        let kinds = [ItemKind::Clothes, ItemKind::WinterClothes].map(Product::Item);
+        w.queue.is_empty()
+            && w.orders == 0
+            && w.keeps.iter().all(|k| kinds.contains(&makes(k.recipe)))
+    };
+    let ready = |at: Pos, w: &Workshop, r: u8| {
+        let recipe = w.kind.recipes()[usize::from(r)];
+        !world.is_manual(at) && world.stock(recipe.input) >= u32::from(recipe.cost)
+    };
+    let mut free = benches.iter().filter(|&&(at, w, r)| ready(at, w, r));
+    let bench = free
+        .clone()
+        .find(|(_, w, _)| w.is_idle())
+        .or_else(|| free.find(|(_, w, _)| clothes_only(w)));
+    out.push(match bench {
+        Some(&(at, w, r)) => {
+            let label = format!("{title}: keep {target} sets, {:?} makes them", w.kind);
+            keep_change(at, r, target as u16, 0, label)
         }
-    }
+        None => advice(format!("{wrong}, no cloth or leather to spare"), None),
+    });
     out
 }
 
-/// Turns a bench to clothes with a standing order, and back again.
-fn clothes_switch(at: Pos, shop: &Workshop, target: usize) -> Proposal {
-    let recipe = clothes_recipe(shop).expect("filtered");
-    Proposal {
-        label: format!("Clothes: keep {target} sets, {:?} makes them", shop.kind),
-        at: Some(at),
-        commands: vec![Command::KeepSet {
-            at,
-            recipe,
-            keep: target as u16,
-        }],
-        undo: vec![Command::KeepSet {
-            at,
-            recipe,
-            keep: 0,
-        }],
+/// A loom for the cloth in stock or a tannery for the leather, in a colony
+/// with neither.
+fn clothes_bench(world: &World, cfg: &PartCfg, kind: ItemKind) -> Option<Proposal> {
+    let both = [WorkshopKind::Loom, WorkshopKind::Tannery];
+    if both.into_iter().any(|k| world.has_bench(k)) {
+        return None;
     }
+    let fed = both.into_iter().find(|k| {
+        let mut recipes = k.recipes().iter();
+        recipes
+            .any(|r| r.product == Product::Item(kind) && world.stock(r.input) >= u32::from(r.cost))
+    })?;
+    world.new_bench((AutoPart::Clothing, cfg), world.colony_core()?, fed)
 }
 
-/// With enough clothes in stock, a bench this part turned to clothes goes
-/// back to its first recipe.
-fn plan_clothes_stop(world: &World, benches: &[(Pos, &Workshop)], out: &mut Vec<Proposal>) {
-    for &(at, w) in benches {
-        let ours = world
+/// With enough sets in stock, a bench this part turned to them goes back to
+/// its first recipe.
+fn clothes_stop(
+    world: &World,
+    sets: &Clothing,
+    benches: &[(Pos, &Workshop, u8)],
+) -> Option<Proposal> {
+    let ours = |at: Pos| {
+        world
             .auto_log()
-            .any(|d| d.part == AutoPart::Clothing && d.at == Some(at));
-        let kept = clothes_recipe(w).map_or(0, |r| w.keep_of(r));
-        if kept > 0 && ours {
-            let recipe = clothes_recipe(w).expect("kept");
-            out.push(Proposal {
-                label: format!("Clothes enough: {:?} back to cloth work", w.kind),
-                at: Some(at),
-                commands: vec![Command::KeepSet {
-                    at,
-                    recipe,
-                    keep: 0,
-                }],
-                undo: vec![Command::KeepSet {
-                    at,
-                    recipe,
-                    keep: kept,
-                }],
-            });
-            return;
-        }
-    }
+            .any(|d| d.part == AutoPart::Clothing && d.at == Some(at))
+    };
+    let &(at, w, recipe) = benches
+        .iter()
+        .find(|&&(at, w, r)| w.keep_of(r) > 0 && ours(at))?;
+    let label = format!("{} enough: {:?} back to cloth work", sets.title, w.kind);
+    Some(keep_change(at, recipe, 0, w.keep_of(recipe), label))
 }
 
 impl World {
@@ -1347,5 +1384,94 @@ mod tests {
 
         day(&mut w, 2);
         assert_eq!(w.auto_log().count(), 2, "nothing left to put back");
+    }
+
+    #[test]
+    fn winter_clothes_are_kept_where_it_gets_cold_once_nobody_lacks_normal_ones() {
+        const WINTER: u8 = 5;
+        let (mut w, loom) = loom_world();
+        w.world_map.climate = Some(crate::Climate {
+            temperature: 6,
+            rain: 50,
+        });
+        pile(&mut w, 1, material::CLOTH, 8);
+        let first = clothing(&w);
+        assert_eq!(first.len(), 1, "normal ones first: {first:?}");
+        assert!(first[0].label.starts_with("Clothes:"), "{first:?}");
+
+        let c = w.citizens.iter().next().unwrap().0;
+        w.citizens.get_mut(c).unwrap().clothes = 60;
+        keep_line(&mut w, loom, CLOTHES, 2);
+        let out = clothing(&w);
+        assert!(
+            out[0].label.starts_with("Winter clothes: keep 3 sets"),
+            "{out:?}"
+        );
+        let keep = |keep| Command::KeepSet {
+            at: loom,
+            recipe: WINTER,
+            keep,
+        };
+        assert_eq!(out[0].commands, [keep(3)]);
+        assert_eq!(out[0].undo, [keep(0)]);
+
+        w.world_map.climate = Some(crate::Climate {
+            temperature: 13,
+            rain: 50,
+        });
+        assert!(clothing(&w).is_empty(), "never where it is mild");
+    }
+
+    #[test]
+    fn a_colony_with_cloth_and_no_bench_for_it_gets_a_loom() {
+        let mut w = hall();
+        let c = citizen(&mut w, 3, 3);
+        w.citizens.get_mut(c).unwrap().clothes = 0;
+        let none = clothing(&w);
+        assert!(none[0].commands.is_empty(), "no cloth: {none:?}");
+        pile(&mut w, 1, material::CLOTH, 2);
+        let out = clothing(&w);
+        assert_eq!(out[0].label, "Loom workshop: the colony has none");
+        assert!(
+            matches!(out[0].commands[..], [Command::PlanFurniture { .. }]),
+            "{out:?}"
+        );
+        w.citizens.get_mut(c).unwrap().clothes = 60;
+        assert!(clothing(&w).is_empty(), "nobody lacks a set");
+    }
+
+    /// Six people of an older save, each with one set, at the end of spring.
+    #[test]
+    fn a_fort_with_cloth_has_both_sets_for_everyone_before_the_frost() {
+        let mut w = hall();
+        for x in 3..9 {
+            citizen(&mut w, x, 3);
+        }
+        w.submit(Command::PlaceFurniture {
+            area: crate::Area::single(Pos::new(10, 5, 5)),
+            furniture: crate::Furniture::Workshop(WorkshopKind::Loom),
+        });
+        w.world_map.climate = Some(crate::Climate {
+            temperature: 8,
+            rain: 50,
+        });
+        w.tick = 30 * crate::DAY_TICKS;
+        pile(&mut w, 1, material::CLOTH, 400);
+        pile(&mut w, 2, material::MEAL, 4000);
+        pile(&mut w, 3, material::DRINK, 4000);
+        w.submit(Command::SetAutoPreset {
+            preset: crate::Preset::FullAuto,
+        });
+        w.step();
+        w.forget_hand_areas();
+        assert_eq!(w.due_winter_clothes_count(), 6);
+        while !w.winter_wear() {
+            w.step();
+        }
+        for (id, c) in w.citizens.iter() {
+            assert!(w.normal_left(id) > 0 && w.winter_left(id) > 0, "{c:?}");
+        }
+        assert_eq!(w.citizens.len(), 6);
+        assert!(w.spare_winter_clothes() <= CLOTHES_SPARE, "no heap of them");
     }
 }

@@ -648,21 +648,31 @@ impl World {
     }
 
     /// Whether the colony has a `kind` bench, built or planned.
-    fn has_bench(&self, kind: WorkshopKind) -> bool {
+    pub(super) fn has_bench(&self, kind: WorkshopKind) -> bool {
         let piece = Piece::Furniture(Furniture::Workshop(kind));
         self.workshops.values().any(|w| w.kind == kind)
             || self.sites.values().any(|s| s.piece == piece)
             || self.planned_sites.values().any(|v| v.contains(&piece))
     }
 
-    /// The first starter bench the colony lacks, on the bare floor nearest
-    /// the core with its whole footprint free and clear of hazards.
+    /// The first starter bench the colony lacks.
     fn starter_bench(&self, cfg: &PartCfg, core: Pos) -> Option<Proposal> {
         let kind = STARTER_BENCHES
             .into_iter()
             .find(|&k| !self.has_bench(k) && self.bench_wanted(k))?;
+        self.new_bench((AutoPart::Layout, cfg), core, kind)
+    }
+
+    /// A `kind` bench on the bare floor nearest the core with its whole
+    /// footprint free and clear of hazards.
+    pub(super) fn new_bench(
+        &self,
+        (part, cfg): (AutoPart, &PartCfg),
+        core: Pos,
+        kind: WorkshopKind,
+    ) -> Option<Proposal> {
         let name = format!("{kind:?} workshop");
-        if self.did_lately(AutoPart::Layout, &name, WAIT_DAYS) {
+        if self.did_lately(part, &name, WAIT_DAYS) {
             return None;
         }
         // Footprints overlap, so each tile's answer is worked out once.

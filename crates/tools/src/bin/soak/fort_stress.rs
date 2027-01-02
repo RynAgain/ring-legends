@@ -768,6 +768,82 @@ mod tests {
         assert_eq!(world.citizens().len(), 7);
         assert!(levels >= 2 * sim::CHUNK);
     }
+
+    /// Two forts of about a year and a half each, so run it on purpose:
+    /// `cargo test -p tools --bin soak -- --ignored second_winter --nocapture`.
+    #[test]
+    #[ignore = "takes minutes"]
+    fn a_cold_fort_has_both_sets_for_everyone_before_its_second_winter() {
+        let mut founders = [7, 12].into_iter();
+        for seed in 1.. {
+            let Some(count) = founders.as_slice().first() else {
+                break;
+            };
+            let args = Args {
+                years: 2,
+                founders: *count,
+                depth: 2,
+                world_size: sim::ATLAS_SIZES[0],
+                ..super::super::base_args()
+            };
+            let (mut world, _) = embark(seed, &args);
+            let bitter = world.world_map().climate.is_none_or(|c| c.temperature < 4);
+            if bitter || !world.gets_cold() {
+                continue;
+            }
+            founders.next();
+            clothed_by_its_second_winter(seed, &mut world);
+        }
+    }
+
+    /// Cloth comes in every ten days, as from traders.
+    fn clothed_by_its_second_winter(seed: u64, world: &mut World) {
+        let at = world.citizens().iter().next().expect("founders").1.pos;
+        let (mut winters, mut was) = (0, true);
+        while winters < 2 {
+            let (day, hour) = (world.tick() / sim::DAY_TICKS, world.tick() % sim::DAY_TICKS);
+            assert!(
+                day < 2 * sim::DAYS_PER_YEAR,
+                "seed {seed}: no second winter"
+            );
+            if hour == 0 {
+                let on = world.winter_wear();
+                winters += usize::from(on && !was);
+                was = on;
+                if day % 10 == 0 {
+                    world.submit(Command::AddGoods {
+                        at,
+                        material: material::CLOTH,
+                        amount: 30,
+                    });
+                }
+                if day % 10 == 0 || winters == 2 {
+                    eprintln!(
+                        "seed {seed} day {day}: {} citizens, due {} and {} winter, spare {} and {} winter, tattered {}, cloth {}, looms {}",
+                        world.citizens().len(),
+                        world.due_clothes_count(),
+                        world.due_winter_clothes_count(),
+                        world.spare_clothes(),
+                        world.spare_winter_clothes(),
+                        world.tattered_count(),
+                        world.stock(material::CLOTH),
+                        world
+                            .workshops()
+                            .values()
+                            .filter(|w| w.kind == sim::WorkshopKind::Loom)
+                            .count(),
+                    );
+                }
+            }
+            world.step();
+            admit(world);
+        }
+        for (id, _) in world.citizens().iter() {
+            assert!(world.normal_left(id) > 0, "seed {seed}: a normal set");
+            assert!(world.winter_left(id) > 0, "seed {seed}: a winter set");
+        }
+    }
+
     #[test]
     fn a_family_that_asks_is_let_in() {
         let args = Args {
