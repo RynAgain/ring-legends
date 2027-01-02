@@ -5,6 +5,7 @@
 //! it lacks; a trade that gives them meets the request.
 
 use super::World;
+use crate::grievance::Grievance;
 use crate::{
     DAY_TICKS, Event, ExportRequest, FactionId, Happened, MaterialId, Rng, SettlementId,
     TreatyKind, material as m,
@@ -77,6 +78,9 @@ impl World {
         self.world_map.declared[f] = true;
         let standing = &mut self.world_map.standing[f];
         *standing = (*standing).min(HOSTILE_STANDING);
+        if self.world_map.treaties.iter().any(|t| t.faction == faction) {
+            self.wronged(faction, Grievance::Treaty);
+        }
         self.end_treaties_with(faction);
         self.start_war(faction);
         self.chronicle(Happened::ColonyHostile { realm: faction });

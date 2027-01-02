@@ -128,8 +128,12 @@ pub(crate) fn war_lines(world: &World, f: sim::FactionId) -> Vec<PanelLine> {
         return Vec::new();
     };
     let filled = usize::from(w.exhaustion) / 10;
-    let mut lines = vec![
-        (None, "War".to_string()),
+    let over = world
+        .war_words(f)
+        .map(|why| (None, format!("Fought {why}")));
+    let mut lines = vec![(None, "War".to_string())];
+    lines.extend(over);
+    lines.extend([
         (
             None,
             format!(
@@ -149,7 +153,7 @@ pub(crate) fn war_lines(world: &World, f: sim::FactionId) -> Vec<PanelLine> {
                 world.quiet_days(w)
             ),
         ),
-    ];
+    ]);
     if let Some(tribute) = w.terms {
         lines.push((
             None,

@@ -9,6 +9,7 @@
 use super::squads::Worn;
 use super::{CitizenId, World};
 use crate::army::{ARMY_MAX, Army, ArmyGoal, clash};
+use crate::grievance::Grievance;
 use crate::lore::Holder;
 use crate::{
     Allegiance, BodyPart, DeathCause, Event, Happened, Home, MissionKind, Party, PartyId, PersonId,
@@ -361,7 +362,9 @@ impl World {
         let count = ((adults.len() as f32 * share).round() as usize).min(pool.len());
         for _ in 0..count {
             let at = rng.range_i32(0, pool.len() as i32) as usize;
-            self.people.die(pool.remove(at), DeathCause::Sacked);
+            let dead = pool.remove(at);
+            self.people.die(dead, DeathCause::Sacked);
+            self.slew(faction, dead);
         }
         count
     }
@@ -369,8 +372,15 @@ impl World {
     /// What a won battle brings, by the kind of mission.
     fn mission_wins(&mut self, i: usize, party: &mut Party, adults: usize) {
         let (town, kind) = (self.missions[i].town, self.missions[i].kind);
+        let faction = self.world_map.settlements[usize::from(town)].faction;
         match kind {
             MissionKind::Raid => {
+                if !self.world_map.settlements[usize::from(town)]
+                    .kind
+                    .is_goblin()
+                {
+                    self.wronged(faction, Grievance::Raid { town });
+                }
                 self.missions[i].loot = adults as u64 * LOOT_PER_ADULT;
                 if self.world_map.settlements[usize::from(town)]
                     .kind
@@ -380,7 +390,7 @@ impl World {
                 }
             }
             MissionKind::Tribute => {
-                let faction = self.world_map.settlements[usize::from(town)].faction;
+                self.wronged(faction, Grievance::Tribute { town });
                 let tired = self.world_map.war_with(faction).map_or(0, |w| w.exhaustion);
                 self.missions[i].loot = self.war_base() * (50 + u64::from(tired)) / 100;
                 self.tire_war(faction, TRIBUTE_TIRES);
@@ -397,6 +407,8 @@ impl World {
             MissionKind::Recover => {
                 if let (Some(a), Some(&holder)) = (self.artifact_at(town), party.members.first()) {
                     self.people.lore.artifacts[a].holder = Holder::Person(holder);
+                    let artifact = a as u16;
+                    self.wronged(faction, Grievance::Artifact { artifact });
                 }
             }
             MissionKind::Conquer => {}

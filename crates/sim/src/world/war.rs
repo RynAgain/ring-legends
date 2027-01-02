@@ -8,6 +8,7 @@ use super::World;
 use super::diplomacy::{HOSTILE_STANDING, PEACE_STANDING};
 use super::posts::Post;
 use super::wealth::unit_value;
+use crate::grievance::Grievance;
 use crate::{
     ColonyWar, DAY_TICKS, Event, FactionId, Happened, Home, MaterialId, Rng, SEASON_TICKS,
     SettlementId, TermsReply, Tributary, YEAR_TICKS, material as m,
@@ -127,6 +128,7 @@ impl World {
     /// The war is over: the realm is wary, not hostile.
     pub(super) fn end_war(&mut self, faction: FactionId) {
         self.world_map.wars.retain(|w| w.faction != faction);
+        self.forget_colony_war(faction);
         self.world_map
             .declared
             .resize(self.world_map.factions.len(), false);
@@ -183,8 +185,14 @@ impl World {
             });
             if strong {
                 self.start_war(f);
+                let (why, since) = self.colony_grievance(f);
+                self.people.feuds.colony_war(f, why);
                 self.end_treaties_with(f);
-                self.chronicle(Happened::ColonyWar { realm: f });
+                self.chronicle(Happened::ColonyWarFor {
+                    realm: f,
+                    why,
+                    since,
+                });
                 self.events.push(Event::WarBegun { faction: f });
             }
         }
@@ -301,6 +309,8 @@ impl World {
     /// The colony conquered `town`: it is part of the colony's realm now,
     /// pays tribute each year, and the realms' deeds leave its people be.
     pub fn mark_tributary(&mut self, town: SettlementId) {
+        let faction = self.world_map.settlements[usize::from(town)].faction;
+        self.wronged(faction, Grievance::Town { place: town });
         if self.world_map.tributaries.iter().all(|t| t.town != town) {
             self.world_map.tributaries.push(Tributary {
                 town,

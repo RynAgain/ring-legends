@@ -957,14 +957,7 @@ fn news(world: &World, e: &Event) -> Option<(Kind, String, Option<Pos>)> {
             ),
             None,
         ),
-        Event::WarBegun { faction } => (
-            Kind::Noble,
-            format!(
-                "The {} went to war with the colony",
-                realm_name(world, faction)
-            ),
-            None,
-        ),
+        Event::WarBegun { faction } => (Kind::Noble, war_begun_words(world, faction), None),
         Event::TermsOffered { faction, tribute } => (
             Kind::Noble,
             format!(
@@ -1439,6 +1432,14 @@ fn guild_name(labor: u8) -> String {
         "{} guild",
         sim::trade(sim::LABORS[usize::from(labor)]).to_lowercase()
     )
+}
+
+pub(crate) fn war_begun_words(world: &World, faction: sim::FactionId) -> String {
+    let realm = realm_name(world, faction);
+    match world.war_words(faction) {
+        Some(why) => format!("The {realm} went to war with the colony {why}"),
+        None => format!("The {realm} went to war with the colony"),
+    }
 }
 
 fn realm_name(world: &World, faction: sim::FactionId) -> &str {

@@ -8,6 +8,8 @@
 //! for the map edge once loaded, hurt, outnumbered, routed or out of
 //! time. A raider who dies drops what they carried.
 
+use crate::grievance::Grievance;
+use crate::lore::Holder;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::blows::{BOW_RANGE, DOWN_AT, Stats, Strike, Who, resolve};
@@ -416,6 +418,16 @@ impl World {
             });
         }
         self.raider_kin_remember(r.person);
+        if let Allegiance::Faction(realm) = self.people.get(r.person).allegiance {
+            self.slew(realm, r.person);
+            // What the raider carried is the colony's now, and was theirs.
+            for artifact in 0..self.people.lore.artifacts.len() as u16 {
+                let held = self.people.lore.artifacts[usize::from(artifact)].holder;
+                if held == Holder::Person(r.person) {
+                    self.wronged(realm, Grievance::Artifact { artifact });
+                }
+            }
+        }
         self.drop_belongings(&r);
         self.loot_artifacts(r.person, r.pos);
         self.lay_out_stranger(r.person, r.pos);

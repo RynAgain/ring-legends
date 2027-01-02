@@ -240,10 +240,7 @@ pub(crate) fn life_news(world: &World, e: &Event) -> Option<String> {
             world.world_map().settlements[usize::from(from)].name,
             place(at)
         ),
-        Event::WarBegun { faction } => format!(
-            "The {} went to war with the colony",
-            world.world_map().factions[usize::from(faction)].name
-        ),
+        Event::WarBegun { faction } => crate::alerts::war_begun_words(world, faction),
         Event::TermsOffered { faction, tribute } => format!(
             "The {} offers tribute worth {tribute} to end the war",
             world.world_map().factions[usize::from(faction)].name
