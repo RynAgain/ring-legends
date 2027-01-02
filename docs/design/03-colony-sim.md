@@ -63,6 +63,7 @@ Status: in. `World::lost`, `Event::ColonyLost` at the last death and `Command::S
 - Chests and wardrobes are made of wood at the carpenter, of stone at the stonecutter and of metal at the forge, and set up from the Build menu. Each counts in the value of its room as a table does. Neither is a store: no hauler puts goods in one.
 - Those who sleep in a bedroom each have a chest and a wardrobe of their own in it, the owner first, in the order the pieces stand. With fewer pieces than sleepers some share one.
 - With a wardrobe, spare clothes hang there: a citizen changes on waking at home. One kept from home changes from the spares before the clothes are tattered. Without a wardrobe the spares stay in the pack.
+- The same goes for the set of the other season, see Clothes below.
 - A citizen owns at most 3 small things (`MOST_THINGS`, `World.belongings`): bone carvings, beast carvings and coins. A settler or newcomer brings one: a coin of their realm one time in 4, else a carving. It lies in their chest, or stays on them without one.
 - Someone with a chest takes one more about once a season, on waking: the finest kind in the stores they have none of yet. At least 3 carvings or 20 coins stay. Nothing reserved, in a vault, on a trade table, under an export ban, or that a bench has orders for or keeps a stock of is taken, and nothing at all while a demand for goods is open.
 - Own things are listed by person and are no goods on a tile, so no count, hauler, trader or auto fort sees them. Taking down a chest, or giving the room to someone else, loses and doubles nothing.
@@ -70,6 +71,16 @@ Status: in. `World::lost`, `Event::ColonyLost` at the last death and `Command::S
 - On a death the things go to the partner, then the children from the eldest, then parents, siblings and grandchildren, each up to 3. What is left lies for the stores. An exile takes everything along.
 - A raiding thief can take one thing from a chest. Citizens do not steal from each other.
 - The auto fort makes no chests or wardrobes.
+
+## Clothes
+
+- There are two kinds of clothes (`world/clothes.rs`, #261). A normal set takes 2 cloth or 2 leather, a set of winter clothes 4 (loom or tannery).
+- Everyone owns one normal set and, where the usual winter day is at or below freezing, one winter set. Nobody takes a second of a kind from stock. Who lacks one takes it from stock the next day, without waiting for wear: normal sets first, then winter ones, those who work outdoors (wood, hunting, fields, animals) first.
+- Everyone changes once in autumn, 5 days before the first day at 2 degrees or less, and once in spring, when no day at 3 degrees or less is left. A mild or a cold week between changes nothing. With a wardrobe they change at home, within 2 days and at once in frost. The set put away hangs in the wardrobe or stays in the pack and does not wear.
+- A normal set lasts 60 days of wear, a winter set 120.
+- Newcomers come with the clothes they have on and 5 spares, one of them a winter set where it gets cold. The dead leave each set with at least half its days left where they fell.
+- Outdoors in frost without winter clothes a citizen feels it (`ThoughtKind::Freezing`, less in leather). After about half a day of it work outdoors takes a quarter longer, until they have been warm for a while. Nobody dies of it. On a hot day winter clothes are a small bother (`TooWarm`). Armour changes none of this.
+- The clothing part of the auto fort keeps normal sets until nobody lacks one, then winter sets, at any time of the year, each with a few to spare. An alert tells of too few winter sets 30 days before the cold.
 
 ## Bones
 

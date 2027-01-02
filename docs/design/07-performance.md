@@ -172,6 +172,18 @@ The worst of 150 frames after a step, best of 3 rounds, worst of 11 steps from a
 | Iso, far out | 2.1 → 4.6 | 2.5 → 4.4 | 2.2 to 4.3 → 5.0 |
 | First person | 4.5 → 5.7 | 5.4 → 6.7 | 4.4 → 5.4 |
 
+### Winter clothes (#261)
+
+241 people outdoors in deep snow, in normal clothes before and winter clothes after, and 250 citizens in the soak. Frames are the middle of eight pairs in turns on a busy machine.
+
+| | Cost |
+|---|---|
+| Frame, flat | +1.5% |
+| Frame, iso | +0.1% |
+| Frame, first person | +0.5% |
+| Frame, empty lands | -2.1% to +0.8% |
+| Tick, middle and p99 | none measured |
+
 ## Why DF slows down, and our answer
 
 | Cause in DF (as widely reported by players) | Our answer |

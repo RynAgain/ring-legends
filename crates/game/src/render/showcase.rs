@@ -943,3 +943,103 @@ fn dump_jewellery_worn() {
         .collect();
     sheet(&rows, WIDE, 2).save(&out.join("portraits.png"));
 }
+
+/// Each folk in usual and in winter clothes, and the portraits, to
+/// `$WINTER_OUT`.
+#[test]
+#[ignore = "writes pictures to $WINTER_OUT"]
+fn dump_winter() {
+    use super::Kit;
+    use crate::render::body::portrait::{WIDE, portrait};
+    use sim::{Looks, material as m};
+    let out = std::path::PathBuf::from(std::env::var("WINTER_OUT").expect("set WINTER_OUT"));
+    std::fs::create_dir_all(&out).unwrap();
+    let art = Baked::new();
+    let people = &sim::Register::every_folk_for_tests(7);
+    let n = people.len() as sim::PersonId;
+    let one = |folk, sex, stage| {
+        let id = (0..n).rev().find(|&id| {
+            let p = people.get(id);
+            (p.folk, p.sex) == (folk, sex) && p.gone.is_none() && p.stage(people.year) == stage
+        })?;
+        let looks = Looks::of(people, id);
+        let outfit = match looks.dress {
+            sim::Dress::Tunic => Outfit::Tunic,
+            sim::Dress::Apron => Outfit::Apron,
+            sim::Dress::Coat => Outfit::Coat,
+        };
+        Some(CitizenLook {
+            folk,
+            looks,
+            ..CitizenLook::colony(stage, sex, outfit)
+        })
+    };
+    let pair = |look: CitizenLook| [false, true].map(|winter| CitizenLook { winter, ..look });
+    let drawn = |look: CitizenLook, facing, pose| {
+        art.citizen_frames(CitizenLook { facing, ..look }, pose)
+            .remove(0)
+    };
+    let faced = |look: CitizenLook, pose| {
+        let all = Facing::ALL.into_iter();
+        all.flat_map(move |facing| pair(look).map(|l| drawn(l, facing, pose)))
+            .collect::<Vec<_>>()
+    };
+    let grown = |sex| {
+        let all = Folk::ALL.into_iter();
+        all.filter_map(move |folk| one(folk, sex, LifeStage::Adult))
+            .collect::<Vec<_>>()
+    };
+    let (women, men) = (grown(Sex::Female), grown(Sex::Male));
+    let rows: Vec<Vec<_>> = women
+        .iter()
+        .zip(&men)
+        .map(|(&a, &b)| [faced(a, Pose::Idle), faced(b, Pose::Idle)].concat())
+        .collect();
+    sheet(&rows, 32, 4).save(&out.join("people.png"));
+    sheet(&rows, 32, 1).save(&out.join("people-small.png"));
+
+    let whole = |metal| Kit {
+        helm: Some(metal),
+        mail: Some(metal),
+        greaves: Some(metal),
+        shield: Some(metal),
+        ..Kit::default()
+    };
+    let mut rows = Vec::new();
+    for folk in [Folk::Men, Folk::Dwarf, Folk::Elf, Folk::Orc] {
+        let base = CitizenLook {
+            folk,
+            ..one(folk, Sex::Male, LifeStage::Adult).expect("a man")
+        };
+        let mail = Kit {
+            mail: Some(m::IRON_BAR),
+            ..Kit::default()
+        };
+        let armed = |kit| faced(CitizenLook { kit, ..base }, Pose::Idle);
+        rows.push([armed(mail), armed(whole(m::IRON_BAR))].concat());
+        let old = |outfit| faced(CitizenLook { outfit, ..base }, Pose::Idle);
+        rows.push([old(Outfit::Leather), old(Outfit::Plate)].concat());
+        rows.push([faced(base, Pose::Walk), faced(base, Pose::Sit)].concat());
+        rows.push(
+            [LifeStage::Child, LifeStage::Elder]
+                .into_iter()
+                .filter_map(|stage| one(folk, Sex::Female, stage))
+                .flat_map(|look| faced(look, Pose::Idle))
+                .collect(),
+        );
+    }
+    sheet(&rows, 32, 4).save(&out.join("armour-and-ages.png"));
+
+    let tile = |look: CitizenLook| {
+        let px = portrait(look);
+        let mut px: Vec<u8> = px.iter().flat_map(|c| [c[0], c[1], c[2], 255]).collect();
+        px.resize(WIDE * WIDE * 4, 0);
+        px
+    };
+    let all: Vec<_> = (women.iter().zip(&men).enumerate())
+        .flat_map(|(i, (&a, &b))| pair(if i % 2 == 0 { a } else { b }))
+        .map(tile)
+        .collect();
+    let rows: Vec<_> = all.chunks(6).map(<[_]>::to_vec).collect();
+    sheet(&rows, WIDE, 2).save(&out.join("portraits.png"));
+}

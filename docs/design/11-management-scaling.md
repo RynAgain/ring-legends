@@ -70,6 +70,7 @@ A screen that compares what the colony has with what it needs, now and for the n
 | Beds | Beds and bedrooms vs population, plus expected migrants | Place N bedroom stamps in a chosen area as a blueprint |
 | Food and drink | Days of stock at current use, trend | Add or raise a standing order |
 | Seats | Dining and meeting seats vs peak use | Extend the dining hall stamp |
+| Clothes | Citizens due a normal and a winter set vs spare ones, and the days to the cold once winter sets are short within 30 days of it | Turn a loom or tannery to them, and plan one where there is neither but cloth or leather lies in stock |
 | Workshops | Queue length and idle time per workshop type | Place another workshop bay |
 | Storage | Fill level per store tier | Expand a store |
 

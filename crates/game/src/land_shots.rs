@@ -14,7 +14,8 @@ fn file(name: &str) -> String {
     let home = std::env::var_os("HOME").expect("home");
     let round = std::env::var("RL_LANDS").expect("RL_LANDS names the folder");
     let dir = std::path::PathBuf::from(home)
-        .join(".aki/reports/ring-legends-seasons")
+        .join(".aki/reports")
+        .join(std::env::var("RL_REPORT").unwrap_or("ring-legends-seasons".into()))
         .join(round);
     std::fs::create_dir_all(&dir).expect("a folder");
     dir.join(format!("{name}.png"))
@@ -235,6 +236,63 @@ fn pictures_of_a_yard_in_snow() {
         ] {
             let file = file(&format!("{name}-fps-{how}"));
             walk.picture(Pos::new(from.0, from.1, z), Vec2::from(toward), -0.3, &file);
+        }
+    }
+}
+
+/// One grown person of each folk in two rows beside the house in deep
+/// snow, in their usual clothes and in their winter ones.
+#[test]
+#[ignore = "draws with the GPU"]
+fn pictures_of_winter_clothes_in_a_street() {
+    let people = sim::Register::every_folk_for_tests(7);
+    for (name, temperature) in [("usual", 20), ("winter", 5)] {
+        let mut sim = crate::rain::tests::yard();
+        let climate = |sim: &mut Sim, temperature| {
+            let mut map = sim.world.world_map().clone();
+            map.climate = Some(sim::Climate {
+                temperature,
+                rain: 50,
+            });
+            sim.world.set_world_map(map);
+        };
+        climate(&mut sim, temperature);
+        sim.world.set_people(people.clone());
+        for (i, folk) in sim::Folk::ALL.into_iter().enumerate() {
+            let person = (0..people.len() as sim::PersonId)
+                .rev()
+                .filter(|&id| {
+                    let p = people.get(id);
+                    p.folk == folk && p.gone.is_none()
+                })
+                .filter(|&id| people.get(id).stage(people.year) == sim::LifeStage::Adult)
+                .nth(i % 2)
+                .expect("one of each folk");
+            let at = Pos::new(11 + i as i32 % 5 * 2, 31 + i as i32 / 5 * 2, SURFACE);
+            sim.world.submit(Command::SpawnPerson { at, person });
+        }
+        sim.world.apply_pending();
+        climate(&mut sim, 5);
+        let sim = later(&sim, DEEP_WINTER);
+        let at = Pos::new(16, 32, SURFACE);
+        let mut walk = fort(sim, at, true);
+        for (view, iso) in [("flat", false), ("iso", true)] {
+            for (how, zoom) in [("close", 0.4), ("near", 1.0)] {
+                look(&mut walk, at, iso, zoom);
+                let target = walk.target.clone();
+                let file = file(&format!("street-{name}-{view}-{how}"));
+                shoot(&mut walk.app, target, &file);
+            }
+        }
+        walk.enter();
+        for (how, from, toward) in [
+            ("front", (15, 36), (15.5, 32.0)),
+            ("close", (14, 35), (14.5, 33.0)),
+            ("side", (9, 34), (20.0, 31.0)),
+        ] {
+            let file = file(&format!("street-{name}-fps-{how}"));
+            let eye = Pos::new(from.0, from.1, SURFACE);
+            walk.picture(eye, Vec2::from(toward), -0.1, &file);
         }
     }
 }

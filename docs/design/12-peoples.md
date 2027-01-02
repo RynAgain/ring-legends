@@ -141,7 +141,7 @@ Each person has a front, a back and a side drawing; the side one is mirrored for
 `sim::Looks::of` is the one source of a person's features, for the drawings and for the words of their page. It is worked out from the register (id, folk, sex, age, parents) each time; nothing is saved or hashed and no other random stream is touched.
 
 - **From the family**: hair colour, eyes, skin, build, height, face, nose, baldness, a mark such as freckles or heavy brows, and the colour of the trim on their clothes come from the mother or the father, who have them from theirs, up to a few generations. Now and then a child strays from both, but never in eyes or skin.
-- **Their own**: hair style, beard, a mole or a birthmark, and the main colour and cut of their clothes.
+- **Their own**: hair style, beard, a mole or a birthmark, and the main colour and cut of their clothes. Winter clothes are a longer, thicker coat in the same colours with fur at the collar, hem and cuffs.
 - **From the body**: strong, weak, tough, frail, commanding and easy to overlook are the same attribute limits the words of `Mind::words` use, so a drawing and a description cannot disagree.
 - **From life**: hair greys from about two thirds of old age on and ends white; some men go bald; each child an elf man has given an ear for costs the drawing an ear.
 
