@@ -269,7 +269,7 @@ impl Walk {
                     .set_changed();
             }
             let s = self.session();
-            if s.shown && s.unread.is_empty() && s.dirty.is_empty() {
+            if s.shown && s.unread.is_empty() && s.dirty.is_empty() && s.aging.is_empty() {
                 return frames;
             }
         }

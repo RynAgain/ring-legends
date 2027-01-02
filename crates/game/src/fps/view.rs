@@ -181,6 +181,8 @@ pub(super) struct Session {
     standing: HashMap<Entity, Entity>,
     chunks: HashMap<Chunk, Vec<Entity>>,
     pub(super) dirty: BTreeSet<Chunk>,
+    /// Chunks whose plants take another shape now, built again one a frame.
+    pub(super) aging: BTreeSet<Chunk>,
     /// Levels not yet read since coming in.
     pub(super) unread: VecDeque<i32>,
     turn: u32,
@@ -516,6 +518,7 @@ fn start(commands: &mut Commands, sim: &Sim, who: CitizenId, stores: &mut Stores
         standing: HashMap::new(),
         chunks: HashMap::new(),
         dirty,
+        aging: BTreeSet::new(),
         unread: unread.into(),
         turn: 0,
         next: 0,
@@ -879,7 +882,7 @@ fn draw(mut commands: Commands, session: Option<ResMut<Session>>, mut stores: St
         return;
     };
     let session = &mut *session;
-    if session.dirty.is_empty() {
+    if session.dirty.is_empty() && session.aging.is_empty() {
         return;
     }
     let eye = session.eye.tile();
@@ -888,6 +891,9 @@ fn draw(mut commands: Commands, session: Option<ResMut<Session>>, mut stores: St
     };
     let mut wanted: Vec<Chunk> = session.dirty.iter().copied().collect();
     wanted.sort_by_key(far);
+    if wanted.is_empty() {
+        wanted.extend(session.aging.iter().copied().min_by_key(far));
+    }
     let started = Instant::now();
     // All round the eye on the way in, so nothing near is missing.
     let first = session.chunks.is_empty();
@@ -896,6 +902,7 @@ fn draw(mut commands: Commands, session: Option<ResMut<Session>>, mut stores: St
             break;
         }
         session.dirty.remove(&chunk);
+        session.aging.remove(&chunk);
         let built = mesh::build(&session.grid, &mut session.atlas, chunk);
         let mut drawn = Vec::new();
         for (layer, quads) in built.layers.into_iter().enumerate() {
@@ -1034,7 +1041,7 @@ fn turn_year(sim: Res<Sim>, session: Option<ResMut<Session>>, mut stores: Stores
     session.repaint = None;
     let shape = |year: Year| (leafless(year), year.sets_fruit());
     if shape(year) != shape(session.atlas.year) {
-        session.dirty.extend(session.grid.planted());
+        session.aging.extend(session.grid.planted());
     }
     session.atlas.year = year;
 }
