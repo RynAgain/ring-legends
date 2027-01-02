@@ -5,6 +5,7 @@ use super::Rgb;
 use super::baked::{SHEET, SHEET_TILES, patches};
 use super::pixel::{PX, mix, noise, scale};
 use crate::land::{Corners, Land, Turf};
+use crate::year::Year;
 use std::f32::consts::TAU;
 use std::sync::OnceLock;
 
@@ -45,7 +46,7 @@ const WHITE: Rgb = [236, 236, 228];
 const GOLD: Rgb = [236, 212, 92];
 const PINK: Rgb = [222, 136, 172];
 
-fn look(turf: Turf) -> Look {
+fn look(turf: Turf, year: Year) -> Look {
     let of = |hues, lie, bits| Look { hues, lie, bits };
     match (turf.land, turf.patch) {
         (Land::Meadow, 0) => of(
@@ -205,7 +206,17 @@ fn look(turf: Turf) -> Look {
                 (Stone([158, 160, 158], 2), 5),
             ],
         ),
-        // Snow that stays.
+        // Snow that stays longest: what is left of it in summer.
+        (Land::Tundra, 1) if year.bare == 0 && year.turn < 2 => of(
+            [[126, 134, 126], [142, 150, 141], [158, 165, 155]],
+            Lie::Even,
+            &[
+                (Spot([216, 223, 228], 5), 13),
+                (Spot([226, 232, 237], 4), 15),
+                (Spot([112, 128, 98], 4), 8),
+                (Stone([150, 152, 154], 2), 8),
+            ],
+        ),
         (Land::Tundra, 1) => of(
             [[196, 206, 212], [210, 218, 224], [224, 231, 236]],
             Lie::Even,
@@ -289,6 +300,122 @@ fn look(turf: Turf) -> Look {
     }
 }
 
+/// What a land's grass turns to when new, turned, dead and parched.
+fn moods(land: Land) -> [Rgb; 4] {
+    match land {
+        Land::Meadow => [
+            [100, 170, 54],
+            [152, 144, 62],
+            [134, 130, 76],
+            [178, 162, 82],
+        ],
+        Land::Forest => [[80, 130, 46], [132, 92, 42], [84, 70, 46], [112, 104, 56]],
+        Land::Wetland => [[98, 130, 56], [134, 110, 56], [106, 90, 60], [132, 122, 74]],
+        Land::Steppe => [
+            [132, 156, 62],
+            [186, 150, 76],
+            [182, 164, 120],
+            [208, 184, 106],
+        ],
+        Land::Desert => [
+            [150, 160, 84],
+            [190, 160, 104],
+            [180, 156, 112],
+            [204, 176, 112],
+        ],
+        Land::Tundra => [
+            [134, 158, 94],
+            [170, 102, 60],
+            [128, 114, 98],
+            [160, 150, 110],
+        ],
+        Land::Hills => [
+            [122, 152, 58],
+            [162, 116, 60],
+            [136, 110, 72],
+            [170, 152, 82],
+        ],
+        Land::Mountains => [
+            [116, 142, 82],
+            [142, 124, 82],
+            [116, 116, 110],
+            [146, 138, 104],
+        ],
+    }
+}
+
+/// What comes up in spring and how many of it to ten tiles, and the leaves
+/// that lie in autumn.
+type Comes = (&'static [(Bit, i32)], &'static [(Bit, i32)]);
+
+fn comes(land: Land, patch: u8) -> Comes {
+    const RUST: Rgb = [196, 98, 36];
+    const AMBER: Rgb = [224, 168, 52];
+    const BROWN: Rgb = [134, 84, 42];
+    match (land, patch) {
+        (Land::Meadow, 2) => (
+            &[(Flower(GOLD), 8), (Flower(WHITE), 5)],
+            &[(Leaf(AMBER), 2)],
+        ),
+        (Land::Meadow, _) => (
+            &[
+                (Flower(WHITE), 24),
+                (Flower(GOLD), 22),
+                (Flower(PINK), 16),
+                (Flower([150, 130, 214]), 12),
+            ],
+            &[(Leaf(AMBER), 4), (Leaf(RUST), 3)],
+        ),
+        (Land::Forest, _) => (
+            &[(Flower([244, 244, 240]), 14), (Flower([150, 138, 216]), 9)],
+            &[
+                (Leaf(RUST), 52),
+                (Leaf(AMBER), 40),
+                (Leaf(BROWN), 44),
+                (Leaf([176, 58, 36]), 16),
+            ],
+        ),
+        (Land::Wetland, 0 | 2) => (
+            &[(Flower([246, 206, 50]), 13), (Flower([224, 220, 236]), 5)],
+            &[(Leaf(BROWN), 8), (Leaf(AMBER), 4)],
+        ),
+        (Land::Steppe, 0 | 2) => (&[(Flower([206, 62, 48]), 11), (Flower(GOLD), 7)], &[]),
+        (Land::Desert, 0) => (&[(Flower([214, 120, 170]), 3), (Flower(GOLD), 3)], &[]),
+        (Land::Tundra, 0 | 2) => (&[(Flower([218, 122, 166]), 13), (Flower(WHITE), 8)], &[]),
+        (Land::Hills, 0 | 2) => (
+            &[(Flower([244, 208, 60]), 15), (Flower(WHITE), 5)],
+            &[(Leaf(BROWN), 4)],
+        ),
+        (Land::Mountains, 0 | 2) => (&[(Flower([94, 110, 214]), 9), (Flower(WHITE), 6)], &[]),
+        _ => (&[], &[]),
+    }
+}
+
+/// How much of a colour is grass, by how green it is, of 1. All that
+/// grows on the steppe is, though it is yellow, and no sand is.
+fn grassy(land: Land, c: Rgb) -> f32 {
+    let green = f32::from(c[1]) - (f32::from(c[0]) + f32::from(c[2])) / 2.0;
+    match land {
+        Land::Desert => 0.0,
+        Land::Steppe => (green / 22.0).clamp(0.0, 1.0),
+        _ => (green / 26.0).clamp(0.0, 1.0),
+    }
+}
+
+/// `c`, of which `grass` is grass, at this time of the year. It stays as
+/// light beside `mid` as it was.
+fn season(land: Land, year: Year, c: Rgb, mid: Rgb, grass: f32) -> Rgb {
+    let [new, turned, dead, parched] = moods(land);
+    let sum = |c: Rgb| c.iter().map(|&v| f32::from(v)).sum::<f32>();
+    let light = (sum(c) / sum(mid)).clamp(0.6, 1.5);
+    let toward = |c: Rgb, to: Rgb, share: f32| mix(c, scale(to, light), share * grass);
+    let c = toward(c, parched, year.dry() * 0.7);
+    let c = toward(c, new, year.fresh() * 0.6);
+    let c = toward(c, turned, year.turn() * 0.55);
+    // New blades hide the dead ones.
+    toward(c, dead, year.bare() * (0.78 - year.fresh() * 0.5))
+}
+
 /// The ground at the edge of open water: wet, and dry.
 pub(super) fn bank(land: Land) -> [Rgb; 2] {
     match land {
@@ -301,26 +428,68 @@ pub(super) fn bank(land: Land) -> [Rgb; 2] {
     }
 }
 
+/// A seamless sheet of ground.
+pub(super) struct Sheet {
+    pub(super) pixels: Vec<Rgb>,
+    /// What stands out of deep snow: a few of the tufts and stones.
+    pub(super) tall: Vec<bool>,
+}
+
 /// With `even`, no broad light or dark runs from one tile into the next.
-pub(super) fn sheet(turf: Turf, even: bool) -> Vec<Rgb> {
-    let Look { hues, lie, bits } = look(turf);
-    let seed = turf.land as i32 * 8 + i32::from(turf.patch);
-    let mut out: Vec<Rgb> = (0..SHEET)
+pub(super) fn sheet(turf: Turf, even: bool, year: Year) -> Sheet {
+    let Look { hues, lie, bits } = look(turf, year);
+    let land = turf.land;
+    let seed = land as i32 * 8 + i32::from(turf.patch);
+    let mid = hues[1];
+    let hues = hues.map(|c| season(land, year, c, mid, grassy(land, c)));
+    let mut pixels: Vec<Rgb> = (0..SHEET)
         .flat_map(|y| (0..SHEET).map(move |x| (x, y)))
         .map(|(x, y)| lie.lay(hues, seed, even, x, y))
         .collect();
-    for (kind, &(bit, often)) in bits.iter().enumerate() {
+    let mut tall = vec![false; pixels.len()];
+    let (spring, autumn) = comes(land, turf.patch);
+    let part = |often: i32, share: f32| (often as f32 * share).round() as i32;
+    let blooms = (1.0 - year.turn()) * (1.0 - year.bare()).max(year.fresh());
+    let bits = bits.iter().map(|&(bit, often)| match bit {
+        Flower(_) => (bit, part(often, blooms)),
+        Tuft(c, high) => (Tuft(season(land, year, c, mid, 1.0), high), often),
+        Spot(c, size) => (
+            Spot(season(land, year, c, mid, grassy(land, c)), size),
+            often,
+        ),
+        _ => (bit, often),
+    });
+    let fallen = year.turn().max(year.bare());
+    let bits = bits
+        .chain(
+            spring
+                .iter()
+                .map(|&(bit, often)| (bit, part(often, year.fresh()))),
+        )
+        .chain(
+            autumn
+                .iter()
+                .map(|&(bit, often)| (bit, part(often, fallen))),
+        );
+    for (kind, (bit, often)) in bits.enumerate() {
         let salt = seed * 16 + kind as i32;
         for i in 0..often * SHEET_TILES * SHEET_TILES / 10 {
             let roll = noise(i, salt, 91);
             let at = ((roll & 0xffff) as i32 % SHEET, (roll >> 16) as i32 % SHEET);
-            bit.draw(at, noise(i, salt, 92), &mut |x, y, c, cover| {
-                let i = y.rem_euclid(SHEET) * SHEET + x.rem_euclid(SHEET);
-                out[i as usize] = mix(out[i as usize], c, cover);
+            let turned = noise(i, salt, 92);
+            let stands = match bit {
+                Tuft(_, high) => high > 2 && (turned >> 9) % 8 < high as u32 - 1,
+                Stone(_, size) => size > 1 && (turned >> 9).is_multiple_of(3),
+                _ => false,
+            };
+            bit.draw(at, turned, &mut |x, y, c, cover| {
+                let i = (y.rem_euclid(SHEET) * SHEET + x.rem_euclid(SHEET)) as usize;
+                pixels[i] = mix(pixels[i], c, cover);
+                tall[i] = stands && cover > 0.4;
             });
         }
     }
-    out
+    Sheet { pixels, tall }
 }
 
 /// Whether a crack runs through a pixel: as far from two of the points
@@ -549,11 +718,72 @@ mod tests {
         }
     }
 
+    fn at(year: Year) -> Baked {
+        let art = Baked::new();
+        assert_eq!(art.year(year), year);
+        art
+    }
+
+    const DEEP: Year = Year {
+        bare: 4,
+        turn: 4,
+        fresh: 0,
+        dry: 0,
+        cover: 4,
+    };
+
+    #[test]
+    fn snow_lies_under_the_open_sky_alone_and_not_where_it_was_taken() {
+        let (deep, none) = (at(DEEP), at(DEEP.tone()));
+        for land in Land::ALL {
+            let ground = on(land, 0);
+            assert_ne!(tile(&deep, ground, true), tile(&none, ground, true));
+            assert_eq!(tile(&deep, ground, false), tile(&none, ground, false));
+            let taken = Decor {
+                snow: Some(0),
+                ..ground
+            };
+            assert_eq!(tile(&deep, taken, true), tile(&none, ground, true));
+        }
+    }
+
+    #[test]
+    fn marks_and_plans_show_as_well_on_deep_snow() {
+        let changed = |art: &Baked, marked: Decor, plain: Decor| {
+            let (a, b) = (tile(art, marked, true), tile(art, plain, true));
+            let far = |a: Rgb, b: Rgb| (0..3).map(|i| a[i].abs_diff(b[i]) as u32).sum::<u32>();
+            a.iter().zip(&b).filter(|&(&a, &b)| far(a, b) > 90).count()
+        };
+        let (deep, none) = (at(DEEP), at(DEEP.tone()));
+        let plain = on(Land::Meadow, 0);
+        let mark = |kind| Decor {
+            mark: Some(Mark {
+                kind,
+                priority: Priority::DEFAULT,
+                blueprint: false,
+                unreachable: false,
+            }),
+            ..plain
+        };
+        for marked in [
+            mark(DigKind::Floor),
+            mark(DigKind::Channel),
+            mark(DigKind::Ramp),
+            Decor {
+                stockpile: true,
+                ..plain
+            },
+        ] {
+            let [snow, bare] = [&deep, &none].map(|art| changed(art, marked, plain));
+            assert!(snow * 2 > bare && snow > 20, "{marked:?}: {snow} of {bare}");
+        }
+    }
+
     #[test]
     fn tiles_of_even_ground_are_of_one_tone_wherever_they_lie() {
         for land in Land::ALL {
             for patch in 0..3 {
-                let sheet = sheet(Turf { land, patch }, true);
+                let sheet = sheet(Turf { land, patch }, true, Year::default()).pixels;
                 let tones: Vec<u32> = (0..4)
                     .map(|i| {
                         let (x0, y0) = (i % 2 * PX, i / 2 * PX);
@@ -656,28 +886,39 @@ mod tests {
             (sim::PlantKind::Shrub, false),
             (sim::PlantKind::Berrybush, false),
         ];
-        let seasons = [sim::Season::Summer, sim::Season::Winter];
+        let winter = Year {
+            bare: 4,
+            turn: 4,
+            ..Year::default()
+        };
+        let times = [0, 2, 3, 4].map(|cover| Year {
+            cover,
+            ..if cover == 0 { Year::default() } else { winter }
+        });
         let (px, grounds) = (PX as usize, Land::ALL.len() * 3);
-        let wide = over.len() + plants.len() * 2;
+        let each = over.len() + plants.len();
+        let wide = each * times.len();
         let mut sheet = crate::render::preview::Canvas::new(wide * px, grounds * px);
         for row in 0..grounds {
             let (land, patch) = (Land::ALL[row / 3], (row % 3) as u8);
-            let grown = seasons.into_iter().flat_map(|season| {
-                plants.map(|(kind, wet)| Decor {
-                    plant: Some(PlantLook {
-                        kind,
-                        grown: true,
-                        ripe: season == sim::Season::Summer,
-                        season,
-                        marked: false,
-                        form: 0,
-                        land,
-                        wet,
-                    }),
-                    ..none
-                })
+            let grown = plants.map(|(kind, wet)| Decor {
+                plant: Some(PlantLook {
+                    kind,
+                    grown: true,
+                    ripe: false,
+                    marked: false,
+                    form: 0,
+                    land,
+                    wet,
+                }),
+                ..none
             });
-            for (column, decor) in over.iter().copied().chain(grown).enumerate() {
+            let all: Vec<Decor> = over.iter().copied().chain(grown).collect();
+            for column in 0..wide {
+                let (decor, time) = (all[column % each], times[column / each]);
+                while art.year(time) != time {
+                    std::thread::yield_now();
+                }
                 let turf = on(land, patch).turf;
                 let tile = tile(&art, Decor { turf, ..decor }, true);
                 let rgba: Vec<u8> = tile.iter().flat_map(|&[r, g, b]| [r, g, b, 255]).collect();
@@ -686,13 +927,13 @@ mod tests {
         }
         let home = std::env::var("HOME").expect("home");
         let round = std::env::var("RL_LANDS").expect("RL_LANDS");
-        let dir = format!("{home}/.aki/reports/ring-legends-lands/{round}");
+        let dir = format!("{home}/.aki/reports/ring-legends-seasons/{round}");
         std::fs::create_dir_all(&dir).expect("a folder");
         sheet.save(std::path::Path::new(&format!("{dir}/marks.png")));
     }
 
     fn mean(turf: Turf) -> [f32; 3] {
-        let sheet = sheet(turf, false);
+        let sheet = sheet(turf, false, Year::default()).pixels;
         let count = sheet.len() as f32;
         [0, 1, 2].map(|i| sheet.iter().map(|c| f32::from(c[i])).sum::<f32>() / count)
     }

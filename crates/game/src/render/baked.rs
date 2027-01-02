@@ -9,9 +9,10 @@ use super::pixel::{
     DIGIT_BACK, GLYPH, OPEN_DARK, PLAN, PX, SPRITE, STOCKPILE_HATCH, UNKNOWN, UNREACHABLE_BACK,
     animal_sprite, dig_color, digit_pixel, fleck, goods_color, goods_pixel, gore_pixel,
     is_ramp_glyph, is_stair_glyph, item_pixel, material_color, mech_pixel, mix, monster_sprite,
-    noise, plot_pixel, scale, shade_leaf, tree_pixel, tree_shadow, zone_color,
+    noise, plot_pixel, scale, standing_tree, tree_pixel, tree_shadow, zone_color,
 };
 use super::shapes::{Dot, Part, from_above};
+use super::snow;
 use super::turf;
 use super::wood;
 use super::{
@@ -19,9 +20,10 @@ use super::{
     PlantLook, PlotLook, Pose, Rgb, TreeLook, citizen_frames, shore_banks,
 };
 use crate::land::{Corners, Land, Turf};
+use crate::year::Year;
 use sim::{Map, MaterialId, Piece, Pos, Shape, Species, Tile, ZoneKind, material};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 const GHOST_WALL: Rgb = [200, 205, 220];
 const GHOST_FLOOR: Rgb = [210, 175, 120];
@@ -31,6 +33,11 @@ const MARK_UP: Rgb = [255, 215, 110];
 /// Beside what marks a tile, so it shows on sand and snow too.
 const MARK_EDGE: Rgb = [38, 32, 30];
 const MARK_DOWN: Rgb = [120, 200, 255];
+
+/// Of 256, how much of ice and of the top of a wall deep snow hides, so
+/// both still show what they are.
+pub(crate) const ICE_HIDDEN: u32 = 214;
+pub(crate) const TOP_HIDDEN: u32 = 226;
 
 const AREA: usize = (PX * PX) as usize;
 /// Ground sheets repeat every this many tiles.
@@ -88,10 +95,61 @@ type Overlay = Vec<(u16, Rgb, u8)>;
 /// Brightness per pixel, 256 leaves a pixel as it is.
 type Shade = [u16; AREA];
 
+/// Ground under the sky at one time of the year: three patches of each
+/// land, kept apart as most tiles ask for one.
+struct Turfs {
+    tone: Year,
+    even: bool,
+    sheets: [OnceLock<turf::Sheet>; 24],
+}
+
+impl Turfs {
+    fn new(tone: Year, even: bool) -> Arc<Turfs> {
+        let sheets = [const { OnceLock::new() }; 24];
+        Arc::new(Turfs { tone, even, sheets })
+    }
+
+    fn sheet(&self, turf: Turf) -> &turf::Sheet {
+        let at = turf.land as usize * 3 + usize::from(turf.patch);
+        self.sheets[at].get_or_init(|| turf::sheet(turf, self.even, self.tone))
+    }
+
+    fn empty(&self) -> bool {
+        self.sheets.iter().all(|s| s.get().is_none())
+    }
+
+    /// The same ground at another time, made on a thread of its own, as it
+    /// takes longer than a frame has.
+    fn turned(&self, tone: Year) -> Arc<Turfs> {
+        let new = Turfs::new(tone, self.even);
+        let used = (0..24).filter(|&i| self.sheets[i].get().is_some());
+        let used: Vec<usize> = used.collect();
+        let made = new.clone();
+        std::thread::spawn(move || {
+            for i in used {
+                made.sheet(Turf {
+                    land: Land::ALL[i / 3],
+                    patch: (i % 3) as u8,
+                });
+            }
+        });
+        new
+    }
+}
+
+/// What the pictures are of now.
+#[derive(Clone)]
+struct Now {
+    year: Year,
+    turfs: Arc<Turfs>,
+}
+
 pub struct Baked {
     sheets: Mutex<HashMap<Ground, Arc<Vec<Rgb>>>>,
-    /// Three patches of each land, kept apart as most tiles ask for one.
-    turfs: [OnceLock<Vec<Rgb>>; 24],
+    now: RwLock<Now>,
+    /// The ground being made for the next step of the year, which only the
+    /// thread that makes it holds besides.
+    next: Mutex<Option<Arc<Turfs>>>,
     layers: Mutex<HashMap<Layer, Arc<Overlay>>>,
     /// Floor shading by which sides border a wall, indexed by [`side_bits`].
     shadows: Vec<Shade>,
@@ -110,11 +168,14 @@ impl Default for Baked {
 }
 
 /// What a tile itself is drawn with.
-#[derive(Clone, Copy, Default)]
-struct Under {
+#[derive(Clone, Copy)]
+struct Under<'a> {
     /// Stands in for open water, when given.
     fill: Option<Rgb>,
     turf: Corners,
+    now: &'a Now,
+    /// How much snow lies there, if it is under the sky.
+    cover: u8,
 }
 
 /// Where each row of pixels of the tile at `p` starts in a ground sheet. Each
@@ -136,6 +197,8 @@ fn copy_square(sheet: &[Rgb], p: Pos, out: &mut [Rgb]) {
     }
 }
 
+const GLYPH_ON_SNOW: Rgb = [104, 116, 138];
+
 /// Levels down that open air looks through before giving up.
 const FAR_LEVELS: i32 = 12;
 
@@ -145,7 +208,11 @@ impl Baked {
         let glyph = |on: fn(i32, i32) -> bool| overlay(|dx, dy| on(dx, dy).then_some((GLYPH, 255)));
         Baked {
             sheets: Mutex::default(),
-            turfs: [const { OnceLock::new() }; 24],
+            now: RwLock::new(Now {
+                year: Year::default(),
+                turfs: Turfs::new(Year::default(), false),
+            }),
+            next: Mutex::default(),
             layers: Mutex::default(),
             shadows: (0..16).map(|b| shadow(walls(b))).collect(),
             lips: (0..16).map(|b| lip(walls(b))).collect(),
@@ -158,10 +225,12 @@ impl Baked {
     /// Ground of one tone all over, for tiles of it that are laid side by
     /// side in any order.
     pub fn even() -> Baked {
-        Baked {
+        let art = Baked {
             even: true,
             ..Baked::new()
-        }
+        };
+        art.now.write().expect("now").turfs = Turfs::new(Year::default(), true);
+        art
     }
 
     fn sheet(&self, ground: Ground) -> Arc<Vec<Rgb>> {
@@ -176,8 +245,12 @@ impl Baked {
         let mut layers = self.layers.lock().expect("layer cache");
         layers
             .entry(layer)
-            .or_insert_with(|| Arc::new(bake_layer(layer)))
+            .or_insert_with(|| Arc::new(bake_layer(layer, self.now().year)))
             .clone()
+    }
+
+    fn now(&self) -> Now {
+        self.now.read().expect("now").clone()
     }
 
     /// Copies the tile at `p`'s square of a ground sheet into `out`.
@@ -185,18 +258,15 @@ impl Baked {
         copy_square(&self.sheet(ground), p, out);
     }
 
-    fn turf_sheet(&self, turf: Turf) -> &[Rgb] {
-        let at = turf.land as usize * 3 + usize::from(turf.patch);
-        self.turfs[at].get_or_init(|| turf::sheet(turf, self.even))
-    }
-
     /// Ground under the sky: where the corners of the tile differ, each has
     /// the part of it nearest to it, with a ragged edge between.
-    fn turf(&self, corners: Corners, p: Pos, out: &mut [Rgb]) {
-        let (first, others) = turf::others(corners);
-        copy_square(self.turf_sheet(first), p, out);
+    fn turf(&self, under: Under, p: Pos, out: &mut [Rgb]) {
+        let (first, others) = turf::others(under.turf);
+        let turfs = &under.now.turfs;
+        let sheet = turfs.sheet(first);
+        copy_square(&sheet.pixels, p, out);
         for (kind, held) in others {
-            let sheet = self.turf_sheet(kind);
+            let sheet = &turfs.sheet(kind).pixels;
             let edge = &turf::edges()[held];
             for (row, from) in out
                 .as_chunks_mut::<{ PX as usize }>()
@@ -214,6 +284,12 @@ impl Baked {
                 }
             }
         }
+        self.snow(under.cover, 256, |i| sheet.tall[i], p, out);
+    }
+
+    /// Lays snow on a tile, see [`snow::lay`].
+    fn snow(&self, cover: u8, most: u32, tall: impl Fn(usize) -> bool, p: Pos, out: &mut [Rgb]) {
+        snow::lay(out, square(p), cover, self.even, most, tall);
     }
 
     fn water(&self, map: &Map, p: Pos, under: Under, out: &mut [Rgb]) {
@@ -235,20 +311,31 @@ impl Baked {
     fn ground(&self, tile: Tile, p: Pos, around: Around, under: Under, out: &mut [Rgb]) {
         let m = tile.material();
         if m == material::SOIL && around.sky {
-            self.turf(under.turf, p, out);
+            self.turf(under, p, out);
         } else {
             self.copy_ground(Ground::Floor(m), p, out);
+            if around.sky {
+                let most = if m == material::ICE { ICE_HIDDEN } else { 256 };
+                self.snow(under.cover, most, |_| false, p, out);
+            }
         }
         if around.walls.contains(&true) {
             apply_shade(out, &self.shadows[side_bits(around)]);
         }
+        // Pale marks are lost on snow.
+        let marked = |out: &mut [Rgb], glyph: &Overlay| match around.sky && under.cover > 1 {
+            true => glyph
+                .iter()
+                .for_each(|&(i, ..)| out[usize::from(i)] = GLYPH_ON_SNOW),
+            false => apply(out, glyph),
+        };
         match tile.shape() {
-            Shape::Stair => apply(out, &self.stair),
+            Shape::Stair => marked(out, &self.stair),
             Shape::Ramp => {
                 for c in out.iter_mut() {
                     *c = scale(*c, 1.08);
                 }
-                apply(out, &self.ramp);
+                marked(out, &self.ramp);
             }
             _ => {}
         }
@@ -263,7 +350,11 @@ impl Baked {
             return;
         }
         match below.shape() {
-            Shape::Wall => out.fill(scale(material_color(below.material()), 0.42)),
+            Shape::Wall => {
+                out.fill(material_color(below.material()));
+                self.snow(under.cover, TOP_HIDDEN, |_| false, p, out);
+                blend_all(out, [0; 3], 148);
+            }
             Shape::Liquid => {
                 self.water(map, p, under, out);
                 blend_all(out, OPEN_DARK, 115);
@@ -315,8 +406,12 @@ impl Baked {
             },
             Shape::Wall => {
                 let m = tile.material();
+                let around = Around::of(map, p);
                 self.copy_ground(Ground::Rock(m), p, out);
-                apply_shade(out, &self.lips[side_bits(Around::of(map, p))]);
+                if around.sky {
+                    self.snow(under.cover, TOP_HIDDEN, |_| false, p, out);
+                }
+                apply_shade(out, &self.lips[side_bits(around)]);
             }
             Shape::Liquid => self.water(map, p, under, out),
             _ => self.ground(tile, p, Around::of(map, p), under, out),
@@ -326,9 +421,18 @@ impl Baked {
     /// Paints the tile at `p`, over water all of the colour `fill` if given.
     fn paint_over(&self, map: &Map, decor: Decor, p: Pos, fill: Option<Rgb>, out: &mut [Rgb]) {
         let tile = map.get(p).expect("inside the map");
+        let now = self.now();
+        let cover = decor.snow.unwrap_or(now.year.cover);
+        let open = tile.shape() == Shape::Open;
         let under = Under {
             fill,
             turf: decor.turf,
+            now: &now,
+            cover: if cover > 0 && open && !Around::of(map, p).sky {
+                0
+            } else {
+                cover
+            },
         };
         self.base(map, tile, p, under, out);
         if is_roof(map, tile, p) {
@@ -403,6 +507,38 @@ impl Art for Baked {
             *o = [d[0], d[1], d[2], 255 - (share * 254 / 255) as u8];
         }
         true
+    }
+
+    fn year(&self, want: Year) -> Year {
+        let now = self.now();
+        if now.year == want {
+            return want;
+        }
+        let mut next = self.next.lock().expect("next");
+        let tone = want.tone();
+        let turfs = if now.turfs.tone == tone {
+            now.turfs
+        } else if now.turfs.empty() {
+            Turfs::new(tone, self.even)
+        } else {
+            let made = match next.take() {
+                Some(made) if made.tone == tone => made,
+                _ => now.turfs.turned(tone),
+            };
+            if Arc::strong_count(&made) > 1 {
+                *next = Some(made);
+                return now.year;
+            }
+            made
+        };
+        *self.now.write().expect("now") = Now { year: want, turfs };
+        let mut layers = self.layers.lock().expect("layer cache");
+        layers.retain(|layer, _| !matches!(layer, Layer::Plant(_) | Layer::Tree(_)));
+        want
+    }
+
+    fn drawn(&self) -> Year {
+        self.now.read().expect("now").year
     }
 
     fn sprite_px(&self) -> usize {
@@ -497,7 +633,7 @@ fn shape(
     })
 }
 
-fn bake_layer(layer: Layer) -> Overlay {
+fn bake_layer(layer: Layer, year: Year) -> Overlay {
     match layer {
         Layer::Shore(banks, land) => shore(banks, land, true),
         Layer::Stockpile => overlay(|x, y| ((x + y) % 8 < 2).then_some((STOCKPILE_HATCH, 128))),
@@ -525,11 +661,13 @@ fn bake_layer(layer: Layer) -> Overlay {
             Some(if dot { (scale(c, 0.5), 150) } else { (c, 64) })
         }),
         Layer::Plot(look) => overlay(|dx, dy| plot_pixel(look, dx, dy).map(|c| (c, 255))),
-        Layer::Plant(look) => overlay(|dx, dy| plant_pixel(look, dx, dy).map(|c| (c, 255))),
+        Layer::Plant(look) => overlay(|dx, dy| plant_pixel(look, year, dx, dy).map(|c| (c, 255))),
         Layer::Tree(look) => overlay(|dx, dy| {
-            tree_pixel(look, dx, dy)
-                .map(|c| (shade_leaf(c, look.wood, look.form, dx, dy), 255))
-                .or((look.shades() && tree_shadow(look.form, dx, dy)).then_some(([0; 3], 82)))
+            let shade = if look.sheds() { year.bare * 13 } else { 0 };
+            standing_tree(look, year, dx, dy)
+                .map(|c| (c, 255))
+                .or((look.shades() && tree_shadow(look.form, dx, dy))
+                    .then_some(([0; 3], 82 - shade)))
         }),
         Layer::Part(part, made) => shape(part, made, |_, _, dot| Some((dot.c, 255))),
         Layer::Plan(part) => shape(part, material::WOOD, |dx, dy, dot| {
@@ -850,7 +988,7 @@ mod tests {
         let map = Map::new(1, 1, 1, water);
         let (art, p) = (Baked::new(), Pos::new(3, 3, 3));
         let mut out = vec![[0; 3]; AREA];
-        art.base(&map, water, p, Under::default(), &mut out);
+        art.base(&map, water, p, bare(&art.now()), &mut out);
         let mut sheet = vec![[0; 3]; AREA];
         art.copy_ground(Ground::Water, p, &mut sheet);
         assert_eq!(out, sheet);
@@ -868,7 +1006,7 @@ mod tests {
         map.set(p, water);
         let paint = |map: &Map, tile, at| {
             let mut out = vec![[0; 3]; AREA];
-            art.base(map, tile, at, Under::default(), &mut out);
+            art.base(map, tile, at, bare(&art.now()), &mut out);
             out
         };
         let deep = paint(&map, water, p);
@@ -973,6 +1111,15 @@ mod tests {
         assert_eq!(blend([0; 3], [1; 3], 128), [1; 3], "rounds to nearest");
     }
 
+    fn bare(now: &Now) -> Under<'_> {
+        Under {
+            fill: None,
+            turf: Corners::default(),
+            now,
+            cover: 0,
+        }
+    }
+
     fn brightness(out: &[Rgb]) -> u32 {
         out.iter()
             .map(|c| c.iter().map(|&v| u32::from(v)).sum::<u32>())
@@ -986,7 +1133,7 @@ mod tests {
         let map = Map::new(1, 1, 1, floor);
         let p = Pos::new(3, 3, 3);
         let mut base = vec![[0; 3]; AREA];
-        art.base(&map, floor, p, Under::default(), &mut base);
+        art.base(&map, floor, p, bare(&art.now()), &mut base);
         let shades: Vec<u32> = (1..=7)
             .map(|depth| {
                 let mut out = base.clone();
@@ -1007,7 +1154,7 @@ mod tests {
             let mut map = Map::new(1, 1, 1, open);
             map.set(top.offset(0, 0, -levels), floor);
             let mut out = vec![[0; 3]; AREA];
-            art.base(&map, open, top, Under::default(), &mut out);
+            art.base(&map, open, top, bare(&art.now()), &mut out);
             out
         };
         let void = vec![OPEN_DARK; AREA];

@@ -55,6 +55,7 @@ mod water_draw;
 #[cfg(test)]
 mod water_shots;
 mod worlds;
+mod year;
 
 pub(crate) use action::*;
 use bevy::asset::RenderAssetUsages;
@@ -84,6 +85,7 @@ pub(crate) use systems::*;
 pub(crate) use tools::*;
 pub(crate) use ui::shell::{Hub, Layout};
 pub(crate) use view::*;
+use year::{Almanac, Year};
 
 /// Levels of chunks under a new colony: 64 levels, room for the sky, the
 /// hills, three cavern layers and the magma sea.
@@ -6522,6 +6524,7 @@ mod tests {
                 chunks_wide: AREA,
                 cache: render::LevelCache::default(),
                 drawn: None,
+                turning: Turning::default(),
             })
             .init_resource::<Canopy>()
             .init_resource::<Assets<Image>>()

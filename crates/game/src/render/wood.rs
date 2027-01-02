@@ -95,6 +95,16 @@ pub(super) fn grain(m: MaterialId, x: i32, y: i32) -> f32 {
     }
 }
 
+/// What the leaves of a tree of form `n` turn to in autumn.
+pub(super) fn turned(m: MaterialId, n: u8) -> Rgb {
+    match kind(m) {
+        Some(material::OAK) => [[172, 92, 36], [188, 112, 40]][usize::from(n % 2)],
+        Some(material::BIRCH) => [[232, 188, 52], [220, 164, 44]][usize::from(n % 2)],
+        Some(material::WILLOW) => [202, 180, 66],
+        _ => [[200, 74, 36], [214, 122, 40]][usize::from(n % 2)],
+    }
+}
+
 /// The bark of a kind at a pixel of a standing trunk.
 pub(super) fn bark(m: MaterialId, x: i32, y: i32) -> Option<Rgb> {
     let (base, shade): (Rgb, f32) = match kind(m)? {
@@ -220,11 +230,36 @@ pub(super) fn dye(c: Rgb, reference: Rgb, m: MaterialId, x: i32, y: i32) -> Rgb 
 mod tests {
     use std::collections::BTreeSet;
 
+    use crate::year::Year;
+
     use sim::{TreePart, material};
 
     use super::super::pixel::{goods_pixel, tree_pixel};
     use super::super::{Goods, Rgb, TreeLook, iso};
     use super::*;
+
+    #[test]
+    fn needles_stay_green_in_winter_and_leaves_fall() {
+        let winter = Year {
+            bare: 4,
+            turn: 4,
+            ..Year::default()
+        };
+        for part in [TreePart::Whole, TreePart::Crown] {
+            for (wood, sheds) in [(material::PINE, false), (material::OAK, true)] {
+                let look = TreeLook {
+                    part,
+                    wood,
+                    form: 1,
+                    cave: false,
+                    marked: false,
+                };
+                let [summer, winter] =
+                    [Year::default(), winter].map(|year| iso::tree_sprite(look, year, 32));
+                assert_eq!(summer != winter, sheds, "{part:?}");
+            }
+        }
+    }
 
     fn tile(f: impl Fn(i32, i32) -> Option<Rgb>) -> Vec<Option<Rgb>> {
         (0..32 * 32).map(|i| f(i % 32, i / 32)).collect()
@@ -269,7 +304,9 @@ mod tests {
                 form,
             };
             all_differ(&surface, |m| tile(|x, y| tree_pixel(look(m), x, y)));
-            all_differ(&surface, |m| iso::tree_sprite(look(m), 32));
+            all_differ(&surface, |m| {
+                iso::tree_sprite(look(m), crate::year::Year::default(), 32)
+            });
         }
     }
 

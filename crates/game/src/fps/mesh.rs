@@ -1,7 +1,7 @@
 //! The blocks of one chunk as triangles. Faces nothing can see are left
 //! out, and light is painted into the corners.
 
-use super::atlas::{Atlas, GROUNDS, Over, Tex, uv};
+use super::atlas::{Atlas, GROUNDS, Lies, Over, Tex, uv};
 use super::plants::{self, Kit};
 use super::scene::{BRIM, Cell, Grid, Kind, LAKE, LEVEL, SLAB};
 use crate::render::shapes::{Cube, LEAF, Part, Stuff, UNIT};
@@ -465,6 +465,12 @@ impl Builder<'_> {
         let above = self.grid.cell(p.up()).kind;
         if self.open_to(p.up()) && !above.floored() {
             let (layer, tint) = self.light(p.up(), dim);
+            let open = cell.kind == Kind::Wall && self.grid.cell(p.up()).sky;
+            let tex = if open {
+                Tex::Outdoor(Lies::Top, cell.material, cell.things.snow)
+            } else {
+                tex
+            };
             self.flat(layer, tex, p, y + LEVEL, true, tint);
         }
         if let Some(mark) = mark
@@ -534,8 +540,9 @@ impl Builder<'_> {
                     at(0, y, FOOT, v[3], 0.68),
                 ],
             ];
+            let tex = self.bare_tex(p, m);
             for face in faces {
-                self.quad(layer, Tex::Floor(m), face, tint);
+                self.quad(layer, tex, face, tint);
             }
             for (i, side) in [(0, -1.0), (1, 1.0)] {
                 if ends[i].2 {
@@ -547,7 +554,7 @@ impl Builder<'_> {
                     ];
                     // The picture runs across the end, not along the row.
                     let face = face.map(|(at, [_, v], s)| (at, [v, (at[1] - y) * 2.0], s));
-                    self.quad(layer, Tex::Floor(m), face, tint);
+                    self.quad(layer, tex, face, tint);
                 }
             }
         }
@@ -580,21 +587,35 @@ impl Builder<'_> {
         }
     }
 
+    /// A floor with nothing growing on it.
+    fn bare_tex(&self, p: Pos, m: MaterialId) -> Tex {
+        let cell = self.grid.cell(p);
+        if cell.sky {
+            Tex::Outdoor(Lies::Floor, m, cell.things.snow)
+        } else {
+            Tex::Floor(m)
+        }
+    }
+
     fn floor_tex(&self, p: Pos, m: MaterialId) -> Tex {
         let cell = self.grid.cell(p);
         if self.tilled(p) {
-            Tex::Floor(m)
+            self.bare_tex(p, m)
         } else if let Some(plot) = cell.things.plot {
             Tex::Plot(plot)
         } else if m == material::SOIL && cell.sky {
             let turf = cell.things.turf;
+            // Few are ever dug out, so these do without the finer points.
+            if let Some(snow) = cell.things.snow {
+                return Tex::Ground([turf[0]; 4], 0, Some(snow));
+            }
             // A painting beside itself shows, and more of them cost room.
             let plain = turf.iter().all(|t| *t == turf[0]);
             let roll = noise(p.x, p.y, p.z) >> 7;
             let variant = (roll % u32::from(GROUNDS)) as u8;
-            Tex::Ground(turf, if plain { variant } else { 0 })
+            Tex::Ground(turf, if plain { variant } else { 0 }, None)
         } else {
-            Tex::Floor(m)
+            self.bare_tex(p, m)
         }
     }
 

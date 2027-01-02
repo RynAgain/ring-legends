@@ -208,14 +208,10 @@ impl World {
         self.climate().map(|c| c.degrees_on(self.tick / DAY_TICKS))
     }
 
-    /// Hundredths of a degree the last days had on average, the `days`
-    /// before today and today, if the site has a climate.
-    pub fn warmth_lately(&self, days: u64) -> Option<i32> {
-        let climate = self.climate()?;
-        let today = self.tick / DAY_TICKS;
-        let from = today.saturating_sub(days);
-        let sum: i32 = (from..=today).map(|d| climate.hundredths_on(d)).sum();
-        Some(sum / (today - from + 1) as i32)
+    /// Hundredths of a degree on a day counted from the founding, if the
+    /// site has a climate.
+    pub fn warmth_on(&self, day: u64) -> Option<i32> {
+        Some(self.climate()?.hundredths_on(day))
     }
 
     pub fn weather(&self) -> Weather {

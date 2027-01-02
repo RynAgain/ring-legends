@@ -21,7 +21,7 @@ type Chunk = (i32, i32, i32);
 
 /// The map versions and the count of commands applied: burrows, say, move
 /// no version of their own, and a paused game moves no tick.
-type Versions = ([u64; 11], u64);
+type Versions = ([u64; 12], u64);
 
 /// Map versions, the view level and turn, and the chunks on screen and
 /// just off it, as last drawn.
@@ -60,6 +60,7 @@ struct Baked {
     hash: u64,
     rot: u8,
     fade: f32,
+    year: Year,
     bytes: usize,
     pieces: usize,
     /// The mesh and its material, if the layer has anything to show.
@@ -93,6 +94,7 @@ pub(crate) struct IsoArt {
     stamps: Option<Stamps>,
     layers: HashMap<Chunk, Baked>,
     drawn: Option<Drawn>,
+    year: Year,
     /// The colony all of this was made from.
     era: u64,
     /// The map version and its column tops.
@@ -350,7 +352,7 @@ pub(crate) fn draw_iso(
     mut commands: Commands,
     sim: Res<Sim>,
     view: Res<View>,
-    map_art: Res<MapArt>,
+    mut map_art: ResMut<MapArt>,
     mut art: ResMut<IsoArt>,
     mut images: ResMut<Assets<Image>>,
     windows: Query<&Window>,
@@ -423,9 +425,12 @@ pub(crate) fn draw_iso(
     let tick = world.tick();
     let due = art.marks.values().any(|l| tick >= l.tick + STALE_TICKS);
     let key = (versions, view.z, view.rot, near, ahead);
-    if art.drawn.as_ref() == Some(&key) && !art.behind && !due {
+    let year = map_art.turn(&sim);
+    let same = art.drawn.as_ref() == Some(&key) && art.year == year;
+    if same && !art.behind && !due {
         return;
     }
+    art.year = year;
     let (near, ahead) = (&key.3, &key.4);
     let px = map_art.art.px();
     if !art.stamps.as_ref().is_some_and(|s| s.matches(view.rot, px)) {
@@ -475,7 +480,13 @@ pub(crate) fn draw_iso(
             view.z,
             level.changed[(cy * (size.0 / CHUNK) + cx) as usize],
         );
-        if art.layers.get(&key).is_some_and(|b| b.seen == seen) {
+        let old = art.layers.get(&key);
+        let (read, turned) = old.map_or((false, false), |b| (b.seen == seen, b.year != year));
+        if read && !turned {
+            continue;
+        }
+        if read && spent > TURN_BUDGET {
+            art.behind = true;
             continue;
         }
         if off && early >= AHEAD_BAKES {
@@ -491,6 +502,7 @@ pub(crate) fn draw_iso(
         art.stats.looked += 1;
         if let Some(b) = art.layers.get_mut(&key)
             && b.hash == hash
+            && !turned
         {
             b.seen = seen;
             if b.fade != fade {
@@ -569,6 +581,7 @@ pub(crate) fn draw_iso(
                 hash,
                 rot: view.rot,
                 fade,
+                year,
                 bytes,
                 pieces: layer.pieces.len(),
                 quads,
@@ -639,6 +652,45 @@ pub(crate) struct AboveCut {
 pub(crate) struct Canopy {
     atlas: Option<Handle<Image>>,
     drawn: Option<(u64, u64, u64, i32, u8)>,
+    /// The time of the year the trees are painted at.
+    year: Year,
+    /// Trees being painted for the next, which takes longer than a frame.
+    next: Option<std::thread::JoinHandle<(Year, Image)>>,
+}
+
+impl Canopy {
+    fn turn(&mut self, year: Year, px: i32, images: &mut Assets<Image>) {
+        let Some(atlas) = &self.atlas else {
+            return;
+        };
+        if let Some(made) = self.next.take_if(|made| made.is_finished())
+            && let Ok((at, image)) = made.join()
+        {
+            self.year = at;
+            let _ = images.insert(atlas.id(), image);
+        }
+        if self.year != year && self.next.is_none() {
+            let paint = move || (year, tree_image(year, px));
+            self.next = Some(std::thread::spawn(paint));
+        }
+    }
+}
+
+fn tree_image(year: Year, px: i32) -> Image {
+    let (width, height, rgba) = iso::tree_atlas(year, px);
+    let mut image = Image::new(
+        Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        rgba,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = ImageSampler::nearest();
+    image
 }
 
 /// Draws the crowns and trunks that stand above the cut, except round the
@@ -675,6 +727,8 @@ pub(crate) fn canopy(
         |p| tile_world(&view, map, p),
     );
     let px = map_art.art.px();
+    let year = map_art.art.drawn();
+    canopy.turn(year, px, &mut images);
     let shown = |part: &AboveCut| {
         let (f, g, c) = (focus, part.ground, part.centre);
         if iso::hides_focus((f.x, f.y), (g.x, g.y), (c.x, c.y), px) {
@@ -703,25 +757,11 @@ pub(crate) fn canopy(
     for (e, ..) in &parts {
         commands.entity(e).despawn();
     }
-    let atlas = canopy
-        .atlas
-        .get_or_insert_with(|| {
-            let (width, height, rgba) = iso::tree_atlas(px);
-            let mut image = Image::new(
-                Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-                TextureDimension::D2,
-                rgba,
-                TextureFormat::Rgba8UnormSrgb,
-                RenderAssetUsages::RENDER_WORLD,
-            );
-            image.sampler = ImageSampler::nearest();
-            images.add(image)
-        })
-        .clone();
+    if canopy.atlas.is_none() {
+        canopy.year = year;
+        canopy.atlas = Some(images.add(tree_image(year, px)));
+    }
+    let atlas = canopy.atlas.clone().expect("just made");
     let size = map.size();
     let frame = Frame::new(view.rot, (size.0, size.1));
     let trees = world

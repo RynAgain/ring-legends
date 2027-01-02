@@ -84,8 +84,40 @@ pub(crate) struct MapArt {
     pub(crate) cache: render::LevelCache,
     /// Era, then map, orders, goods, reach, rooms, trees and farms versions,
     /// and level last checked.
-    pub(crate) drawn: Option<([u64; 11], i32, bool)>,
+    pub(crate) drawn: Option<([u64; 12], i32, bool)>,
+    pub(crate) turning: Turning,
 }
+
+impl MapArt {
+    /// Lets the art follow the time of the year, as far as it is ready to,
+    /// and says what it draws now.
+    pub(crate) fn turn(&mut self, sim: &Sim) -> Year {
+        let want = self.turning.almanac.year(sim.era, &sim.world);
+        self.art.year(want)
+    }
+}
+
+/// The flat map on its way from one time of the year to the next.
+#[derive(Default)]
+pub(crate) struct Turning {
+    almanac: Almanac,
+    year: Year,
+    /// What is on the level, as last read.
+    marks: Vec<render::Decor>,
+    /// Chunks that show the time before.
+    left: Vec<(i32, i32)>,
+}
+
+#[cfg(test)]
+impl Turning {
+    /// Whether the map shows another year than the land has.
+    pub(crate) fn behind(&self) -> bool {
+        self.year.cover == 0 || !self.left.is_empty()
+    }
+}
+
+/// How long a frame may redraw ground only because the year went on.
+pub(crate) const TURN_BUDGET: std::time::Duration = std::time::Duration::from_millis(3);
 
 /// Sprite images for creatures, made once at start.
 #[derive(Resource)]
@@ -1193,7 +1225,6 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
                 kind: plant.kind,
                 grown: plant.grown(),
                 ripe: plant.ripe,
-                season: world.season(),
                 marked: world.orchard().contains_key(&p),
                 form: plant.kind.wood().map_or(form % 2, |_| form),
                 land,
@@ -1212,6 +1243,8 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
             .map(|(p, part, marked)| (p, TreeLook::of(world, p, part, marked))),
         z,
     );
+    let snow = (world.snow_taken().iter(), world.snow_depth());
+    render::lay_taken_snow(map, &mut marks, snow.0, snow.1, z);
     render::lay_trees_above(
         map,
         &mut marks,
@@ -1224,8 +1257,9 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
 }
 
 /// Era, then map, orders, goods, reach, rooms, trees, farms, plants,
-/// plan setting, and magma benches gone cold: what a drawn map depends on besides the view.
-pub(crate) fn map_versions(sim: &Sim, view: &View) -> [u64; 11] {
+/// plan setting, magma benches gone cold, and where snow was taken: what a
+/// drawn map depends on besides the view and the time of the year.
+pub(crate) fn map_versions(sim: &Sim, view: &View) -> [u64; 12] {
     let world = &sim.world;
     let cold = world.cold_shops().fold(0u64, |key, (p, _)| {
         let at = (p.z as u64) << 40 | (p.y as u64) << 20 | p.x as u64;
@@ -1243,6 +1277,11 @@ pub(crate) fn map_versions(sim: &Sim, view: &View) -> [u64; 11] {
         world.plants_version(),
         u64::from(view.feel.other_plans),
         cold,
+        // What is left on those tiles goes by how deep it lies all around.
+        match world.snow_taken().is_empty() {
+            true => 0,
+            false => world.snow_takes() << 16 | u64::from(world.snow_depth()),
+        },
     ]
 }
 
@@ -1263,24 +1302,50 @@ pub(crate) fn draw_map(
     }
     let map = sim.world.map();
     let world = &sim.world;
+    let art = &mut *art;
+    let year = art.turn(&sim);
     let key = (map_versions(&sim, &view), view.z, view.deep);
-    if art.drawn == Some(key) {
+    let same = art.drawn == Some(key);
+    if same && art.turning.year == year && art.turning.left.is_empty() {
         return;
     }
-    let marks = level_decor(world, view.z, view.feel.other_plans == 1);
-    let art = &mut *art;
+    let Turning {
+        year: was,
+        marks,
+        left,
+        ..
+    } = &mut art.turning;
+    let size = map.size();
+    if *was != year {
+        *was = year;
+        let (wide, tall) = (size.0 / CHUNK, size.1 / CHUNK);
+        *left = (0..tall)
+            .flat_map(|cy| (0..wide).map(move |cx| (cx, cy)))
+            .collect();
+    }
+    let mut dirty = Vec::new();
+    if !same {
+        *marks = level_decor(world, view.z, view.feel.other_plans == 1);
+        dirty = art.cache.dirty_chunks(map, marks, view.z, view.deep);
+        left.retain(|chunk| !dirty.contains(chunk));
+    }
+    let mut dirty = dirty.into_iter();
     let mut meshes = meshes.filter(|_| water.ready());
-    for (cx, cy) in art.cache.dirty_chunks(map, &marks, view.z, view.deep) {
+    let started = std::time::Instant::now();
+    while let Some((cx, cy)) = dirty.next().or_else(|| {
+        let more = started.elapsed() < TURN_BUDGET;
+        more.then(|| left.pop()).flatten()
+    }) {
         let chunk = (cy * art.chunks_wide + cx) as usize;
         let handle = &art.chunks[chunk];
         let mut wet = false;
         if let Some(mut image) = images.get_mut(handle)
             && let Some(data) = &mut image.data
         {
-            render::draw_chunk(&*art.art, map, &marks, view.z, view.deep, (cx, cy), data);
+            render::draw_chunk(&*art.art, map, marks, view.z, view.deep, (cx, cy), data);
             let level = (view.z, view.deep);
             wet = meshes.is_some()
-                && render::part_chunk_water(&*art.art, map, &marks, level, (cx, cy), data);
+                && render::part_chunk_water(&*art.art, map, marks, level, (cx, cy), data);
         }
         let pool = pools.iter().find(|(_, pool)| pool.0 == chunk);
         let sprite = sprites.iter().find(|(_, s)| s.image == *handle);
@@ -1293,7 +1358,6 @@ pub(crate) fn draw_map(
             }
             continue;
         };
-        let size = map.size();
         if pool.is_none()
             && let Some(sheet) = water.sheet(handle.clone(), (false, 0), size, (0.0, 1.0))
         {

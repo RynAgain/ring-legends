@@ -24,6 +24,7 @@ fn iso_app(sim: Sim, z: i32, at: Pos, screen: (u32, u32)) -> App {
             chunks_wide: chunks,
             cache: render::LevelCache::default(),
             drawn: None,
+            turning: Turning::default(),
         })
         .init_resource::<IsoArt>()
         .init_resource::<Assets<Image>>()
@@ -569,4 +570,97 @@ fn waves_bake_no_layer_and_move_only_where_there_is_water() {
         moving += usize::from(wet);
     }
     assert!(moving > 0);
+}
+
+/// Plays on to deep winter with nothing else changed.
+fn snow_in(app: &mut App) {
+    let mut sim = app.world_mut().resource_mut::<Sim>();
+    sim.world = crate::land_shots::later(&sim, crate::land_shots::DEEP_WINTER).world;
+}
+
+#[test]
+fn iso_layers_follow_the_year_over_some_frames() {
+    let at = Pos::new(30, 31, SURFACE);
+    let yard = crate::rain::tests::yard;
+    let mut app = iso_app(yard(), SURFACE, at, (1280, 720));
+    settle(&mut app);
+    let summer = picture(&mut app);
+    snow_in(&mut app);
+    while app.world().resource::<IsoArt>().year.cover == 0 {
+        frame(&mut app);
+    }
+    settle(&mut app);
+    let winter = picture(&mut app);
+    assert!(summer != winter);
+    let mut fresh = iso_app(yard(), SURFACE, at, (1280, 720));
+    snow_in(&mut fresh);
+    settle(&mut fresh);
+    assert!(picture(&mut fresh) == winter);
+}
+
+/// The flat map alone, drawing into pictures it was given.
+fn flat_app(sim: Sim, z: i32) -> App {
+    let mut view = test_view();
+    (view.iso, view.z) = (false, z);
+    let mut app = App::new();
+    let (chunks, art) = (sim.world.map().size().0 / CHUNK, render::Baked::new());
+    let side = (CHUNK * render::Art::px(&art)) as u32;
+    let mut images = Assets::<Image>::default();
+    let blank = Image::new_fill(
+        Extent3d {
+            width: side,
+            height: side,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        &[0; 4],
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    );
+    app.insert_resource(MapArt {
+        art: Box::new(art),
+        chunks: (0..chunks * chunks)
+            .map(|_| images.add(blank.clone()))
+            .collect(),
+        chunks_wide: chunks,
+        cache: render::LevelCache::default(),
+        drawn: None,
+        turning: Turning::default(),
+    });
+    app.insert_resource(sim)
+        .insert_resource(view)
+        .insert_resource(images)
+        .add_systems(Update, draw_map);
+    app
+}
+
+fn flat_picture(app: &App) -> Vec<Vec<u8>> {
+    let (art, images) = (
+        app.world().resource::<MapArt>(),
+        app.world().resource::<Assets<Image>>(),
+    );
+    let data = |h| images.get(h).and_then(|i: &Image| i.data.clone());
+    art.chunks.iter().map(|h| data(h).expect("drawn")).collect()
+}
+
+#[test]
+fn the_flat_map_follows_the_year_over_some_frames() {
+    let yard = crate::rain::tests::yard;
+    let mut app = flat_app(yard(), SURFACE);
+    app.update();
+    let summer = flat_picture(&app);
+    app.update();
+    assert!(flat_picture(&app) == summer);
+    snow_in(&mut app);
+    let mut frames = 0;
+    while app.world().resource::<MapArt>().turning.behind() {
+        app.update();
+        frames += 1;
+    }
+    assert!(frames > 1);
+    let mut fresh = flat_app(yard(), SURFACE);
+    snow_in(&mut fresh);
+    fresh.update();
+    let winter = flat_picture(&app);
+    assert!(winter != summer && winter == flat_picture(&fresh));
 }

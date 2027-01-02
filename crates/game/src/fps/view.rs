@@ -1,12 +1,13 @@
 //! Going into the view and back, and drawing it frame by frame.
 
-use super::atlas::{Atlas, SIDE, Tex, uv};
+use super::atlas::{self, Atlas, SIDE, Tex, uv};
 use super::cards::{facing, frame, shows, side, spot};
 use super::hands::{Held, hands};
 use super::hud::{self, hud};
 use super::mesh::{self, Layer, Quads, ROOFED};
 use super::orders;
 use super::page;
+use super::plants::leafless;
 use super::scene::{self, Chunk, Grid, LEVEL};
 use super::slots;
 use super::sway::{self, Swaying};
@@ -24,6 +25,7 @@ use crate::systems::{Looks, citizen_look, level_decor, raider_look, sim_time, sy
 use crate::tools::{Category, Tool};
 use crate::view::View;
 use crate::water::Survey;
+use crate::year::{Almanac, Year};
 use crate::{SPEEDS, Screen, Sim};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::VisibilityRange;
@@ -51,6 +53,8 @@ const NEAR: f32 = 12.0;
 const EVERY: u32 = 3;
 /// Time a frame may spend painting textures.
 const PAINT_BUDGET: Duration = Duration::from_millis(6);
+/// Time a frame may spend painting them again when the year goes on.
+const REPAINT_BUDGET: Duration = Duration::from_millis(2);
 const TURN: f32 = 0.003;
 /// Tiles a second the eye may go, however fast the fort runs.
 const TOP_PACE: f32 = 10.0;
@@ -85,6 +89,7 @@ pub(crate) fn plugin(app: &mut App) {
             controls,
             refresh,
             draw,
+            turn_year,
             paint,
             reveal,
             creatures,
@@ -156,6 +161,10 @@ pub(super) struct Session {
     pub(super) art: Box<dyn Art + Send + Sync>,
     pub(super) atlas: Atlas,
     painted: usize,
+    almanac: Almanac,
+    /// The time of the year the picture shows, or is on its way to.
+    year: Year,
+    repaint: Option<Repaint>,
     /// Whether the eye's camera has taken over from the fort's.
     pub(super) shown: bool,
     picture: Handle<Image>,
@@ -181,6 +190,13 @@ pub(super) struct Session {
     day: u8,
     /// What is falling round the eye.
     pub(super) shower: Option<super::rain::Shower>,
+}
+
+/// Textures painted again for another time of the year, all put in the
+/// picture at once when the last is done.
+struct Repaint {
+    left: Vec<usize>,
+    done: Vec<(usize, Vec<[u8; 4]>)>,
 }
 
 type CardKey = (AssetId<Image>, URect, bool, [u8; 4]);
@@ -456,6 +472,9 @@ fn start(commands: &mut Commands, sim: &Sim, who: CitizenId, stores: &mut Stores
     );
     commands.entity(bar).insert(UiTargetCamera(camera));
     orders::spawn(commands, &mut stores.meshes, &mut stores.materials);
+    let art = Baked::even();
+    let mut almanac = Almanac::default();
+    let year = art.year(almanac.year(sim.era, world));
     Session {
         who,
         era: sim.era,
@@ -480,9 +499,12 @@ fn start(commands: &mut Commands, sim: &Sim, who: CitizenId, stores: &mut Stores
         swept: None,
         wheel: 0.0,
         icons: HashMap::new(),
-        art: Box::new(Baked::even()),
-        atlas: Atlas::default(),
+        art: Box::new(art),
+        atlas: Atlas::at(year),
         painted: 0,
+        almanac,
+        year,
+        repaint: None,
         shown: false,
         picture,
         materials,
@@ -970,6 +992,51 @@ fn draw(mut commands: Commands, session: Option<ResMut<Session>>, mut stores: St
             commands.entity(old).despawn();
         }
     }
+}
+
+/// Lets everything outdoors follow the time of the year, a few textures a
+/// frame.
+fn turn_year(sim: Res<Sim>, session: Option<ResMut<Session>>, mut stores: Stores) {
+    let Some(mut session) = session else {
+        return;
+    };
+    let session = &mut *session;
+    let want = session.almanac.year(sim.era, &sim.world);
+    let year = session.art.year(want);
+    if year != session.year {
+        session.year = year;
+        let drawn = session.atlas.yearly().filter(|&s| s < session.painted);
+        session.repaint = Some(Repaint {
+            left: drawn.collect(),
+            done: Vec::new(),
+        });
+    }
+    let Some(repaint) = &mut session.repaint else {
+        return;
+    };
+    let started = Instant::now();
+    while started.elapsed() < REPAINT_BUDGET
+        && let Some(slot) = repaint.left.pop()
+    {
+        let pixels = session.atlas.pixels(&*session.art, slot);
+        repaint.done.push((slot, pixels));
+    }
+    if !repaint.left.is_empty() {
+        return;
+    }
+    if let Some(mut picture) = stores.images.get_mut(&session.picture)
+        && let Some(data) = picture.data.as_mut()
+    {
+        for (slot, pixels) in &repaint.done {
+            atlas::place(*slot, pixels, data);
+        }
+    }
+    session.repaint = None;
+    let shape = |year: Year| (leafless(year), year.sets_fruit());
+    if shape(year) != shape(session.atlas.year) {
+        session.dirty.extend(session.grid.planted());
+    }
+    session.atlas.year = year;
 }
 
 /// Paints the textures the chunks have asked for, a few frames' worth at

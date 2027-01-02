@@ -10,20 +10,14 @@ use crate::render::{Decor, PlantLook, PlotLook, PlotStage, TREE_FORMS};
 use crate::{FLAT_DEPTH, SURFACE, Sim};
 use bevy::prelude::*;
 use sim::{
-    Area, CHUNK, Climate, Command, CropKind, Map, PlantKind, Pos, Season, Shape, Tile, Weather,
-    World, material,
+    Area, CHUNK, Climate, Command, CropKind, Map, PlantKind, Pos, Shape, Tile, Weather, World,
+    material,
 };
 use std::time::{Duration, Instant};
 
 const Z: i32 = SURFACE;
 /// The level of the mushroom farm.
 const DEEP: i32 = SURFACE - 3;
-const SEASONS: [Season; 4] = [
-    Season::Spring,
-    Season::Summer,
-    Season::Autumn,
-    Season::Winter,
-];
 
 fn out(name: &str) -> String {
     let dir = std::env::var("FARM_OUT").expect("FARM_OUT is a folder");
@@ -289,12 +283,11 @@ fn sheets_of_every_plant() {
         })
         .collect();
     sheet("crops.png", 4, &crops);
-    let wild = |kind, grown, ripe, season, form, marked| Decor {
+    let wild = |kind, grown, ripe, form, marked| Decor {
         plant: Some(PlantLook {
             kind,
             grown,
             ripe,
-            season,
             marked,
             form,
             land: crate::land::Land::Meadow,
@@ -305,18 +298,16 @@ fn sheets_of_every_plant() {
     let kinds: Vec<Decor> = PlantKind::ALL
         .into_iter()
         .flat_map(|kind| {
-            let young = wild(kind, false, false, Season::Summer, 0, false);
-            let grown = SEASONS.map(|s| wild(kind, true, false, s, 1, false));
-            let ripe = wild(kind, true, true, Season::Autumn, 1, false);
+            let young = wild(kind, false, false, 0, false);
+            let grown = [wild(kind, true, false, 1, false)];
+            let ripe = wild(kind, true, true, 1, false);
             [young].into_iter().chain(grown).chain([ripe])
         })
         .collect();
-    sheet("wild.png", 6, &kinds);
+    sheet("wild.png", 3, &kinds);
     let orchard: Vec<Decor> = [PlantKind::Apple, PlantKind::Pear]
         .into_iter()
-        .flat_map(|kind| {
-            (0..TREE_FORMS).map(move |n| wild(kind, true, true, Season::Summer, n, n == 7))
-        })
+        .flat_map(|kind| (0..TREE_FORMS).map(move |n| wild(kind, true, true, n, n == 7)))
         .collect();
     sheet("orchard.png", 4, &orchard);
 }

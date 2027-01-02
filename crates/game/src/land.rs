@@ -304,5 +304,8 @@ mod tests {
             pictures.extend((0..paintings).map(|i| (at, i)));
         }
         assert!(pictures.len() <= 320, "{}", pictures.len());
+        // Where snow was taken, one for each depth that may be left.
+        let kinds: std::collections::HashSet<_> = pictures.iter().map(|(at, _)| at[0]).collect();
+        assert!(kinds.len() * 5 <= 75, "{}", kinds.len());
     }
 }

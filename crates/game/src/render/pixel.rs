@@ -6,7 +6,8 @@ mod coins;
 mod gems;
 
 use super::{Goods, MechLook, PlotLook, Rgb, TreeLook};
-use super::{bone_art, wood};
+use super::{bone_art, flora, snow, wood};
+use crate::year::Year;
 use sim::TreePart;
 use sim::{
     BeastKind, CropKind, DigKind, Furniture, MaterialId, MechKind, MonsterBreed, Piece, Species,
@@ -1215,15 +1216,101 @@ pub(super) fn tree_shadow(n: u8, px: i32, py: i32) -> bool {
     dx * dx + dy * dy <= r * r
 }
 
+/// What a tree shows at a pixel at this time of the year.
+pub(super) fn standing_tree(look: TreeLook, year: Year, px: i32, py: i32) -> Option<Rgb> {
+    if let Some(mark) = fell_corner(look.marked, px, py) {
+        return Some(mark);
+    }
+    if look.cave {
+        let c = tree_pixel(look, px, py)?;
+        return Some(shade_leaf(c, look, year, px, py));
+    }
+    // A trunk goes on above its tile, a crown ends in it.
+    let least = match look.part {
+        TreePart::Crown | TreePart::Whole | TreePart::Sapling => i32::MIN,
+        _ => 0,
+    };
+    let look = TreeLook {
+        marked: false,
+        ..look
+    };
+    let leaves = tree_pixel(look, px, py).is_some_and(|c| c == LEAVES || c == LEAVES_DARK);
+    snow::upon(year.cover, (px, py), leaves && !look.sheds(), |x, y| {
+        let y = y.max(least);
+        let c = tree_pixel(look, x, y)?;
+        let leaf = c == LEAVES || c == LEAVES_DARK;
+        let fallen = leaf && look.sheds() && {
+            let clump = noise(x / 3 + i32::from(look.form), y / 3, 51);
+            clump % 4 < u32::from(year.bare)
+        };
+        if fallen {
+            return twig(look, x, y);
+        }
+        Some(shade_leaf(c, look, year, x, y))
+    })
+}
+
+/// The limbs that show where leaves have fallen, of the bark's colour.
+fn twig(look: TreeLook, px: i32, py: i32) -> Option<Rgb> {
+    const LIMBS: [flora::Stroke; 12] = [
+        ((16.0, 26.0), (16.0, 8.0), 2.6),
+        ((16.0, 20.0), (7.0, 12.0), 2.0),
+        ((16.0, 18.0), (25.0, 10.0), 2.0),
+        ((16.0, 13.0), (10.0, 4.0), 1.6),
+        ((16.0, 11.0), (21.0, 3.0), 1.6),
+        ((11.0, 15.5), (4.0, 17.0), 1.3),
+        ((21.5, 13.0), (28.0, 15.0), 1.3),
+        ((8.5, 13.5), (8.0, 6.0), 1.2),
+        ((24.0, 11.0), (24.5, 4.0), 1.2),
+        ((16.0, 9.0), (15.0, 1.0), 1.4),
+        ((20.0, 15.0), (22.0, 20.0), 1.1),
+        ((12.0, 17.0), (9.0, 21.0), 1.1),
+    ];
+    let bark = || {
+        let bark = wood::bark(look.wood, px, py).unwrap_or(TRUNK);
+        scale(bark, if (px + py) % 3 == 0 { 0.7 } else { 0.92 })
+    };
+    if matches!(look.part, TreePart::Sapling | TreePart::Branch) {
+        return ((px + py) % 3 == 0 || (px - py) % 4 == 0).then(bark);
+    }
+    let down = if look.part == TreePart::Whole { 3 } else { 0 };
+    let f = form(look.form);
+    let mut x = (px - f.lean) as f32 + 0.5 - 16.0;
+    if look.form >= super::TREE_FORMS / 2 {
+        x = -x;
+    }
+    let (x, y) = (x / f.size + 16.0, (py - down) as f32);
+    LIMBS.iter().any(|&limb| flora::near(limb, x, y)).then(bark)
+}
+
+/// A leaf hue at this time of the year, of a kind that turns to `turned`.
+/// The bigger `late`, of 1, the later it turns.
+pub(crate) fn leaf_hue(hue: Rgb, turned: Rgb, year: Year, late: f32) -> Rgb {
+    let hue = mix(hue, [150, 142, 62], year.dry() * 0.35);
+    let hue = mix(hue, [150, 200, 78], year.fresh() * 0.35);
+    mix(
+        hue,
+        turned,
+        (year.turn() * 1.6 - late * 0.6).clamp(0.0, 1.0),
+    )
+}
+
 /// Lights a crown from the top left and clumps its leaves, in the tone of
 /// the tree's form.
-pub(super) fn shade_leaf(c: Rgb, kind: MaterialId, n: u8, px: i32, py: i32) -> Rgb {
+fn shade_leaf(c: Rgb, look: TreeLook, year: Year, px: i32, py: i32) -> Rgb {
     if c != LEAVES && c != LEAVES_DARK {
         return c;
     }
+    let (kind, n) = (look.wood, look.form);
     let hue = match wood::leaves(kind) {
         Some((lit, _)) => lit,
         None => [52, 118, 58],
+    };
+    let hue = if look.sheds() {
+        let late = f32::from(n * 3 % 8) / 8.0 + (noise(px / 5, py / 5, 53) % 4) as f32 * 0.12;
+        leaf_hue(hue, wood::turned(kind, n), year, late)
+    } else {
+        hue
     };
     let (light, warm) = form(n).tone;
     let hue = scale(hue, light);

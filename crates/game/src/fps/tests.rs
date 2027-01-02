@@ -916,7 +916,6 @@ fn no_plant_stops_a_step_or_the_aim() {
             kind,
             grown: true,
             ripe: true,
-            season: sim::Season::Summer,
             marked: false,
             form: 0,
             land: crate::land::Land::Meadow,

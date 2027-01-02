@@ -1,12 +1,14 @@
 //! Wild plants: grass, shrubs, berry bushes and fruit trees, drawn by the
-//! season and, all but the trees, by the land they grow in. Grass browns and bushes go bare in winter, berries show
-//! pale until ripe and red when ripe, and a fruit tree shows its fruit.
+//! time of the year and, all but the trees, by the land they grow in. Grass
+//! browns and bushes go bare in the cold, berries show pale until ripe and
+//! red when ripe, and a fruit tree shows its fruit.
 
-use super::pixel::{PX, mix, scale};
-use super::wood;
+use super::pixel::{PX, leaf_hue, mix, noise, scale};
 use super::{PlantLook, Rgb};
+use super::{snow, wood};
 use crate::land::Land;
-use sim::{PlantKind, Season};
+use crate::year::Year;
+use sim::PlantKind;
 
 pub(crate) const GRASS: Rgb = [92, 156, 64];
 pub(crate) const GRASS_DRY: Rgb = [156, 134, 80];
@@ -24,6 +26,7 @@ pub(crate) const PEAR_LEAF_DARK: Rgb = [88, 112, 40];
 pub(crate) const APPLE_RIPE: Rgb = [208, 52, 44];
 pub(crate) const PEAR_RIPE: Rgb = [214, 204, 76];
 pub(crate) const FRUIT_GREEN: Rgb = [140, 176, 88];
+pub(crate) const BLOSSOM: Rgb = [250, 218, 228];
 const BARK: Rgb = [96, 66, 40];
 pub(crate) const FERN: Rgb = [96, 158, 66];
 const REED: Rgb = [136, 158, 84];
@@ -39,25 +42,30 @@ pub(crate) const CAP_RIPE: Rgb = [178, 150, 214];
 pub(crate) const STALK: Rgb = [214, 208, 196];
 
 /// The pixel a plant shows at (`px`, `py`) of its tile, if any.
-pub(super) fn plant_pixel(look: PlantLook, px: i32, py: i32) -> Option<Rgb> {
+pub(super) fn plant_pixel(look: PlantLook, year: Year, px: i32, py: i32) -> Option<Rgb> {
     if let Some(mark) = super::pixel::fell_corner(look.marked, px, py) {
         return Some(mark);
     }
-    let winter = look.season == Season::Winter;
     // Half of them stand the other way round.
     let turned = look.form == 1 && look.kind.wood().is_none();
     let px = if turned { PX - 1 - px } else { px };
-    match look.kind {
-        PlantKind::Grass => grass(look, winter, px, py),
-        PlantKind::Shrub => shrub(look, winter, px, py),
-        PlantKind::Berrybush => berry_bush(look, winter, px, py),
-        PlantKind::Apple | PlantKind::Pear => fruit_tree(look, winter, px, py).map(|c| {
+    let at = |px, py| match look.kind {
+        PlantKind::Grass => grass(look, year, px, py),
+        PlantKind::Shrub => shrub(look, year, px, py),
+        PlantKind::Berrybush => berry_bush(look, year, px, py),
+        PlantKind::Apple | PlantKind::Pear => fruit_tree(look, year, px, py).map(|c| {
             // The trunk shows the bark of the wood it gives.
             let kind = look.kind.wood().filter(|_| c == BARK);
             kind.and_then(|w| wood::bark(w, px, py)).unwrap_or(c)
         }),
         PlantKind::Dimcap => dimcap(look, px, py),
+    };
+    // No snow falls where mushrooms grow, and ripe fruit shows through it.
+    let ripe = at(px, py)?;
+    if look.kind == PlantKind::Dimcap || [BERRY_RIPE, APPLE_RIPE, PEAR_RIPE].contains(&ripe) {
+        return Some(ripe);
     }
+    snow::upon(year.cover, (px, py), look.kind.wood().is_none(), at)
 }
 
 /// A pale mushroom: a stalk under a domed cap, small when young.
@@ -74,10 +82,14 @@ fn dimcap(look: PlantLook, px: i32, py: i32) -> Option<Rgb> {
 }
 
 /// A stroke from one point to another, and how many pixels wide.
-type Stroke = ((f32, f32), (f32, f32), f32);
+pub(super) type Stroke = ((f32, f32), (f32, f32), f32);
 
-fn on((a, b, wide): Stroke, px: i32, py: i32) -> bool {
-    let (px, py) = (px as f32 - a.0, py as f32 - a.1);
+fn on(stroke: Stroke, px: i32, py: i32) -> bool {
+    near(stroke, px as f32, py as f32)
+}
+
+pub(super) fn near((a, b, wide): Stroke, px: f32, py: f32) -> bool {
+    let (px, py) = (px - a.0, py - a.1);
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let along = ((px * dx + py * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
     (px - dx * along).hypot(py - dy * along) <= wide / 2.0
@@ -119,22 +131,39 @@ pub(crate) fn blades(land: Land, wet: bool) -> (Rgb, Option<Rgb>, &'static [(i32
     }
 }
 
-/// Dry grass in winter, of the land's own hue.
-pub(crate) fn dried(c: Rgb, winter: bool) -> Rgb {
-    if winter { mix(c, GRASS_DRY, 0.85) } else { c }
+/// Grass of the land's own hue at this time of the year: dry in winter.
+pub(crate) fn dried(c: Rgb, year: Year) -> Rgb {
+    let c = mix(c, [206, 182, 100], year.dry() * 0.5);
+    let c = mix(c, [112, 184, 62], year.fresh() * 0.35);
+    let c = mix(c, [172, 142, 70], year.turn() * 0.5);
+    mix(c, GRASS_DRY, year.bare() * 0.85)
+}
+
+/// Whether the leaf at a pixel has fallen.
+fn fallen(year: Year, px: i32, py: i32) -> bool {
+    year.bare > 0 && noise(px / 2, py / 2, 57) % 4 < u32::from(year.bare)
+}
+
+/// The leaves of a bush and their shade at this time of the year.
+pub(crate) fn bush_leaves((leaf, dark): (Rgb, Rgb), land: Land, year: Year) -> (Rgb, Rgb) {
+    let turned = match land {
+        Land::Tundra => [186, 70, 38],
+        Land::Steppe | Land::Desert => [170, 142, 84],
+        Land::Wetland => [196, 168, 74],
+        Land::Mountains | Land::Hills => return (leaf, dark),
+        _ => [186, 108, 42],
+    };
+    let of = |c: Rgb, shade: f32| leaf_hue(c, scale(turned, shade), year, 0.3);
+    (of(leaf, 1.0), of(dark, 0.68))
 }
 
 /// Blades standing in the lower part of the tile, shorter when young.
-fn grass(look: PlantLook, winter: bool, px: i32, py: i32) -> Option<Rgb> {
+fn grass(look: PlantLook, year: Year, px: i32, py: i32) -> Option<Rgb> {
     if look.land == Land::Forest {
-        return fern(look, winter, px, py);
+        return fern(look, year, px, py);
     }
     let (color, tip, blades) = blades(look.land, look.wet);
-    let color = if color == GRASS && winter {
-        GRASS_DRY
-    } else {
-        dried(color, winter)
-    };
+    let color = dried(color, year);
     blades.iter().find_map(|&(x, h)| {
         // Not all in one row, or the rows show over a whole field.
         let foot = PX - 1 - (x * 5 + i32::from(look.form) * 4) % 9;
@@ -160,7 +189,7 @@ fn grass(look: PlantLook, winter: bool, px: i32, py: i32) -> Option<Rgb> {
 }
 
 /// Fronds from one foot, with leaflets down both sides.
-fn fern(look: PlantLook, winter: bool, px: i32, py: i32) -> Option<Rgb> {
+fn fern(look: PlantLook, year: Year, px: i32, py: i32) -> Option<Rgb> {
     let size = if look.grown { 1.0 } else { 0.5 };
     let foot = (15.0, 27.0);
     let tips = [
@@ -170,7 +199,7 @@ fn fern(look: PlantLook, winter: bool, px: i32, py: i32) -> Option<Rgb> {
         (8.0, -14.0),
         (12.0, -6.0),
     ];
-    let hue = dried(FERN, winter);
+    let hue = dried(FERN, year);
     tips.into_iter().enumerate().find_map(|(i, (tx, ty))| {
         let tip = (foot.0 + tx * size, foot.1 + ty * size);
         let (dx, dy) = ((tip.0 - foot.0) / 7.0, (tip.1 - foot.1) / 7.0);
@@ -222,11 +251,11 @@ pub(crate) fn shrub_look(land: Land) -> (Rgb, Rgb, (i32, i32), Option<Rgb>) {
 }
 
 /// Flowers stay on, brown, in winter.
-pub(crate) fn bloom(c: Rgb, winter: bool) -> Rgb {
-    if winter { mix(c, TWIG, 0.7) } else { c }
+pub(crate) fn bloom(c: Rgb, year: Year) -> Rgb {
+    mix(c, TWIG, year.bare() * 0.7)
 }
 
-fn shrub(look: PlantLook, winter: bool, px: i32, py: i32) -> Option<Rgb> {
+fn shrub(look: PlantLook, year: Year, px: i32, py: i32) -> Option<Rgb> {
     if look.land == Land::Desert {
         return brush(look, BRUSH, px, py);
     }
@@ -237,12 +266,19 @@ fn shrub(look: PlantLook, winter: bool, px: i32, py: i32) -> Option<Rgb> {
         (size.0 / 2, size.1 / 2)
     };
     // Juniper keeps its needles, and heather its dry heads.
-    let bare = winter && !matches!(look.land, Land::Mountains | Land::Hills);
-    let base = mound(size, bare, (leaf, dark), px, py);
+    let keeps = matches!(look.land, Land::Mountains | Land::Hills);
+    let bare = !keeps && fallen(year, px, py);
+    let base = mound(
+        size,
+        bare,
+        bush_leaves((leaf, dark), look.land, year),
+        px,
+        py,
+    );
     let Some(bloom) = bloom else {
         return base;
     };
-    let bloom = self::bloom(bloom, winter);
+    let bloom = self::bloom(bloom, year);
     // Spikes of it stand over the whole mound.
     let (x, high) = (px - 15, size.1 * 2);
     let top = PX - 5 - high + x * x * high / (size.0 * size.0).max(1) / 2;
@@ -306,10 +342,12 @@ pub(crate) fn name(kind: PlantKind, land: Land, wet: bool) -> &'static str {
     }
 }
 
-fn berry_bush(look: PlantLook, winter: bool, px: i32, py: i32) -> Option<Rgb> {
+fn berry_bush(look: PlantLook, year: Year, px: i32, py: i32) -> Option<Rgb> {
     let r = if look.grown { 9 } else { 4 };
-    let base = mound((r, r), winter, bush_hues(look.land), px, py)?;
-    if winter || !look.grown || look.season == Season::Spring {
+    // All of a kind, whatever bush of the land it is, turn alike.
+    let hues = bush_leaves(bush_hues(look.land), Land::Meadow, year);
+    let base = mound((r, r), fallen(year, px, py), hues, px, py)?;
+    if !look.grown || !(look.ripe || year.sets_fruit()) {
         return Some(base);
     }
     let spot = (px * 5 + py * 3) % 11 == 0 && (px + py) % 2 == 0;
@@ -351,7 +389,7 @@ fn orchard_crown(shape: u8, dx: f32, dy: f32) -> f32 {
         .fold(-1.0, f32::max)
 }
 
-fn fruit_tree(look: PlantLook, winter: bool, px: i32, py: i32) -> Option<Rgb> {
+fn fruit_tree(look: PlantLook, year: Year, px: i32, py: i32) -> Option<Rgb> {
     let n = look.form % super::TREE_FORMS;
     let (size, lean, tone) = orchard_look(n);
     let side = if n >= super::TREE_FORMS / 2 { -1 } else { 1 };
@@ -371,7 +409,10 @@ fn fruit_tree(look: PlantLook, winter: bool, px: i32, py: i32) -> Option<Rgb> {
     if !look.grown {
         let r = 7 + i32::from(n % 4);
         return if dx * dx + dy * dy <= r * r {
-            Some(ORCHARD)
+            if fallen(year, px, py) {
+                return ((px + py) % 3 == 0).then_some(TWIG);
+            }
+            Some(orchard_leaf(ORCHARD, false, year))
         } else {
             ((15..=16).contains(&px) && (21..=25).contains(&py)).then_some(BARK)
         };
@@ -385,11 +426,19 @@ fn fruit_tree(look: PlantLook, winter: bool, px: i32, py: i32) -> Option<Rgb> {
         return trunk.then_some(BARK);
     }
     let rim = depth < 0.28;
-    if winter {
+    let spot = (px * 7 + py * 5 + i32::from(n) * 3) % 13 == 0 && (px + py) % 2 == 0;
+    let ripe = spot && !rim && look.ripe;
+    if !ripe && fallen(year, px, py) {
         return (rim || trunk || (px + py + i32::from(n)) % 6 == 0).then_some(TWIG);
     }
-    let spot = (px * 7 + py * 5 + i32::from(n) * 3) % 13 == 0 && (px + py) % 2 == 0;
-    if spot && !rim && look.season != Season::Spring {
+    if noise(px / 2 + i32::from(n), py / 2, 59) % 6 < u32::from(year.fresh) {
+        return Some(if (px + py) % 3 == 0 {
+            scale(BLOSSOM, 0.86)
+        } else {
+            BLOSSOM
+        });
+    }
+    if spot && !rim && (look.ripe || year.sets_fruit()) {
         return Some(match (look.ripe, look.kind) {
             (false, _) => FRUIT_GREEN,
             (true, PlantKind::Apple) => APPLE_RIPE,
@@ -403,19 +452,38 @@ fn fruit_tree(look: PlantLook, winter: bool, px: i32, py: i32) -> Option<Rgb> {
     };
     // Lit from the top left.
     let light = if dx + dy < -16 { 1.1 } else { 1.0 };
-    Some(scale(if rim { shade } else { leaf }, tone * light))
+    let leaf = if rim { shade } else { leaf };
+    Some(scale(orchard_leaf(leaf, pear, year), tone * light))
+}
+
+/// A leaf of a fruit tree at this time of the year.
+pub(crate) fn orchard_leaf(c: Rgb, pear: bool, year: Year) -> Rgb {
+    let turned = if pear { [206, 86, 46] } else { [216, 168, 60] };
+    leaf_hue(c, turned, year, 0.4)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn look(kind: PlantKind, season: Season, ripe: bool) -> PlantLook {
+    const SUMMER: Year = Year {
+        bare: 0,
+        turn: 0,
+        fresh: 0,
+        dry: 0,
+        cover: 0,
+    };
+    const WINTER: Year = Year {
+        bare: 4,
+        turn: 4,
+        ..SUMMER
+    };
+
+    fn look(kind: PlantKind, ripe: bool) -> PlantLook {
         PlantLook {
             kind,
             grown: true,
             ripe,
-            season,
             marked: false,
             form: 0,
             land: Land::Meadow,
@@ -423,18 +491,18 @@ mod tests {
         }
     }
 
-    fn seen(look: PlantLook) -> Vec<Option<Rgb>> {
+    fn seen(look: PlantLook, year: Year) -> Vec<Option<Rgb>> {
         (0..PX)
             .flat_map(|y| (0..PX).map(move |x| (x, y)))
-            .map(|(x, y)| plant_pixel(look, x, y))
+            .map(|(x, y)| plant_pixel(look, year, x, y))
             .collect()
     }
 
     #[test]
     fn ripe_berries_look_different_from_green_ones() {
         let (ripe, green) = (
-            seen(look(PlantKind::Berrybush, Season::Summer, true)),
-            seen(look(PlantKind::Berrybush, Season::Summer, false)),
+            seen(look(PlantKind::Berrybush, true), SUMMER),
+            seen(look(PlantKind::Berrybush, false), SUMMER),
         );
         assert_ne!(ripe, green);
         assert!(ripe.contains(&Some(BERRY_RIPE)));
@@ -443,17 +511,17 @@ mod tests {
 
     #[test]
     fn grass_browns_and_bushes_go_bare_in_winter() {
-        let grass = seen(look(PlantKind::Grass, Season::Winter, false));
-        assert!(grass.contains(&Some(GRASS_DRY)) && !grass.contains(&Some(GRASS)));
-        let bush = seen(look(PlantKind::Berrybush, Season::Winter, false));
+        let grass = seen(look(PlantKind::Grass, false), WINTER);
+        assert!(grass.iter().flatten().all(|c| c[0] > c[1]));
+        let bush = seen(look(PlantKind::Berrybush, false), WINTER);
         assert!(bush.contains(&Some(TWIG)) && !bush.contains(&Some(BUSH)));
     }
 
     #[test]
     fn ripe_fruit_shows_on_trees() {
-        let apple = seen(look(PlantKind::Apple, Season::Autumn, true));
+        let apple = seen(look(PlantKind::Apple, true), SUMMER);
         assert!(apple.contains(&Some(APPLE_RIPE)));
-        let pear = seen(look(PlantKind::Pear, Season::Summer, true));
+        let pear = seen(look(PlantKind::Pear, true), SUMMER);
         assert!(pear.contains(&Some(PEAR_RIPE)));
     }
 
@@ -465,16 +533,16 @@ mod tests {
 
     #[test]
     fn grass_and_shrubs_look_their_own_in_every_land() {
-        for season in [Season::Summer, Season::Winter] {
+        for season in [SUMMER, WINTER] {
             for kind in [PlantKind::Grass, PlantKind::Shrub] {
                 let mut seen_by = Vec::new();
                 for (land, wet) in places() {
                     let look = PlantLook {
                         land,
                         wet,
-                        ..look(kind, season, false)
+                        ..look(kind, false)
                     };
-                    let picture = seen(look);
+                    let picture = seen(look, season);
                     assert!(
                         picture.iter().flatten().count() > 12,
                         "{kind:?} in {land:?}"
@@ -488,7 +556,7 @@ mod tests {
                 seen_by.sort();
                 seen_by.dedup();
                 // Bushes of one size are bare alike in winter.
-                let alike = if season == Season::Winter { 2 } else { 0 };
+                let alike = if season == WINTER { 2 } else { 0 };
                 assert!(seen_by.len() + alike >= count, "{kind:?} {season:?}");
             }
         }
@@ -501,9 +569,9 @@ mod tests {
             let of = |kind| PlantLook {
                 land,
                 wet,
-                ..look(kind, Season::Summer, true)
+                ..look(kind, true)
             };
-            let bush = seen(of(PlantKind::Berrybush));
+            let bush = seen(of(PlantKind::Berrybush), SUMMER);
             let ripe = bush.iter().filter(|&&c| c == Some(BERRY_RIPE)).count();
             assert!(ripe >= 10, "{ripe} in {land:?}");
             let (leaf, dark) = bush_hues(land);
@@ -512,7 +580,7 @@ mod tests {
                 "{land:?}"
             );
             for kind in [PlantKind::Grass, PlantKind::Shrub] {
-                let close = seen(of(kind)).into_iter().flatten();
+                let close = seen(of(kind), SUMMER).into_iter().flatten();
                 let close = close.filter(|&c| far(c, BERRY_RIPE) < 60).count();
                 assert_eq!(close, 0, "{kind:?} in {land:?}");
             }

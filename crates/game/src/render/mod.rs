@@ -2,7 +2,7 @@
 //! it into pixels. Pure code with no Bevy types, so it is unit-tested
 //! directly.
 
-mod baked;
+pub(crate) mod baked;
 pub(crate) mod bins;
 pub(crate) mod body;
 mod bone_art;
@@ -18,6 +18,7 @@ mod preview;
 pub(crate) mod shapes;
 #[cfg(test)]
 mod showcase;
+pub(crate) mod snow;
 mod turf;
 mod wood;
 #[cfg(test)]
@@ -33,6 +34,7 @@ pub(crate) use pixel::{trunk_half, trunk_side};
 /// Side of a great beast's drawing.
 pub const BEAST_SIDE: usize = pixel::BIG;
 use crate::land::{Corners, Land, Lands};
+use crate::year::Year;
 pub use pixel::{BED_GHOST, MonsterLook, dig_color, piece_color, zone_color};
 pub(crate) use pixel::{FELL_MARK, FURROW, SPROUT, crop_color, mix, noise, scale};
 use shapes::{Part, Thing};
@@ -57,6 +59,15 @@ pub trait Art: Send + Sync {
     }
     /// Pixels per creature image edge.
     fn sprite_px(&self) -> usize;
+    /// Draws the land as it looks at this time of the year from now on, or
+    /// as soon as it can, and says how it draws it for now.
+    fn year(&self, _want: Year) -> Year {
+        Year::default()
+    }
+    /// The time of the year it draws the land at.
+    fn drawn(&self) -> Year {
+        Year::default()
+    }
     /// RGBA pixels, `sprite_px` square, transparent around the figure.
     fn citizen(&self, look: CitizenLook) -> Vec<u8>;
     /// The frames of one pose of a citizen, each as large as a `citizen`
@@ -370,6 +381,9 @@ pub struct Decor {
     /// What the ground is like where its soil lies under the sky, here or
     /// down through open air.
     pub turf: Corners,
+    /// The [cover](Year::cover) where some snow was taken, here or down
+    /// through open air.
+    pub snow: Option<u8>,
 }
 
 /// What the level above shows through as a faint outline.
@@ -466,14 +480,12 @@ pub struct PlotLook {
     pub soil: bool,
 }
 
-/// A wild plant: what kind, whether grown, whether its fruit is ripe, the
-/// season it is drawn in.
+/// A wild plant: what kind, whether grown, whether its fruit is ripe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PlantLook {
     pub kind: sim::PlantKind,
     pub grown: bool,
     pub ripe: bool,
-    pub season: sim::Season,
     /// A fruit tree marked for felling.
     pub marked: bool,
     /// Which of its looks it has, see [`tree_form`].
@@ -523,6 +535,11 @@ impl TreeLook {
             wood,
             form: tree_form(p),
         }
+    }
+
+    /// Whether its leaves turn and fall: not needles, nor a mushroom's cap.
+    pub fn sheds(&self) -> bool {
+        !self.cave && self.wood != material::PINE
     }
 
     /// A grown tree's crown casts a shadow; a sapling, trunk or branch
@@ -1105,6 +1122,24 @@ pub fn lay_lands(map: &Map, decor: &mut [Decor], lands: &Lands) {
     }
 }
 
+/// Says how much snow is left where some was `taken`, seen from level `z`
+/// there or down through open air. `deep` lies all around.
+pub fn lay_taken_snow<'a>(
+    map: &Map,
+    decor: &mut [Decor],
+    taken: impl Iterator<Item = (&'a Pos, &'a u16)>,
+    deep: u16,
+    z: i32,
+) {
+    let sx = map.size().0;
+    for (&p, &less) in taken.filter(|(p, _)| p.z <= z) {
+        let open = |z: i32| (map.get(Pos { z, ..p })).is_some_and(|t| t.shape() == Shape::Open);
+        if (p.z + 1..=z).all(open) {
+            decor[(p.y * sx + p.x) as usize].snow = Some(crate::year::cover(deep - less));
+        }
+    }
+}
+
 /// Draws level `z` into `out`, which holds `width * px` by `height * px`
 /// RGBA pixels for the art's `px`, top row first.
 #[cfg(test)]
@@ -1233,6 +1268,7 @@ fn deep_target(map: &Map, p: Pos) -> Option<(Pos, usize)> {
 fn below(here: Decor) -> Decor {
     Decor {
         turf: here.turf,
+        snow: here.snow,
         ..Decor::default()
     }
 }

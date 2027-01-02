@@ -3,6 +3,7 @@
 
 use crate::render::Decor;
 use sim::{CHUNK, Map, MaterialId, Pos, Shape};
+use std::collections::BTreeSet;
 
 /// Height of one level in tiles, so a corridor is not a crawl space.
 pub const LEVEL: f32 = 1.25;
@@ -93,6 +94,7 @@ fn things(d: Decor) -> Decor {
         fire: d.fire,
         cart: d.cart,
         turf: d.turf,
+        snow: d.snow,
         ..Decor::default()
     }
 }
@@ -226,6 +228,22 @@ impl Grid {
         self.levels[p.z as usize]
             .as_ref()
             .map_or_else(Cell::default, |l| l[(p.y * sx + p.x) as usize])
+    }
+
+    /// Chunks with a plant in them.
+    pub fn planted(&self) -> BTreeSet<Chunk> {
+        let (sx, sy, _) = self.size;
+        let mut chunks = BTreeSet::new();
+        for (z, cells) in (0..).zip(&self.levels) {
+            for (row, y) in cells.iter().flat_map(|l| l.chunks(sx as usize)).zip(0..sy) {
+                for (cell, x) in row.iter().zip(0..) {
+                    if cell.things.plant.is_some() {
+                        chunks.insert((x / CHUNK, y / CHUNK, z / CHUNK));
+                    }
+                }
+            }
+        }
+        chunks
     }
 
     pub fn walkable(&self, p: Pos) -> bool {

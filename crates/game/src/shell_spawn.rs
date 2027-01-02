@@ -316,6 +316,7 @@ pub(crate) fn setup(
         chunks_wide: sx / CHUNK,
         cache: render::LevelCache::default(),
         drawn: None,
+        turning: Turning::default(),
     });
     let spots: Vec<Pos> = sim.world.citizens().iter().map(|(_, c)| c.pos).collect();
     let start = match (first.is_some(), spots.first()) {

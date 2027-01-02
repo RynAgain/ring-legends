@@ -1,11 +1,14 @@
 //! One picture holding every texture the fort needs, painted by the same
 //! art as the fort view.
 
-use crate::land::Corners;
+use crate::land::{Corners, Land};
+use crate::render::baked::{ICE_HIDDEN, TOP_HIDDEN};
 use crate::render::shapes::{Part, Stuff};
 use crate::render::{
     Art, Decor, Goods, ItemLook, Mark, MechLook, PlotLook, Rgb, TreeLook, noise, scale, trunk_side,
 };
+use crate::render::{flora, snow};
+use crate::year::Year;
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{Image, ImageSampler};
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
@@ -23,8 +26,10 @@ pub enum Tex {
     /// A floor under a roof.
     Floor(MaterialId),
     /// Soil under the sky, as its corners have it, in one of [`GROUNDS`]
-    /// paintings.
-    Ground(Corners, u8),
+    /// paintings, and how much snow is left where some was taken.
+    Ground(Corners, u8, Option<u8>),
+    /// A built or frozen floor under the sky, and the top of a wall.
+    Outdoor(Lies, MaterialId, Option<u8>),
     /// Rock or block, in one of a few paintings so no mark repeats tile
     /// after tile.
     Wall(MaterialId, u8),
@@ -42,6 +47,9 @@ pub enum Tex {
     Plot(PlotLook),
     /// One colour with flecks of another, for plants.
     Hue(Rgb, Rgb),
+    /// The same for what changes through the year, and whether snow falls
+    /// on it.
+    Grown(Rgb, Rgb, Turns, bool),
     Mech(MechLook),
 }
 
@@ -56,12 +64,61 @@ pub enum Over {
     Zone(ZoneKind),
 }
 
+/// What snow lies on besides soil.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Lies {
+    Floor,
+    Top,
+}
+
+/// What part of a plant a colour is of, which says how the year changes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Turns {
+    Blade,
+    /// A bush of this land's.
+    Bush(Land),
+    Bloom,
+    Apple,
+    Pear,
+    /// A bare limb, which only snow changes.
+    Limb,
+}
+
+impl Turns {
+    /// The two colours of a [`Tex::Grown`] at this time of the year.
+    fn at(self, base: Rgb, fleck: Rgb, year: Year) -> [Rgb; 2] {
+        let both = |of: &dyn Fn(Rgb) -> Rgb| [of(base), of(fleck)];
+        let light = |c: Rgb| c.iter().map(|&v| u32::from(v)).sum::<u32>();
+        match self {
+            Turns::Blade => both(&|c| flora::dried(c, year)),
+            Turns::Bloom => both(&|c| flora::bloom(c, year)),
+            Turns::Limb => [base, fleck],
+            Turns::Bush(land) if light(base) < light(fleck) => {
+                let (leaf, dark) = flora::bush_leaves((fleck, base), land, year);
+                [dark, leaf]
+            }
+            Turns::Bush(land) => flora::bush_leaves((base, fleck), land, year).into(),
+            Turns::Apple | Turns::Pear => {
+                let dark = if light(base) < light(fleck) { 0 } else { 1 };
+                let mut hues = both(&|c| flora::orchard_leaf(c, self == Turns::Pear, year));
+                hues[dark] = scale(hues[dark], 1.0 - 0.22 * year.turn());
+                if year.fresh > 0 {
+                    hues[1] = flora::BLOSSOM;
+                }
+                hues
+            }
+        }
+    }
+}
+
 /// Paintings there are of ground with the same turf at every corner.
 pub const GROUNDS: u8 = 4;
 
 /// Which slot each texture has, given out as they are first asked for.
 #[derive(Default)]
 pub struct Atlas {
+    /// The time of the year plants are shaped for.
+    pub year: Year,
     slots: HashMap<Tex, usize>,
     order: Vec<Tex>,
 }
@@ -86,16 +143,49 @@ impl Atlas {
         self.order.len()
     }
 
+    /// Empty, for plants as they are at this time of the year.
+    pub fn at(year: Year) -> Atlas {
+        Atlas {
+            year,
+            ..Atlas::default()
+        }
+    }
+
+    /// The textures that look otherwise at another time of the year.
+    pub fn yearly(&self) -> impl Iterator<Item = usize> {
+        let slots = self.order.iter().enumerate();
+        slots.filter(|(_, tex)| tex.yearly()).map(|(slot, _)| slot)
+    }
+
+    /// The pixels of texture `slot`.
+    pub fn pixels(&self, art: &dyn Art, slot: usize) -> Vec<[u8; 4]> {
+        self.order
+            .get(slot)
+            .map_or(Vec::new(), |&tex| paint(art, tex))
+    }
+
     /// Paints texture `slot`, if one has been asked for there, into its
     /// place in `rgba`, [`SIDE`] square.
     pub fn paint(&self, art: &dyn Art, slot: usize, rgba: &mut [u8]) {
-        let Some(&tex) = self.order.get(slot) else {
-            return;
-        };
-        let (ox, oy) = (slot % ACROSS * PX, slot / ACROSS * PX);
-        for (i, c) in paint(art, tex).iter().enumerate() {
-            let at = ((oy + i / PX) * SIDE + ox + i % PX) * 4;
-            rgba[at..at + 4].copy_from_slice(c);
+        place(slot, &self.pixels(art, slot), rgba);
+    }
+}
+
+/// Copies the pixels of texture `slot` to its place in `rgba`.
+pub fn place(slot: usize, pixels: &[[u8; 4]], rgba: &mut [u8]) {
+    let (ox, oy) = (slot % ACROSS * PX, slot / ACROSS * PX);
+    for (y, row) in pixels.as_chunks::<PX>().0.iter().enumerate() {
+        let at = ((oy + y) * SIDE + ox) * 4;
+        rgba[at..at + PX * 4].copy_from_slice(row.as_flattened());
+    }
+}
+
+impl Tex {
+    fn yearly(&self) -> bool {
+        match self {
+            Tex::Ground(..) | Tex::Outdoor(..) | Tex::Grown(..) => true,
+            Tex::Tree(tree) => !tree.cave,
+            _ => false,
         }
     }
 }
@@ -224,15 +314,27 @@ pub fn image(art: &dyn Art, tex: Tex) -> Image {
     image
 }
 
+/// A plant's colour and its flecks, with snow on them.
+fn hue([base, fleck]: [Rgb; 2], cover: u8) -> Vec<[u8; 4]> {
+    let pixel = |i: usize| {
+        let (x, y) = ((i % PX / 4) as i32, (i / PX / 4) as i32);
+        let roll = noise(x, y, 11);
+        let c = if roll.is_multiple_of(4) { fleck } else { base };
+        let c = scale(c, 0.95 + (roll >> 8 & 15) as f32 * 0.006);
+        snow::flecked(c, cover, roll >> 12)
+    };
+    opaque((0..PX * PX).map(pixel).collect())
+}
+
 fn paint(art: &dyn Art, tex: Tex) -> Vec<[u8; 4]> {
     let none = Decor::default();
     let with = |set: Decor| cut_out(art, set);
     let flat = |shape, m, sky, decor| opaque(painted(art, shape, m, sky, decor));
     match tex {
         Tex::Floor(m) => flat(Shape::Floor, m, false, none),
-        Tex::Ground(turf, variant) => {
+        Tex::Ground(turf, variant, snow) => {
             let p = Pos::new(8 + i32::from(variant % 2), 8 + i32::from(variant / 2), 8);
-            let decor = Decor { turf, ..none };
+            let decor = Decor { turf, snow, ..none };
             opaque(painted_at(
                 art,
                 p,
@@ -263,16 +365,22 @@ fn paint(art: &dyn Art, tex: Tex) -> Vec<[u8; 4]> {
                 .map(|i| stuff.pixel(made, (i % PX) as i32, (i / PX) as i32))
                 .collect(),
         ),
-        Tex::Hue(base, fleck) => opaque(
-            (0..PX * PX)
-                .map(|i| {
-                    let (x, y) = ((i % PX / 4) as i32, (i / PX / 4) as i32);
-                    let roll = noise(x, y, 11);
-                    let c = if roll.is_multiple_of(4) { fleck } else { base };
-                    scale(c, 0.95 + (roll >> 8 & 15) as f32 * 0.006)
-                })
-                .collect(),
-        ),
+        Tex::Outdoor(lies, m, snow) => {
+            let (shape, most) = match lies {
+                Lies::Floor if m == material::ICE => (Shape::Floor, ICE_HIDDEN),
+                Lies::Floor => (Shape::Floor, 256),
+                Lies::Top => (Shape::Wall, TOP_HIDDEN),
+            };
+            let mut out = painted(art, shape, m, false, none);
+            snow::lay_anywhere(&mut out, snow.unwrap_or(art.drawn().cover), most);
+            opaque(out)
+        }
+        Tex::Hue(base, fleck) => hue([base, fleck], 0),
+        Tex::Grown(base, fleck, turns, open) => {
+            let year = art.drawn();
+            let cover = if open { year.cover } else { 0 };
+            hue(turns.at(base, fleck, year), cover)
+        }
         Tex::Over(over) => lifted(
             art,
             match over {

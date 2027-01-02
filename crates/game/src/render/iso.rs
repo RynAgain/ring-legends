@@ -5,9 +5,10 @@
 //! or billboard, so the renderer draws each as a sprite sorted by depth
 //! and the creatures walk between them.
 
-use super::pixel::{shade_leaf, tree_pixel};
+use super::pixel::standing_tree;
 use super::shapes::{Dot, Part, from_corner};
 use super::{Art, CHUNK, Decor, Rgb, TREE_FORMS, dig_color};
+use crate::year::Year;
 use sim::{Map, MaterialId, Pos, Shape, material};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -589,18 +590,21 @@ pub fn bake_layer(
                 ..d
             };
             art.paint(map, flat, p, &mut bare);
-            let standing = d.tree.map(|look| tree_sprite(look, px)).or_else(|| {
-                stands.then(|| {
-                    art.paint(map, d, p, &mut tile);
-                    let mut rgba = vec![0u8; tile.len() * 4];
-                    for (i, (c, b)) in tile.iter().zip(&bare).enumerate() {
-                        if c != b {
-                            rgba[i * 4..i * 4 + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+            let standing = d
+                .tree
+                .map(|look| tree_sprite(look, art.drawn(), px))
+                .or_else(|| {
+                    stands.then(|| {
+                        art.paint(map, d, p, &mut tile);
+                        let mut rgba = vec![0u8; tile.len() * 4];
+                        for (i, (c, b)) in tile.iter().zip(&bare).enumerate() {
+                            if c != b {
+                                rgba[i * 4..i * 4 + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+                            }
                         }
-                    }
-                    rgba
-                })
-            });
+                        rgba
+                    })
+                });
             let up = (shape == Shape::Ramp)
                 .then(|| {
                     [(1, 0), (-1, 0), (0, 1), (0, -1)]
@@ -756,7 +760,7 @@ fn clear_marks<const N: usize>(art: &mut [[u8; N]]) {
 /// One level of a tree seen from the side, `px` by `px` pixels with
 /// transparent corners: the fort view's picture of the part, which is the
 /// tree's own shape, red all over when marked.
-pub fn tree_sprite(look: super::TreeLook, px: i32) -> Vec<u8> {
+pub fn tree_sprite(look: super::TreeLook, year: Year, px: i32) -> Vec<u8> {
     let plain = super::TreeLook {
         marked: false,
         ..look
@@ -765,14 +769,10 @@ pub fn tree_sprite(look: super::TreeLook, px: i32) -> Vec<u8> {
     for y in 0..px {
         for x in 0..px {
             let (tx, ty) = (x * 32 / px, y * 32 / px);
-            let Some(c) = tree_pixel(plain, tx, ty) else {
+            let Some(c) = standing_tree(plain, year, tx, ty) else {
                 continue;
             };
-            let c = if look.marked {
-                [255, 80, 80]
-            } else {
-                shade_leaf(c, look.wood, look.form, tx, ty)
-            };
+            let c = if look.marked { [255, 80, 80] } else { c };
             let o = ((y * px + x) * 4) as usize;
             out[o..o + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
         }
@@ -862,7 +862,7 @@ pub fn tree_rect(look: super::TreeLook, px: i32) -> (u32, u32, u32, u32) {
 
 /// Every tree sprite in one small image, so all the parts above the cut
 /// share it: its width, height and pixels.
-pub fn tree_atlas(px: i32) -> (u32, u32, Vec<u8>) {
+pub fn tree_atlas(year: Year, px: i32) -> (u32, u32, Vec<u8>) {
     use sim::TreePart::*;
     let side = px + 2 * GUTTER;
     let (w, h) = (TREE_LOOKS as i32 * side, i32::from(TREE_FORMS) * side);
@@ -881,7 +881,7 @@ pub fn tree_atlas(px: i32) -> (u32, u32, Vec<u8>) {
                 form,
             };
             let (l, t, ..) = tree_rect(look, px);
-            let art = tree_sprite(look, px);
+            let art = tree_sprite(look, year, px);
             for y in 0..px as usize {
                 let o = ((t as usize + y) * w as usize + l as usize) * 4;
                 let row = px as usize * 4;
@@ -1090,9 +1090,9 @@ mod tests {
     fn a_tree_seen_from_the_side_is_a_trunk_a_crown_or_a_trunk_under_leaves() {
         use sim::TreePart::*;
         let px = 32;
-        let trunk = tree_sprite(look(Trunk, false, false), px);
-        let crown = tree_sprite(look(Crown, false, false), px);
-        let sapling = tree_sprite(look(Sapling, false, false), px);
+        let trunk = tree_sprite(look(Trunk, false, false), Year::default(), px);
+        let crown = tree_sprite(look(Crown, false, false), Year::default(), px);
+        let sapling = tree_sprite(look(Sapling, false, false), Year::default(), px);
         assert!(row_width(&trunk, 32, 2) <= 8 && row_width(&trunk, 32, 30) <= 8);
         assert!(
             row_width(&trunk, 32, 16) > 0,
@@ -1111,9 +1111,9 @@ mod tests {
     #[test]
     fn mushroom_trees_and_marked_trees_look_different() {
         use sim::TreePart::Crown;
-        let tree = tree_sprite(look(Crown, false, false), 32);
-        let cave = tree_sprite(look(Crown, true, false), 32);
-        let marked = tree_sprite(look(Crown, false, true), 32);
+        let tree = tree_sprite(look(Crown, false, false), Year::default(), 32);
+        let cave = tree_sprite(look(Crown, true, false), Year::default(), 32);
+        let marked = tree_sprite(look(Crown, false, true), Year::default(), 32);
         assert_ne!(tree, cave);
         assert_eq!(opaque(&tree), opaque(&marked));
         assert!(
@@ -1194,7 +1194,7 @@ mod tests {
     fn the_tree_atlas_holds_the_sprite_of_every_look_apart() {
         use sim::TreePart::*;
         let px = 32;
-        let (w, h, rgba) = tree_atlas(px);
+        let (w, h, rgba) = tree_atlas(Year::default(), px);
         let mut lefts = std::collections::BTreeSet::new();
         for part in [Sapling, Whole, Base, Trunk, Branch, Crown] {
             for (cave, marked) in [(false, false), (false, true), (true, false), (true, true)] {
@@ -1207,7 +1207,10 @@ mod tests {
                         rgba[o..o + rw as usize * 4].to_vec()
                     })
                     .collect();
-                assert_eq!(cut, tree_sprite(look(part, cave, marked), px));
+                assert_eq!(
+                    cut,
+                    tree_sprite(look(part, cave, marked), Year::default(), px)
+                );
             }
         }
         let lefts: Vec<u32> = lefts.into_iter().collect();
@@ -1507,7 +1510,7 @@ pub mod dump {
         // The focus is the middle of the map, as with the pointer off it.
         let up = feet(Shape::Floor, view) as f32;
         let focus = frame.screen((sx as f32 / 2.0, sy as f32 / 2.0), up);
-        let (aw, _, atlas) = tree_atlas(art.px());
+        let (aw, _, atlas) = tree_atlas(Year::default(), art.px());
         let mut shown = [0usize; 2];
         for (i, &(p, look)) in crowns.iter().enumerate() {
             let (x, y, _) = tree_place(frame, p, art.px(), sz);
@@ -1657,7 +1660,6 @@ pub mod dump {
                             kind: plant.kind,
                             grown: plant.grown(),
                             ripe: plant.ripe,
-                            season: world.season(),
                             marked: world.orchard().contains_key(&p),
                             form: crate::render::tree_form(p),
                             land: crate::land::Land::Meadow,
@@ -1884,7 +1886,6 @@ pub mod dump {
                     kind,
                     grown: true,
                     ripe: false,
-                    season: sim::Season::Summer,
                     marked: false,
                     form: 0,
                     land: crate::land::Land::Meadow,
