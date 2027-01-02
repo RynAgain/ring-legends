@@ -28,6 +28,28 @@ pub fn citizen(w: &mut World, x: i32, y: i32) -> CitizenId {
     w.add_citizen(Pos::new(x, y, Z), None)
 }
 
+/// A hall with a citizen held to a burrow over the east end, on both
+/// floors, with searches recorded. The west end is barred to them.
+pub fn held_east() -> (World, CitizenId) {
+    let mut w = hall();
+    let cid = citizen(&mut w, 2, 2);
+    w.submit(Command::AddBurrow);
+    for z in [Z, Z + 1] {
+        w.submit(Command::PaintBurrow {
+            burrow: 0,
+            area: Area::new(Pos::new(30, 0, z), Pos::new(39, 15, z)),
+            on: true,
+        });
+    }
+    w.submit(Command::AssignBurrow {
+        citizen: cid,
+        burrow: Some(0),
+    });
+    w.apply_pending();
+    w.record_searches(true);
+    (w, cid)
+}
+
 /// A citizen for each of the first `n` genesis people, in a row.
 pub fn folk(w: &mut World, n: usize) -> Vec<(CitizenId, PersonId)> {
     w.people = Register::lineage(7, 6);

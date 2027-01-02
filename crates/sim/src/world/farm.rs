@@ -477,18 +477,16 @@ impl World {
             let Some(region) = self.reach.region(&self.map, p) else {
                 continue;
             };
-            if !waiting.any_in(region) {
+            if !self.may_take(p, region, &waiting) {
                 continue;
             }
             let seed = match sow {
                 None => None,
                 Some(kind) => {
                     let supplies = supplies.get_or_insert_with(|| self.unreserved_by_region());
-                    let left = supplies.entry((region, kind.seed())).or_default();
-                    if *left == 0 {
+                    if supplies.get(&(region, kind.seed())).is_none_or(|&l| l == 0) {
                         continue;
                     }
-                    *left -= 1;
                     let mut path = std::mem::take(&mut self.scratch_path);
                     let want = kind.seed();
                     let found = self.supply_for(p, |m| u16::from(m == want), |_| true, &mut path);
@@ -502,6 +500,8 @@ impl World {
             };
             trips += 1;
             if let Some(seed) = seed {
+                let left = supplies.as_mut().expect("counted");
+                *left.get_mut(&(region, seed.material)).expect("counted") -= 1;
                 self.reserve(seed);
             }
             self.farms.get_mut(&p).expect("listed").farmer = Some(cid);
@@ -706,6 +706,24 @@ mod tests {
                 ..Plot::default()
             },
         );
+    }
+
+    #[test]
+    fn a_seed_nobody_may_sow_is_left_for_the_next_plot() {
+        let (mut w, cid) = crate::world::testkit::held_east();
+        let floor = crate::world::testkit::Z;
+        let (barred, open) = (Pos::new(10, 10, floor), Pos::new(32, 10, floor));
+        for p in [barred, open] {
+            plot_with(&mut w, p, None, None);
+        }
+        let seed = w.plot_crop(open).expect("something grows here").seed();
+        w.drop_goods(Pos::new(20, 2, floor), seed, 1);
+        w.assign_farms();
+        assert_eq!(
+            w.citizens.get(cid).unwrap().farm.expect("at work").plot,
+            open
+        );
+        assert_eq!(w.take_search_visits().len(), 2);
     }
 
     #[test]

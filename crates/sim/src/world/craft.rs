@@ -2348,14 +2348,13 @@ impl World {
             let wants_item = shop.wants_item();
             let crafters = shop.crafters();
             let limit = self.input_limit(p);
-            if !waiting.any_in(region) || !self.admits_waiting(&crafters, region, &waiting) {
+            if !waiting.any_in(region) || !self.admits_waiting(p, &crafters, region, &waiting) {
                 continue;
             }
             let (meet, fetch, barrel) = if let Some(kind) = wants_item.filter(|_| supplied) {
-                let Some(left) = free.get_mut(&(region, kind)).filter(|l| **l > 0) else {
+                if free.get(&(region, kind)).is_none_or(|&l| l == 0) {
                     continue;
-                };
-                *left -= 1;
+                }
                 let mut path = std::mem::take(&mut self.scratch_path);
                 let found = self.bench_item_for(p, kind, &mut path);
                 self.scratch_path = path;
@@ -2453,9 +2452,6 @@ impl World {
                     // What came back off the bench is there for the next.
                     supplies = self.unreserved_by_region();
                 }
-                *supplies
-                    .get_mut(&(region, fetch.material))
-                    .expect("counted") -= u32::from(fetch.amount);
                 (fetch.from, Some(fetch), None)
             };
             let found = self.nearest_fit(p, meet, &mut waiting, |cid, c| {
@@ -2466,9 +2462,14 @@ impl World {
             };
             trips += 1;
             if let Some(fetch) = fetch {
+                *supplies
+                    .get_mut(&(region, fetch.material))
+                    .expect("counted") -= u32::from(fetch.amount);
                 self.reserve(fetch);
             }
             if let Some(f) = barrel {
+                let kind = wants_item.expect("a barrel is for a wanted item");
+                *free.get_mut(&(region, kind)).expect("counted") -= 1;
                 self.claim_item(f.item, cid);
             }
             self.workshops.get_mut(&p).expect("open").worker = Some(cid);
@@ -3065,16 +3066,20 @@ impl World {
     }
 
     /// Whether a citizen the profile and skill range admit waits in
-    /// `region`. A bench open to everyone admits anyone.
-    fn admits_waiting(&self, crafters: &Crafters, region: u32, waiting: &Waiting) -> bool {
+    /// `region` and may work at `at`. A bench open to everyone admits anyone
+    /// with its labor.
+    fn admits_waiting(&self, at: Pos, crafters: &Crafters, region: u32, waiting: &Waiting) -> bool {
         if crafters.open() {
-            return true;
+            return self.anyone_fits(at, region, waiting, &|_, c| {
+                c.labors.contains(crafters.labor)
+            });
         }
         let fits = |cid: CitizenId, c: &Citizen| {
             c.labors.contains(crafters.labor)
                 && crafters.admits(cid, &c.skills)
                 && waiting.holds(c.pos, cid)
                 && self.reach.region(&self.map, c.pos) == Some(region)
+                && self.alert.may_work(cid, c, &self.burrows, at)
         };
         if crafters.allowed.is_empty() {
             self.citizens.iter().any(|(cid, c)| fits(cid, c))
@@ -3321,12 +3326,13 @@ mod tests {
     }
 
     #[test]
-    fn an_open_bench_admits_without_looking_for_anyone() {
-        let w = testkit::hall();
+    fn an_open_bench_admits_any_waiting_crafter() {
+        let mut w = testkit::hall();
+        crafter(&mut w, 5, 5, 0);
         let region = region_of(&w, at(5, 5));
         let waiting = w.waiting_where(|_, _| true);
-        assert!(w.admits_waiting(&crafters(&[], 0, MAX_LEVEL), region, &waiting));
-        assert!(!w.admits_waiting(&crafters(&[], 1, MAX_LEVEL), region, &waiting));
+        assert!(w.admits_waiting(at(5, 5), &crafters(&[], 0, MAX_LEVEL), region, &waiting));
+        assert!(!w.admits_waiting(at(5, 5), &crafters(&[], 1, MAX_LEVEL), region, &waiting));
     }
 
     #[test]
@@ -3336,14 +3342,14 @@ mod tests {
         let region = region_of(&w, at(5, 5));
         let waiting = w.waiting_where(|_, _| true);
         let skilled = crafters(&[], 1, MAX_LEVEL);
-        assert!(!w.admits_waiting(&skilled, region, &waiting));
+        assert!(!w.admits_waiting(at(5, 5), &skilled, region, &waiting));
         let high = crafter(&mut w, 6, 5, 1);
         let waiting = w.waiting_where(|_, _| true);
-        assert!(w.admits_waiting(&skilled, region, &waiting));
+        assert!(w.admits_waiting(at(5, 5), &skilled, region, &waiting));
         let only_low = w.waiting_where(|cid, _| cid == low);
-        assert!(!w.admits_waiting(&skilled, region, &only_low));
+        assert!(!w.admits_waiting(at(5, 5), &skilled, region, &only_low));
         let only_high = w.waiting_where(|cid, _| cid == high);
-        assert!(w.admits_waiting(&skilled, region, &only_high));
+        assert!(w.admits_waiting(at(5, 5), &skilled, region, &only_high));
     }
 
     #[test]
@@ -3353,14 +3359,14 @@ mod tests {
         let region = region_of(&w, at(5, 5));
         let waiting = w.waiting_where(|_, _| true);
         let skilled = crafters(&[], 1, MAX_LEVEL);
-        assert!(w.admits_waiting(&skilled, region, &waiting));
-        assert!(!w.admits_waiting(&skilled, region + 1, &waiting));
+        assert!(w.admits_waiting(at(5, 5), &skilled, region, &waiting));
+        assert!(!w.admits_waiting(at(5, 5), &skilled, region + 1, &waiting));
         let nobody = w.waiting_where(|_, _| false);
-        assert!(!w.admits_waiting(&skilled, region, &nobody));
+        assert!(!w.admits_waiting(at(5, 5), &skilled, region, &nobody));
         let named = crafters(&[a], 0, MAX_LEVEL - 1);
-        assert!(w.admits_waiting(&named, region, &waiting));
-        assert!(!w.admits_waiting(&named, region + 1, &waiting));
-        assert!(!w.admits_waiting(&named, region, &nobody));
+        assert!(w.admits_waiting(at(5, 5), &named, region, &waiting));
+        assert!(!w.admits_waiting(at(5, 5), &named, region + 1, &waiting));
+        assert!(!w.admits_waiting(at(5, 5), &named, region, &nobody));
     }
 
     #[test]
@@ -3370,12 +3376,12 @@ mod tests {
         let b = crafter(&mut w, 6, 5, 0);
         let region = region_of(&w, at(5, 5));
         let only_b = w.waiting_where(|cid, _| cid == b);
-        assert!(!w.admits_waiting(&crafters(&[a], 0, MAX_LEVEL), region, &only_b));
-        assert!(w.admits_waiting(&crafters(&[b], 0, MAX_LEVEL), region, &only_b));
-        assert!(w.admits_waiting(&crafters(&[a, b], 0, MAX_LEVEL), region, &only_b));
+        assert!(!w.admits_waiting(at(5, 5), &crafters(&[a], 0, MAX_LEVEL), region, &only_b));
+        assert!(w.admits_waiting(at(5, 5), &crafters(&[b], 0, MAX_LEVEL), region, &only_b));
+        assert!(w.admits_waiting(at(5, 5), &crafters(&[a, b], 0, MAX_LEVEL), region, &only_b));
         let unskilled = crafters(&[a], 1, MAX_LEVEL);
         let all = w.waiting_where(|_, _| true);
-        assert!(!w.admits_waiting(&unskilled, region, &all));
+        assert!(!w.admits_waiting(at(5, 5), &unskilled, region, &all));
     }
 
     #[test]
@@ -3670,6 +3676,20 @@ mod tests {
         w.work_craft(c);
         let fetch = w.citizens.get(c).unwrap().craft.and_then(|k| k.fetch);
         assert_eq!(fetch.map(|f| f.material), Some(material::STONE));
+    }
+
+    #[test]
+    fn stone_nobody_may_carry_to_a_bench_is_left_for_the_next() {
+        let (mut w, cid) = testkit::held_east();
+        let (barred, open) = (at(10, 5), at(32, 5));
+        for p in [barred, open] {
+            stone_bed_bench(&mut w, p, 0, 0);
+        }
+        w.drop_goods(at(20, 2), material::STONE, 4);
+        w.assign_crafts();
+        let craft = w.citizens.get(cid).unwrap().craft.expect("at work");
+        assert_eq!(craft.shop, open);
+        assert_eq!(w.take_search_visits().len(), 2);
     }
 
     #[test]

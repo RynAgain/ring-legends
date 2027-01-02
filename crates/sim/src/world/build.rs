@@ -1131,27 +1131,25 @@ impl World {
             .map(|(&p, _)| p)
             .collect();
         let mut trips = 0;
-        // Sites nobody may work still claim their load, which later sites
-        // see; past the last one somebody may work, that changes nothing.
-        let workable = open
-            .iter()
-            .rposition(|&p| self.may_be_taken(p, &waiting))
-            .map_or(0, |i| i + 1);
-        for p in open.into_iter().take(workable) {
+        for p in open {
             if waiting.is_empty() || trips == BUILD_TRIPS_PER_PASS {
                 break;
+            }
+            // A site nobody may work costs no search and claims nothing.
+            if !self.may_be_taken(p, &waiting) {
+                continue;
             }
             let site = self.sites[&p];
             let reachable = self.site_stands(p).into_iter().find_map(|q| {
                 let region = self.reach.region(&self.map, q)?;
-                waiting.any_in(region).then_some((q, region))
+                self.may_take(p, region, &waiting).then_some((q, region))
             });
             let (stand, region, high) = match reachable {
                 Some((stand, region)) => (stand, region, None),
                 None if matches!(site.piece, Piece::Wall | Piece::Floor) => {
                     let steps = steps.get_or_insert_with(|| self.free_steps());
                     match self.high_stand(p, &waiting, steps) {
-                        Some((stand, region)) => (stand, region, Some(stand)),
+                        Some((stand, region, kind)) => (stand, region, Some((stand, kind))),
                         None => continue,
                     }
                 }
@@ -1161,11 +1159,9 @@ impl World {
                 (stand, None, None)
             } else if !site.wants_bulk() {
                 let kind = site.wanted_item().expect("not supplied");
-                let left = free.get_mut(&(region, kind));
-                let Some(left) = left.filter(|l| **l > 0) else {
+                if free.get(&(region, kind)).is_none_or(|&l| l == 0) {
                     continue;
-                };
-                *left -= 1;
+                }
                 let mut path = std::mem::take(&mut self.scratch_path);
                 let found = self.item_for(stand, kind, &mut path);
                 self.scratch_path = path;
@@ -1221,19 +1217,24 @@ impl World {
                 let found = self.supply_for(stand, want, |_| true, &mut path);
                 self.scratch_path = path;
                 let fetch = found.expect("the region has unreserved material");
-                *supplies
-                    .get_mut(&(region, fetch.material))
-                    .expect("counted") -= u32::from(fetch.amount);
                 (fetch.from, Some(fetch), None)
             };
             let Some((cid, path)) = self.nearest_waiting_for(p, meet, &mut waiting) else {
                 continue;
             };
             trips += 1;
+            if let Some((_, kind)) = high {
+                steps.as_mut().expect("counted")[region as usize][kind] -= 1;
+            }
             if let Some(fetch) = fetch {
+                *supplies
+                    .get_mut(&(region, fetch.material))
+                    .expect("counted") -= u32::from(fetch.amount);
                 self.reserve(fetch);
             }
             if let Some(f) = item {
+                let kind = site.wanted_item().expect("not supplied");
+                *free.get_mut(&(region, kind)).expect("counted") -= 1;
                 self.claim_item(f.item, cid);
             }
             self.sites.get_mut(&p).expect("open").builder = Some(cid);
@@ -1243,24 +1244,28 @@ impl World {
                 site: p,
                 fetch,
                 item,
-                up: high,
+                up: high.map(|(stand, _)| stand),
             });
         }
     }
 
     /// A tile below the site on `p` where a waiting builder can stand on
-    /// a free step to work it, and its region. Counts the step used.
-    fn high_stand(&self, p: Pos, waiting: &Waiting, steps: &mut [[u32; 2]]) -> Option<(Pos, u32)> {
+    /// a free step to work it, its region, and the step's place in the count.
+    fn high_stand(
+        &self,
+        p: Pos,
+        waiting: &Waiting,
+        steps: &[[u32; 2]],
+    ) -> Option<(Pos, u32, usize)> {
         self.up_stands(p, MAX_LIFT).into_iter().find_map(|q| {
             let region = self.reach.region(&self.map, q)?;
-            let stock = &mut steps[region as usize];
+            let stock = steps[region as usize];
             let up = (p.z - q.z) as u8;
-            if !waiting.any_in(region) || lift_of(*stock) < up {
+            if !self.may_take(p, region, waiting) || lift_of(stock) < up {
                 return None;
             }
             let kind = if up == 1 && stock[0] > 0 { 0 } else { 1 };
-            stock[kind] -= 1;
-            Some((q, region))
+            Some((q, region, kind))
         })
     }
 
@@ -2343,29 +2348,6 @@ mod tests {
         assert_eq!(w.map.get(site).unwrap().material(), material::WOOD);
     }
 
-    /// A hall with a citizen held to a burrow over the east end.
-    fn held_east() -> (World, CitizenId) {
-        let mut w = hall();
-        let cid = testkit::citizen(&mut w, 2, 2);
-        for command in [
-            Command::AddBurrow,
-            Command::PaintBurrow {
-                burrow: 0,
-                area: Area::new(Pos::new(30, 0, Z), Pos::new(39, 15, Z)),
-                on: true,
-            },
-            Command::AssignBurrow {
-                citizen: cid,
-                burrow: Some(0),
-            },
-        ] {
-            w.submit(command);
-        }
-        w.apply_pending();
-        w.record_searches(true);
-        (w, cid)
-    }
-
     /// Walls planned at each `x`, and stone for `loads` of them.
     fn walls(w: &mut World, xs: &[i32], loads: u16) {
         for &x in xs {
@@ -2377,24 +2359,73 @@ mod tests {
 
     #[test]
     fn walls_nobody_may_build_cost_no_search_for_their_stone() {
-        let (mut w, _) = held_east();
+        let (mut w, _) = testkit::held_east();
         walls(&mut w, &[10, 12, 14], 3);
         w.assign_builds();
         assert_eq!(w.take_search_visits().len(), 0);
     }
 
     #[test]
-    fn a_wall_nobody_may_build_still_claims_stone_from_later_ones() {
-        let (mut w, cid) = held_east();
+    fn a_load_nobody_may_carry_to_a_wall_is_left_for_the_next() {
+        let (mut w, cid) = testkit::held_east();
         walls(&mut w, &[10, 32], 1);
+        assert!(w.add_goods(Pos::new(20, 2, Z), material::STONE, 1));
         w.assign_builds();
-        assert_eq!(w.take_search_visits().len(), 1);
-        assert!(w.citizens.get(cid).unwrap().build.is_none());
+        assert_eq!(
+            w.citizens.get(cid).unwrap().build.unwrap().site,
+            Pos::new(32, 10, Z)
+        );
+        assert_eq!(w.take_search_visits().len(), 2);
+    }
+
+    /// The soak's crash: the count is already less than the pile offers.
+    #[test]
+    fn two_sites_that_each_want_most_of_one_pile_do_not_count_below_zero() {
+        let (mut w, cid) = testkit::held_east();
+        let smelter = Piece::Furniture(Furniture::Workshop(WorkshopKind::Smelter));
+        for x in [10, 32] {
+            w.add_site(Pos::new(x, 10, Z), smelter);
+        }
+        assert!(w.add_goods(Pos::new(20, 2, Z), material::STONE, 4));
+        w.assign_builds();
+        assert_eq!(
+            w.citizens.get(cid).unwrap().build.unwrap().site,
+            Pos::new(32, 10, Z)
+        );
+    }
+
+    #[test]
+    fn a_bed_nobody_may_place_is_left_for_the_next() {
+        let (mut w, cid) = testkit::held_east();
+        let bed = Piece::Furniture(Furniture::Bed);
+        for x in [10, 32] {
+            w.add_site(Pos::new(x, 10, Z), bed);
+        }
+        w.make_item(Pos::new(20, 2, Z), ItemKind::Bed, material::WOOD, 0, None);
+        w.assign_builds();
+        assert_eq!(
+            w.citizens.get(cid).unwrap().build.unwrap().site,
+            Pos::new(32, 10, Z)
+        );
+    }
+
+    #[test]
+    fn a_step_nobody_may_climb_is_left_for_the_next_wall() {
+        let (mut w, cid) = testkit::held_east();
+        let up = Pos::new(32, 10, Z + 1);
+        for p in [Pos::new(10, 10, Z + 1), up] {
+            w.add_site(p, Piece::Wall);
+        }
+        let want = w.sites[&up].wanted(material::STONE);
+        assert!(w.add_goods(Pos::new(20, 2, Z), material::STONE, want * 2));
+        w.make_item(Pos::new(20, 3, Z), ItemKind::Stool, material::WOOD, 0, None);
+        w.assign_builds();
+        assert_eq!(w.citizens.get(cid).unwrap().build.unwrap().site, up);
     }
 
     #[test]
     fn every_wall_somebody_may_build_gets_a_builder() {
-        let (mut w, _) = held_east();
+        let (mut w, _) = testkit::held_east();
         let second = testkit::citizen(&mut w, 4, 4);
         w.submit(Command::AssignBurrow {
             citizen: second,
@@ -2408,7 +2439,7 @@ mod tests {
 
     #[test]
     fn walls_past_the_last_one_somebody_may_build_are_not_searched_for() {
-        let (mut w, cid) = held_east();
+        let (mut w, cid) = testkit::held_east();
         let idle = testkit::citizen(&mut w, 4, 4);
         w.submit(Command::AddBurrow);
         w.submit(Command::AssignBurrow {

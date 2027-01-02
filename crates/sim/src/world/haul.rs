@@ -831,7 +831,7 @@ impl World {
     /// Whether any citizen waiting in `region` may work at `spot` and passes
     /// `keep`. When none does, a search from the pile would cover the whole
     /// region and find nobody, so callers skip it.
-    fn anyone_fits(
+    pub(super) fn anyone_fits(
         &self,
         spot: Pos,
         region: u32,
