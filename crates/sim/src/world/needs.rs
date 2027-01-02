@@ -187,6 +187,19 @@ impl World {
         })
     }
 
+    /// Puts the citizen to sleep at `at`, tired enough to stay there a while.
+    #[doc(hidden)]
+    pub fn sleep_for_tests(&mut self, cid: CitizenId, at: Pos) {
+        let c = self.citizens.get_mut(cid).expect("live");
+        c.needs.set(Need::Sleep, Need::Sleep.def().urgent);
+        c.pos = at;
+        c.path.clear();
+        c.errand = Some(Errand {
+            need: Need::Sleep,
+            at,
+        });
+    }
+
     /// Raises every need by a tick, rests sleepers, puts the exhausted to
     /// sleep and lets the starved and parched die.
     pub(super) fn update_needs(&mut self) {

@@ -88,6 +88,7 @@ mod orchard;
 mod overlay;
 mod perch;
 mod petitions;
+mod pits;
 mod plants;
 mod play;
 mod plumb;
@@ -263,6 +264,7 @@ pub use nobles::{
     PostDemand, Rank, RankStage, STAGES,
 };
 pub use perch::{CLIMB_TICKS, FLEE_TREE_STEPS, Perch, TREE_LEVELS, TREE_TOP};
+pub use pits::PIT_HOLDS;
 pub use plants::{
     BERRIES_PER_PICK, FRUIT_PER_TREE, Forage, PICK_TICKS, PICK_TRIPS_PER_PASS, Plant, PlantKind,
     REGROW_DAYS,
@@ -986,6 +988,10 @@ pub struct World {
     librarian: librarian::LibraryPost,
     /// What people want to write of their own.
     wishes: wishes::Wishes,
+    /// Strangers' bodies. A save has them behind the world: see
+    /// [`World::save_bytes`].
+    #[serde(skip)]
+    pub(crate) strangers: pits::Strangers,
 }
 
 impl World {
@@ -1060,6 +1066,7 @@ impl World {
             book_state: books::BookState::new(),
             librarian: Default::default(),
             wishes: Default::default(),
+            strangers: Default::default(),
             housing: Housing::default(),
             roles: roles::starter_roles(),
             next_role: roles::starter_roles().len() as RoleId,
@@ -2783,6 +2790,7 @@ impl World {
             .and_then(|()| self.compost_consistent())
             .and_then(|()| self.plants_consistent())
             .and_then(|()| self.remains_consistent())
+            .and_then(|()| self.strangers_consistent())
             .map_err(|at| Violation::RoomsMismatch { at })?;
         self.posts_consistent()
             .map_err(|citizen| Violation::PostMismatch { citizen })?;
@@ -3139,6 +3147,9 @@ impl World {
         for (&who, r) in &self.remains {
             h.write(u64::from(who));
             h.write(fingerprint(r));
+        }
+        if !self.strangers.is_empty() {
+            h.write(fingerprint(&self.strangers));
         }
         self.coinage.hash_into(&mut h);
         for (&p, &bin) in &self.store_wants {

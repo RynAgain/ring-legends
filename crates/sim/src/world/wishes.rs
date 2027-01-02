@@ -272,7 +272,7 @@ impl World {
         let room = |kind| {
             !matches!(
                 kind,
-                ZoneKind::Pasture | ZoneKind::Tomb | ZoneKind::ArcheryRange
+                ZoneKind::Pasture | ZoneKind::Tomb | ZoneKind::BurialPit | ZoneKind::ArcheryRange
             )
         };
         let mut wet = BTreeSet::new();

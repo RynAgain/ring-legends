@@ -69,6 +69,7 @@ pub(crate) fn site_page_rows(world: &World, view: &View, page: hud::SitePage) ->
         hud::SitePage::Power(at) => power_page(world, at),
         hud::SitePage::Chest(at) => chest_page(world, at),
         hud::SitePage::Bedroom(zone) => bedroom_page(world, zone),
+        hud::SitePage::Bodies(at) => bodies_page(world, at),
         hud::SitePage::Library(_) => Vec::new(),
         hud::SitePage::Zone(zone) => zone_page(world, zone),
         hud::SitePage::Warehouse(zone) => warehouse_page(world, view, zone),
@@ -1413,6 +1414,17 @@ fn value_line(world: &World, room: &sim::Zone) -> PanelLine {
     (None, format!("Room value: {}", worth.word()))
 }
 
+/// The last buried a pit's page names.
+const BURIED_SHOWN: usize = 30;
+
+/// Everyone who lies out on the tile.
+fn bodies_page(world: &World, at: Pos) -> Vec<PanelLine> {
+    world
+        .bodies_at(at)
+        .map(|who| (None, capital(&hud::body_words(world, who))))
+        .collect()
+}
+
 /// A room with no page of its own: its kind, size and what it lacks.
 fn zone_page(world: &World, zone: sim::ZoneId) -> Vec<PanelLine> {
     let Some(room) = world.zones().get(zone) else {
@@ -1420,8 +1432,22 @@ fn zone_page(world: &World, zone: sim::ZoneId) -> Vec<PanelLine> {
     };
     let mut lines = vec![(None, capital(hud::room_word(room.kind)))];
     lines.push((None, format!("{} tiles", room.area.positions().count())));
-    if room.kind != ZoneKind::Pasture {
+    if !matches!(room.kind, ZoneKind::Pasture | ZoneKind::BurialPit) {
         lines.push(value_line(world, room));
+    }
+    if room.kind == ZoneKind::BurialPit {
+        let held = |p: Pos| world.pits().get(&p).into_iter().flatten();
+        let buried: Vec<_> = room.area.positions().flat_map(held).collect();
+        let room = room.area.positions().count() * sim::PIT_HOLDS;
+        lines.push((None, format!("Buried: {} of {room}", buried.len())));
+        let names = buried.iter().rev().take(BURIED_SHOWN);
+        lines.extend(names.map(|&&who| {
+            let folk = world.people().get(who).folk.name();
+            (None, format!("{}, {folk}", hud::dead_words(world, who)))
+        }));
+        if buried.len() > BURIED_SHOWN {
+            lines.push((None, format!("and {} more", buried.len() - BURIED_SHOWN)));
+        }
     }
     let beds = world.beds_in(room.area);
     if beds > 0 {
@@ -1934,6 +1960,7 @@ mod value_tests {
             ZoneKind::ArcheryRange,
             ZoneKind::Warehouse,
             ZoneKind::ThroneRoom,
+            ZoneKind::BurialPit,
         ] {
             let mut w = World::new(Map::new(
                 1,
@@ -1960,7 +1987,7 @@ mod value_tests {
                     .filter(|l| l.starts_with("Room value"))
                     .collect()
             };
-            if kind == ZoneKind::Pasture {
+            if matches!(kind, ZoneKind::Pasture | ZoneKind::BurialPit) {
                 assert!(said(&w).is_empty());
                 continue;
             }

@@ -29,7 +29,10 @@ pub(crate) const MAGIC: &[u8; 4] = b"RLSV";
 /// world.
 /// 102: two new history records, of the First Star's blessing; no change of
 /// shape, but an older game has no name for them.
-pub const SAVE_VERSION: u32 = 103;
+/// 104, 105: taken by other work.
+/// 106: strangers' bodies and burial pits behind the rings, a last zone
+/// kind and thought, and the ash of demons among the materials.
+pub const SAVE_VERSION: u32 = 106;
 /// The oldest save still read; its labor experience counts on the old
 /// curve.
 pub(crate) const OLD_CURVE_VERSION: u32 = 74;
@@ -79,6 +82,8 @@ const LIBRARIAN_VERSION: u32 = 100;
 const OWN_BOOKS_VERSION: u32 = 101;
 /// The first version that saves the list of lesser rings behind the world.
 const RINGS_VERSION: u32 = 103;
+/// The first version that saves strangers' bodies, behind the rings.
+const STRANGERS_VERSION: u32 = 106;
 pub(crate) const HEADER: usize = MAGIC.len() + 4;
 const ATLAS_MAGIC: &[u8; 4] = b"RLWD";
 pub const ATLAS_VERSION: u32 = 26;
@@ -124,8 +129,8 @@ impl World {
         out.extend_from_slice(MAGIC);
         out.extend_from_slice(&SAVE_VERSION.to_le_bytes());
         let out = postcard::to_extend(self, out).expect("a world always serializes");
-        let mut out =
-            postcard::to_extend(&self.people().rings, out).expect("rings always serialize");
+        let out = postcard::to_extend(&self.people().rings, out).expect("rings always serialize");
+        let mut out = postcard::to_extend(&self.strangers, out).expect("bodies always serialize");
         out.push(u8::from(self.debug_used()));
         out
     }
@@ -136,6 +141,12 @@ impl World {
     pub(crate) fn save_bytes_as(&self, version: u32) -> Vec<u8> {
         let mut bytes = self.save_bytes();
         bytes[MAGIC.len()..HEADER].copy_from_slice(&version.to_le_bytes());
+        if version < STRANGERS_VERSION {
+            let mark = bytes.pop().expect("the debug mark");
+            let none = bytes.split_off(bytes.len() - 2);
+            assert_eq!(none, [0, 0], "no stranger died here");
+            bytes.push(mark);
+        }
         // The list of rings is not in older saves.
         if version < RINGS_VERSION {
             let mark = bytes.pop().expect("the debug mark");
@@ -350,6 +361,14 @@ impl World {
             world.people_mut().rings = rings;
             rest
         };
+        let rest = if version < STRANGERS_VERSION {
+            rest
+        } else {
+            let (strangers, rest) =
+                postcard::take_from_bytes(rest).map_err(|e| LoadError::Corrupt(e.to_string()))?;
+            world.strangers = strangers;
+            rest
+        };
         if !rest.is_empty() {
             return Err(LoadError::Corrupt(format!("{} trailing bytes", rest.len())));
         }
@@ -423,6 +442,7 @@ mod tests {
             BOOKS_VERSION - 1,
             LIBRARIAN_VERSION - 1,
             OWN_BOOKS_VERSION - 1,
+            RINGS_VERSION,
         ] {
             let old = World::load_bytes(&w.save_bytes_as(version)).expect("an old save loads");
             assert_eq!(old.state_hash(), w.state_hash(), "version {version}");

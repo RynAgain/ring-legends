@@ -237,6 +237,7 @@ impl Tool {
             Tool::Zone(Some(ZoneKind::ArcheryRange)) => "Zone: archery range",
             Tool::Zone(Some(ZoneKind::Warehouse)) => "Zone: warehouse",
             Tool::Zone(Some(ZoneKind::ThroneRoom)) => "Zone: throne room",
+            Tool::Zone(Some(ZoneKind::BurialPit)) => "Zone: burial pit",
             Tool::Zone(None) => "Clear zone",
             Tool::Fell(true) => "Fell trees",
             Tool::Fell(false) => "Unmark trees",
@@ -298,7 +299,8 @@ impl Tool {
             Some(ZoneKind::Barracks) => Some(ZoneKind::ArcheryRange),
             Some(ZoneKind::ArcheryRange) => Some(ZoneKind::Warehouse),
             Some(ZoneKind::Warehouse) => Some(ZoneKind::ThroneRoom),
-            Some(ZoneKind::ThroneRoom) => None,
+            Some(ZoneKind::ThroneRoom) => Some(ZoneKind::BurialPit),
+            Some(ZoneKind::BurialPit) => None,
             None => Some(ZoneKind::Bedroom),
         }
     }
@@ -378,6 +380,7 @@ pub(crate) const CATEGORIES: [(Category, &str, ToolButtons); 6] = [
             (Tool::Zone(Some(ZoneKind::Guildhall)), "Guildhall"),
             (Tool::Zone(Some(ZoneKind::Vault)), "Vault"),
             (Tool::Zone(Some(ZoneKind::Tomb)), "Tomb"),
+            (Tool::Zone(Some(ZoneKind::BurialPit)), "Burial pit"),
             (Tool::Zone(Some(ZoneKind::Office)), "Office"),
             (Tool::Zone(Some(ZoneKind::Library)), "Library"),
             (Tool::Zone(Some(ZoneKind::Armory)), "Armory"),

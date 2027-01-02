@@ -211,6 +211,8 @@ pub enum ZoneKind {
     Warehouse,
     /// The seat of the ruler at a capital: a chair in it is the throne.
     ThroneRoom,
+    /// Where strangers' bodies go, many to a tile. See [`super::pits`].
+    BurialPit,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -577,7 +579,8 @@ impl World {
                 | ZoneKind::Barracks
                 | ZoneKind::ArcheryRange
                 | ZoneKind::Warehouse
-                | ZoneKind::ThroneRoom => continue,
+                | ZoneKind::ThroneRoom
+                | ZoneKind::BurialPit => continue,
             };
             if self.connected(start, p) {
                 if taken.contains(&p) {

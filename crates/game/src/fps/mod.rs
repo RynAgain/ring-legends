@@ -4,6 +4,8 @@
 pub(crate) mod atlas;
 mod bench;
 #[cfg(test)]
+pub(crate) mod body_shots;
+#[cfg(test)]
 mod bone_shots;
 mod cards;
 mod hands;

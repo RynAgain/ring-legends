@@ -335,6 +335,28 @@ fn site_pages(sim: &mut Sim) -> Vec<(String, hud::SitePage)> {
     if sim.world.stockpile().contains(&store) {
         pages.push(("Store".to_string(), SitePage::Store(store)));
     }
+    let pit = store.offset(0, 2, 0);
+    sim.world.submit(Command::SetZone {
+        area: Area::single(pit),
+        zone: Some(ZoneKind::BurialPit),
+    });
+    sim.world.apply_pending();
+    let people = sim.world.people();
+    let others: Vec<_> = (0..people.len() as sim::PersonId)
+        .filter(|&p| people.get(p).alive() && !matches!(people.get(p).home, sim::Home::Colony))
+        .take(sim::PIT_HOLDS + 3)
+        .collect();
+    for (i, &who) in others.iter().enumerate() {
+        if i < sim::PIT_HOLDS {
+            sim.world.bury_stranger_for_tests(who, pit);
+        } else {
+            sim.world
+                .put_stranger_for_tests(who, pit.offset(1, 0, 0), i % 2 == 0);
+        }
+    }
+    let (zone, _) = sim.world.zone_at(pit).expect("the pit");
+    pages.push(("Pit".to_string(), SitePage::Zone(zone)));
+    pages.push(("Bodies".to_string(), SitePage::Bodies(pit.offset(1, 0, 0))));
     pages.push(("Book".to_string(), SitePage::Book(0)));
     pages.push((
         "Beast".to_string(),

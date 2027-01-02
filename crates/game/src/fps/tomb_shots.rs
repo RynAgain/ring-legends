@@ -108,7 +108,40 @@ pub(crate) fn hall() -> Sim {
 fn pictures_of_a_tomb() {
     let dir = std::env::var("TOMB_OUT").expect("TOMB_OUT is a folder");
     std::fs::create_dir_all(&dir).expect("a folder");
-    let mut walk = Walk::on(hall(), true);
+    shoot_all(
+        hall(),
+        &dir,
+        &[
+            ("flat-row", false, 0, at(37, 14), 0.3),
+            ("flat-tomb", false, 0, at(37, 20), 0.3),
+            ("flat-all", false, 0, at(38, 17), 0.6),
+            ("iso-row", true, 0, at(38, 14), 0.45),
+            ("iso-tomb", true, 0, at(37, 20), 0.45),
+            ("iso-turned", true, 1, at(38, 14), 0.45),
+            ("iso-all", true, 0, at(38, 17), 0.8),
+        ],
+        &[
+            ("fp-empty", at(38, 13), (38.6, 12.2), -0.85),
+            ("fp-taken", at(39, 16), (39.5, 14.0), -0.6),
+            ("fp-graves", at(33, 16), (34.5, 14.0), -0.5),
+            ("fp-bodies", at(36, 19), (36.5, 17.0), -0.5),
+            ("fp-body", at(38, 18), (38.5, 17.2), -0.7),
+            ("fp-tomb", at(34, 24), (37.0, 20.0), -0.4),
+            ("fp-across", at(44, 24), (36.0, 18.0), -0.25),
+        ],
+    );
+}
+
+/// A picture of the map: its name, whether from the corner and how turned,
+/// what it looks at and how near.
+pub(crate) type FromAbove = (&'static str, bool, u8, Pos, f32);
+/// A picture through somebody's eyes: its name, where they stand, what they
+/// look at and how far up.
+pub(crate) type ByEye = (&'static str, Pos, (f32, f32), f32);
+
+/// Draws `sim` from above and through the eyes of a grown citizen.
+pub(crate) fn shoot_all(sim: Sim, dir: &str, above: &[FromAbove], by_eye: &[ByEye]) {
+    let mut walk = Walk::on(sim, true);
     let world = walk.app.world_mut();
     let mut camera = world.query_filtered::<Entity, With<crate::shell_spawn::MainCamera>>();
     walk.app.update();
@@ -120,17 +153,9 @@ fn pictures_of_a_tomb() {
         .get_mut::<Projection>()
         .expect("a projection")
         .set_changed();
-    for (name, iso, rot, p, zoom) in [
-        ("flat-row", false, 0, at(37, 14), 0.3),
-        ("flat-tomb", false, 0, at(37, 20), 0.3),
-        ("flat-all", false, 0, at(38, 17), 0.6),
-        ("iso-row", true, 0, at(38, 14), 0.45),
-        ("iso-tomb", true, 0, at(37, 20), 0.45),
-        ("iso-turned", true, 1, at(38, 14), 0.45),
-        ("iso-all", true, 0, at(38, 17), 0.8),
-    ] {
+    for &(name, iso, rot, p, zoom) in above {
         let mut view = walk.app.world_mut().resource_mut::<View>();
-        (view.z, view.iso, view.rot) = (Z, iso, rot);
+        (view.z, view.iso, view.rot) = (p.z, iso, rot);
         for _ in 0..3 {
             walk.app.update();
         }
@@ -150,15 +175,7 @@ fn pictures_of_a_tomb() {
         .find(|&id| world.bearing(id).is_none())
         .expect("someone with free hands");
     walk.enter_as(eyes);
-    for (name, from, to, pitch) in [
-        ("fp-empty", at(38, 13), (38.6, 12.2), -0.85),
-        ("fp-taken", at(39, 16), (39.5, 14.0), -0.6),
-        ("fp-graves", at(33, 16), (34.5, 14.0), -0.5),
-        ("fp-bodies", at(36, 19), (36.5, 17.0), -0.5),
-        ("fp-body", at(38, 18), (38.5, 17.2), -0.7),
-        ("fp-tomb", at(34, 24), (37.0, 20.0), -0.4),
-        ("fp-across", at(44, 24), (36.0, 18.0), -0.25),
-    ] {
+    for &(name, from, to, pitch) in by_eye {
         let to = Vec2::new(to.0, to.1);
         walk.picture(from, to, pitch, &format!("{dir}/{name}.png"));
     }

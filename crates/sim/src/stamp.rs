@@ -596,7 +596,7 @@ fn cell_char(dig: Option<DigKind>, stockpile: bool) -> u8 {
     }
 }
 
-const ROOM_CHARS: [(Option<ZoneKind>, u8); 18] = [
+const ROOM_CHARS: [(Option<ZoneKind>, u8); 19] = [
     (None, b'x'),
     (Some(ZoneKind::Bedroom), b'b'),
     (Some(ZoneKind::Dormitory), b'd'),
@@ -615,6 +615,7 @@ const ROOM_CHARS: [(Option<ZoneKind>, u8); 18] = [
     (Some(ZoneKind::ArcheryRange), b'y'),
     (Some(ZoneKind::Warehouse), b'w'),
     (Some(ZoneKind::ThroneRoom), b'h'),
+    (Some(ZoneKind::BurialPit), b'q'),
 ];
 
 fn room_char(furniture: Option<Furniture>, zone: Option<ZoneKind>) -> u8 {
@@ -775,7 +776,7 @@ mod tests {
         assert!(Stamp::from_text("stamp A\nmm\n").is_err());
         assert!(Stamp::from_text("stamp A\nlevel 0\n...\n").is_err());
         assert!(
-            Stamp::from_text("stamp A\nlevel 0\nm\nrooms 0\nq\n")
+            Stamp::from_text("stamp A\nlevel 0\nm\nrooms 0\n!\n")
                 .unwrap_err()
                 .contains("line 5")
         );

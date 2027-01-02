@@ -156,7 +156,9 @@ impl World {
             .iter()
             .filter(|(_, z)| z.kind == ZoneKind::Tomb)
             .flat_map(|(_, z)| z.area.positions())
-            .filter(|p| self.map.walkable(*p) && !self.tombs.contains_key(p))
+            .filter(|p| {
+                self.map.walkable(*p) && !self.tombs.contains_key(p) && !self.pits().contains_key(p)
+            })
             .count()
     }
 }

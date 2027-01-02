@@ -2508,6 +2508,61 @@ mod tests {
     }
 
     #[test]
+    fn a_strangers_body_says_who_it_was_and_a_click_lists_them() {
+        let mut sim = fps::body_shots::hall();
+        let strangers: Vec<(sim::PersonId, Pos)> = (sim.world.remains().iter())
+            .filter(|&(&who, _)| sim.world.is_stranger(who))
+            .map(|(&who, r)| (who, r.pos))
+            .collect();
+        assert!(strangers.len() > 4);
+        let mut view = test_view();
+        for &(who, at) in &strangers {
+            view.hover = Some(at);
+            let person = sim.world.people().get(who);
+            let what = if sim.world.only_bones(who) {
+                "bones"
+            } else {
+                "body"
+            };
+            let want = format!("{what} of {} (died in year", person.name());
+            let text = hud::hover_text(&sim, &view);
+            assert!(text.to_lowercase().contains(&want.to_lowercase()), "{text}");
+            assert!(text.contains(person.folk.name()), "{text}");
+            let page = hud::SitePage::Bodies(at);
+            let lines = pages::site_page_lines(&sim.world, &view, page);
+            assert_eq!(lines.len(), 2, "one body and the way back");
+            assert!(lines[0].1.to_lowercase().contains(&want.to_lowercase()));
+        }
+
+        let (&full, _) = (sim.world.pits().iter())
+            .find(|(_, held)| held.len() == sim::PIT_HOLDS)
+            .expect("a full tile");
+        view.hover = Some(full);
+        let text = hud::hover_text(&sim, &view).to_lowercase();
+        assert!(text.contains("8 of 8 buried here"), "{text}");
+        let (zone, _) = sim.world.zone_at(full).expect("the pit");
+        let page = hud::SitePage::Zone(zone);
+        let lines = pages::site_page_lines(&sim.world, &view, page);
+        assert!(
+            lines.iter().any(|l| l.1.starts_with("Buried: ")),
+            "{lines:?}"
+        );
+
+        // A raid's dead on one tile are counted, not all named.
+        let heap = strangers[0].1;
+        for &(who, _) in &strangers[1..] {
+            sim.world.put_stranger_for_tests(who, heap, false);
+        }
+        view.hover = Some(heap);
+        let text = hud::hover_text(&sim, &view);
+        assert_eq!(text.matches("(died in year").count(), 3, "{text}");
+        assert!(
+            text.contains(&format!("and {} more", strangers.len() - 3)),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn a_statue_says_what_it_shows_standing_and_lying() {
         let hall = || {
             let map = Map::layered(1, 1, FLAT_DEPTH, SURFACE, &mut sim::Rng::new(1));
@@ -3599,6 +3654,7 @@ mod tests {
             ZoneKind::ArcheryRange,
             ZoneKind::Warehouse,
             ZoneKind::ThroneRoom,
+            ZoneKind::BurialPit,
         ] {
             view.act(zone);
             assert_eq!(view.tool, Tool::Zone(Some(kind)));
@@ -7256,6 +7312,10 @@ mod tests {
             let text = hud::hover_text(&sim, &view);
             assert!(text.contains(") set with a fine cut ruby"), "{text}");
         }
+        let ash = sim::material::ash_of(7);
+        sim.world.set_gem_for_tests(sword, ash, sim::Quality::Plain);
+        let said = hud::item_text(&sim.world, sword);
+        assert_eq!(said, format!("{bare} set with fire demon ash"));
     }
 
     #[test]
@@ -7312,10 +7372,6 @@ mod tests {
     fn the_workshop_status_line_follows_orders_and_keep() {
         let mut sim = world_sim();
         let mut view = test_view();
-        let ash = sim::material::ash_of(7);
-        sim.world.set_gem_for_tests(sword, ash, sim::Quality::Plain);
-        let said = hud::item_text(&sim.world, sword);
-        assert_eq!(said, format!("{bare} set with fire demon ash"));
         let at = place_shop(&mut sim, WorkshopKind::Forge);
         open_shop_page(&mut sim, &mut view, at);
         let has = |sim: &Sim, view: &View, start: &str| {

@@ -124,6 +124,7 @@ pub use tile::{MaterialId, Shape, Tile, material};
 pub use treaty::{ColonyWar, ExportRequest, TermsReply, Treaty, TreatyKind, Tributary};
 pub use world::CourtNeed;
 pub use world::LibraryWaits;
+pub use world::PIT_HOLDS;
 pub use world::TEACH_PERIOD;
 pub use world::layout;
 pub use world::{

@@ -3,7 +3,7 @@
 
 use super::body::{Build, Frame, Held, Part, Stance, Tool, colours, figure, head, rgba};
 use super::pixel::SPRITE;
-use super::{CitizenLook, Facing, LifeStage, Rgb};
+use super::{CitizenLook, Facing, LifeStage, Rgb, Shroud};
 
 /// What a citizen is doing, as far as the art goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -364,9 +364,15 @@ fn stain(f: &mut Frame) {
     }
 }
 
-/// A linen sheet over somebody fallen, from the waist to the feet, close
-/// to the body.
-fn sheet(f: &mut Frame) {
+/// A linen sheet, or `rough` sacking, over somebody fallen, from the waist
+/// to the feet, close to the body.
+fn sheet(f: &mut Frame, rough: bool) {
+    // Sacking is darker and brown.
+    let worn = |c: Rgb| {
+        let part = |i: usize, of: [u16; 3]| (u16::from(c[i]) * of[i] / 100) as u8;
+        let of = if rough { [62, 54, 43] } else { [100; 3] };
+        [0, 1, 2].map(|i| part(i, of))
+    };
     let (x0, x1, ..) = f.bounds();
     let waist = x0 + (x1 - x0) * 11 / 20;
     let solid = |x: i32| {
@@ -403,9 +409,46 @@ fn sheet(f: &mut Frame) {
             } else {
                 [238, 228, 208]
             };
-            f.set(waist + i as i32, y, rgba(colour));
+            f.set(waist + i as i32, y, rgba(worn(colour)));
         }
     }
+}
+
+/// Somebody's bones as they lay, head to the left: `o` is the outline, `l`,
+/// `m` and `d` bone in the light, as it is and in shade, `s` the shadow.
+const BONES: [&str; 14] = [
+    "..ooooo.........................",
+    ".olllllo.....o.o.o.o............",
+    "ollllllmo...olololmo.oooooooo...",
+    "ollooolmo..oololololollllllllo..",
+    "olloodlmooolmlmlmlmloooooooomdo.",
+    "omllllmmlllllllllllllllo....ooo.",
+    "omloolmdooolmlmlmlmlollloo......",
+    ".ommmmddo.omomomomooooollllooo..",
+    ".ooddddo...olololmo...ooolllllo.",
+    "...oooo.....o.o.o.o......oooomdo",
+    ".sssssss.ooooooooooo.sssss..ooo.",
+    "........olllllooommmo.....ssss..",
+    ".........ooooosssooo............",
+    "..........ssss..................",
+];
+
+fn skeleton() -> Frame {
+    let mut f = Frame::empty();
+    for (y, row) in BONES.iter().enumerate() {
+        for (x, c) in row.bytes().enumerate() {
+            let c = match c {
+                b'o' => rgba([66, 60, 54]),
+                b'l' => rgba([236, 228, 206]),
+                b'm' => rgba([208, 196, 170]),
+                b'd' => rgba([164, 150, 126]),
+                b's' => [20, 24, 18, 110],
+                _ => continue,
+            };
+            f.set(x as i32, 15 + y as i32, c);
+        }
+    }
+    f
 }
 
 /// The frames of one pose of one look, each `SPRITE` square RGBA. Nobody
@@ -464,9 +507,10 @@ pub fn citizen_frames(look: CitizenLook, pose: Pose) -> Vec<Vec<u8>> {
             stain(&mut f);
             vec![f]
         }
+        Pose::Dead if look.shroud == Shroud::Bones => vec![skeleton()],
         Pose::Dead => {
             let mut f = fallen(&figure(flat, &shut), false);
-            sheet(&mut f);
+            sheet(&mut f, look.shroud == Shroud::Sacking);
             vec![f]
         }
     };

@@ -522,6 +522,7 @@ pub fn zone_color(kind: ZoneKind) -> Rgb {
         ZoneKind::ArcheryRange => [90, 150, 80],
         ZoneKind::Warehouse => [190, 160, 110],
         ZoneKind::ThroneRoom => [170, 60, 150],
+        ZoneKind::BurialPit => [128, 104, 76],
     }
 }
 
@@ -534,10 +535,10 @@ pub(super) fn goods_pixel(goods: Goods, px: i32, py: i32) -> Option<Rgb> {
     if bone_art::is_bony(goods.material) {
         return bone_art::bone_pixel(goods, px, py);
     }
-    if gems::is_gems(goods.material) {
     if material::ash_kind(goods.material).is_some() {
         return ashes::ash_pixel(goods, px, py);
     }
+    if gems::is_gems(goods.material) {
         return gems::gem_pixel(goods, px, py);
     }
     let last = GOODS_SIDE - 1;

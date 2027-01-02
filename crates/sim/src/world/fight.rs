@@ -418,6 +418,7 @@ impl World {
         self.raider_kin_remember(r.person);
         self.drop_belongings(&r);
         self.loot_artifacts(r.person, r.pos);
+        self.lay_out_stranger(r.person, r.pos);
         self.events.push(Event::RaiderSlain { at: r.pos });
     }
 

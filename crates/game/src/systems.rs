@@ -1070,6 +1070,15 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
     render::lay_facings(map, &mut marks, engines, z);
     render::lay_cold(map, &mut marks, world.cold_shops(), z);
     render::lay_graves(map, &mut marks, world.graves().keys().copied(), z);
+    let pits = world.zones().iter().filter(|(_, zone)| {
+        zone.kind == sim::ZoneKind::BurialPit
+            && (zone.area.min().z..=zone.area.max().z).contains(&z)
+    });
+    let pits = pits
+        .flat_map(|(_, zone)| zone.area.positions())
+        .filter(|&p| world.map().walkable(p))
+        .map(|p| (p, world.pits().get(&p).map_or(0, Vec::len)));
+    render::lay_pits(map, &mut marks, pits, z);
     let statues = (world.furniture().keys()).filter(|p| p.z == z);
     let statues = statues.filter_map(|&p| Some((p, world.statue_at(p)?.shows)));
     render::lay_statues(map, &mut marks, statues, z);
@@ -1513,6 +1522,12 @@ pub(crate) fn sync_citizens(
 /// How somebody dead looks: as in life, without what they wore in a fight.
 pub(crate) fn body_look(world: &World, who: sim::PersonId, looks: sim::Looks) -> CitizenLook {
     let p = world.people().get(who);
+    if world.only_bones(who) {
+        return CitizenLook {
+            shroud: render::Shroud::Bones,
+            ..CitizenLook::colony(LifeStage::Adult, sim::Sex::Male, render::Outfit::Tunic)
+        };
+    }
     let died = p.gone.map_or(world.people().year, |(year, _)| year);
     let old = p.age(died) >= p.folk.old_age();
     let stage = if old {
@@ -1523,6 +1538,11 @@ pub(crate) fn body_look(world: &World, who: sim::PersonId, looks: sim::Looks) ->
     CitizenLook {
         folk: p.folk,
         looks,
+        shroud: if world.is_stranger(who) {
+            render::Shroud::Sacking
+        } else {
+            render::Shroud::Linen
+        },
         ..CitizenLook::colony(stage, p.sex, outfit(looks.dress))
     }
 }
@@ -1571,7 +1591,11 @@ pub(crate) fn sync_bodies(
         let at = match world.bearer(who) {
             Some(b) => (at - Vec2::Y * 5.0).extend(depth.above(depth.of(at.y, Who::citizen(b)))),
             // Whoever stands there stands in front.
-            None => at.extend(depth.of(at.y + TILE as f32 / 2.0, Who::body(who))),
+            None => {
+                // Bones lie under the bodies beside them.
+                let back = if world.only_bones(who) { 1.0 } else { 0.5 };
+                at.extend(depth.of(at.y + TILE as f32 * back, Who::body(who)))
+            }
         };
         let z = glide.tile().z;
         (
@@ -1579,13 +1603,13 @@ pub(crate) fn sync_bodies(
             visible_on(z, &view),
         )
     };
-    let mut seen = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for (entity, body, mut glide, mut sprite, mut transform, mut visibility) in &mut sprites {
         let Some(r) = world.remains().get(&body.0) else {
             commands.entity(entity).despawn();
             continue;
         };
-        seen.push(body.0);
+        seen.insert(body.0);
         *glide = stand(body.0, r);
         let look = body_look(world, body.0, looks.people.looks(world, Some(body.0)));
         let image = looks.people.citizen(look, &mut images);
@@ -2978,6 +3002,19 @@ mod coin_tests {
 }
 
 #[cfg(test)]
+mod ash_tests {
+    use super::*;
+
+    #[test]
+    fn a_load_of_ash_shows_in_the_crate() {
+        for ash in (0..material::ASHES).map(material::ash_of) {
+            assert_eq!(heaped(ash), Some(ash));
+        }
+        assert_eq!(heaped(material::STONE), None);
+    }
+}
+
+#[cfg(test)]
 mod body_tests {
     use super::*;
     use crate::fps::tomb_shots::hall;
@@ -2994,6 +3031,49 @@ mod body_tests {
     }
 
     #[test]
+    fn strangers_lie_in_sacking_then_as_bones_and_the_own_dead_in_linen() {
+        let world = crate::fps::body_shots::hall().world;
+        let mut shrouds = [0; 3];
+        for &who in world.remains().keys() {
+            let look = body_look(&world, who, sim::Looks::default());
+            let (slot, want) = if world.only_bones(who) {
+                (0, render::Shroud::Bones)
+            } else if world.is_stranger(who) {
+                (1, render::Shroud::Sacking)
+            } else {
+                (2, render::Shroud::Linen)
+            };
+            shrouds[slot] += 1;
+            assert_eq!(look.shroud, want);
+        }
+        assert!(shrouds.iter().all(|&n| n >= 3), "{shrouds:?}");
+    }
+
+    #[test]
+    fn a_pit_fills_up_as_it_is_used() {
+        let world = crate::fps::body_shots::hall().world;
+        let pit = world
+            .zones()
+            .iter()
+            .map(|(_, zone)| zone.area)
+            .find(|a| a.positions().count() == crate::fps::body_shots::HELD.len())
+            .expect("the row of pits");
+        let marks = level_decor(&world, pit.min().z, false);
+        let (sx, _, _) = world.map().size();
+        let shown: Vec<_> = (pit.positions().zip(crate::fps::body_shots::HELD))
+            .map(|(p, held)| {
+                assert_eq!(world.pits().get(&p).map_or(0, Vec::len), held);
+                marks[(p.y * sx + p.x) as usize].part
+            })
+            .collect();
+        for (part, held) in shown.iter().zip(crate::fps::body_shots::HELD) {
+            assert_eq!(*part, Some(render::shapes::Part::pit(held)));
+        }
+        assert_ne!(shown[0], shown[1]);
+        assert_ne!(shown[2], shown[4]);
+    }
+
+    #[test]
     fn a_body_lies_where_it_is_or_goes_with_its_bearer_until_the_burial() {
         let sim = hall();
         let world = &sim.world;
@@ -3001,19 +3081,6 @@ mod body_tests {
             .remains()
             .iter()
             .find_map(|(who, r)| Some((who, r.trip.filter(|t| t.lifted)?)))
-#[cfg(test)]
-mod ash_tests {
-    use super::*;
-
-    #[test]
-    fn a_load_of_ash_shows_in_the_crate() {
-        for ash in (0..material::ASHES).map(material::ash_of) {
-            assert_eq!(heaped(ash), Some(ash));
-        }
-        assert_eq!(heaped(material::STONE), None);
-    }
-}
-
             .expect("someone is carried");
         let lying: BTreeMap<PersonId, Pos> = world
             .remains()

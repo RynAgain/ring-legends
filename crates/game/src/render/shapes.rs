@@ -33,6 +33,8 @@ pub enum Thing {
     Grave,
     /// A coffin with someone in it.
     Coffin,
+    /// A tile of a burial pit, and how far it is filled, by [`PIT_STAGES`].
+    Pit(u8),
     /// A box or barrel in a store, or a box put down somewhere.
     Bin(BinLook),
     Statue(Likeness),
@@ -41,6 +43,9 @@ pub enum Thing {
     /// A bench that works by magma, with none in reach.
     Cold(WorkshopKind),
 }
+
+/// How a burial pit looks: empty, some in it, half full and full.
+pub const PIT_STAGES: u8 = 4;
 
 /// One tile of a thing, which may stand on several.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -143,6 +148,20 @@ impl Part {
         }
     }
 
+    /// A tile of a burial pit with `held` in it.
+    pub fn pit(held: usize) -> Part {
+        let stage = match held {
+            0 => 0,
+            n if n >= sim::PIT_HOLDS => PIT_STAGES - 1,
+            n if n * 2 < sim::PIT_HOLDS => 1,
+            _ => 2,
+        };
+        Part {
+            whole: Thing::Pit(stage),
+            ..Part::grave(false)
+        }
+    }
+
     pub fn statue(shows: Likeness) -> Part {
         Part {
             whole: Thing::Statue(shows),
@@ -240,6 +259,8 @@ pub enum Stuff {
     Green,
     Grain,
     Earth,
+    /// What a stranger is wrapped in.
+    Sacking,
     /// What is in a box or barrel, in the colour of it: loose or squared,
     /// a log and its sawn end, and something to drink.
     Load,
@@ -512,6 +533,7 @@ impl Stuff {
             Stuff::Green => coarse([104, 156, 70], 0.18),
             Stuff::Grain => fine([226, 202, 130], 0.12),
             Stuff::Earth => coarse([96, 74, 54], 0.22),
+            Stuff::Sacking => fine([128, 108, 82], 0.1),
             Stuff::Load if material::class(made) == material::PLANKS => {
                 let seam = if v % 4 == 3 { 0.7 } else { 1.0 };
                 scale(goods_color(made), seam * wood::grain(made, u, v))
@@ -692,6 +714,7 @@ fn cubes(thing: Thing) -> Option<Vec<Cube>> {
         }
         Thing::Grave => grave(&mut kit),
         Thing::Coffin => shut_coffin(&mut kit),
+        Thing::Pit(stage) => pit(&mut kit, stage),
         Thing::Statue(shows) => statues::statue(&mut kit, shows),
         Thing::LaidStatue => statues::lying(&mut kit),
         Thing::Cold(kind) => {
@@ -1431,6 +1454,64 @@ fn grave(k: &mut Kit) {
         .cube(PaleStone, (10.5, 21.5), (2.5, 6.5), (20.0, 23.5));
     for h in [9.0, 12.5, 16.0] {
         k.cube(Slate, (11.0, 21.0), (6.5, 6.9), (h, h + 1.5));
+    }
+}
+
+/// A round hole with a low rim of dug earth. Those in it lie wrapped, side
+/// by side, then under earth, and a full one is a low mound.
+fn pit(k: &mut Kit, stage: u8) {
+    use Stuff::*;
+    for (x, y, high) in [
+        ((8.0, 24.0), (1.0, 4.0), 2.0),
+        ((8.0, 24.0), (28.0, 31.0), 1.6),
+        ((1.0, 4.0), (8.0, 24.0), 1.8),
+        ((28.0, 31.0), (8.0, 24.0), 2.2),
+        ((3.5, 8.5), (3.5, 8.5), 2.4),
+        ((23.5, 28.5), (3.5, 8.5), 1.8),
+        ((3.5, 8.5), (23.5, 28.5), 1.6),
+        ((23.5, 28.5), (23.5, 28.5), 2.0),
+    ] {
+        k.cube(Earth, x, y, (0.0, high));
+    }
+    if stage + 1 == PIT_STAGES {
+        for (x, y, high) in [
+            ((4.0, 28.0), (8.0, 24.0), 2.6),
+            ((8.0, 24.0), (4.0, 28.0), 2.6),
+            ((7.0, 17.0), (7.0, 15.0), 3.8),
+            ((14.0, 25.0), (10.0, 20.0), 4.2),
+            ((8.0, 18.0), (16.0, 24.5), 3.6),
+            ((17.0, 21.0), (12.0, 17.0), 5.0),
+        ] {
+            k.cube(Earth, x, y, (0.0, high));
+        }
+        k.cube(Stone, (9.0, 12.0), (20.0, 22.5), (3.6, 4.6)).cube(
+            Stone,
+            (22.0, 24.5),
+            (7.0, 9.0),
+            (2.6, 3.8),
+        );
+        return;
+    }
+    k.cube(Hollow, (4.0, 28.0), (8.0, 24.0), (0.0, 0.4)).cube(
+        Hollow,
+        (8.0, 24.0),
+        (4.0, 28.0),
+        (0.0, 0.4),
+    );
+    let lying: &[(f32, f32)] = match stage {
+        0 => &[],
+        1 => &[(7.5, 6.5)],
+        _ => &[(7.5, 6.5), (9.0, 13.5), (7.0, 20.5)],
+    };
+    for &(x, y) in lying {
+        k.cube(Sacking, (x, x + 3.5), (y + 1.0, y + 4.0), (0.4, 1.8))
+            .cube(Sacking, (x + 4.0, x + 10.5), (y, y + 5.0), (0.4, 2.2))
+            .cube(
+                Sacking,
+                (x + 10.5, x + 16.5),
+                (y + 0.8, y + 4.2),
+                (0.4, 1.5),
+            );
     }
 }
 
@@ -2208,6 +2289,7 @@ mod tests {
             .map(Thing::Piece)
             .chain(mechs)
             .chain([Thing::Barrel, Thing::Grave, Thing::Coffin])
+            .chain((0..PIT_STAGES).map(Thing::Pit))
             .chain([Thing::Bin(BinLook::empty(StoreBin::Box))])
             .chain([Thing::LaidStatue])
             .collect()
@@ -2226,6 +2308,10 @@ mod tests {
             Thing::Statue(shows) => vec![Part::statue(shows)],
             Thing::Grave => vec![Part::grave(false)],
             Thing::Coffin => vec![Part::grave(true)],
+            Thing::Pit(_) => vec![Part {
+                whole,
+                ..Part::grave(false)
+            }],
             Thing::Cold(kind) => parts(Thing::Piece(Furniture::Workshop(kind)))
                 .into_iter()
                 .map(|part| Part { whole, ..part })
@@ -2294,7 +2380,9 @@ mod tests {
         let seen: Vec<_> = shaped().into_iter().map(|f| (f, top(f), iso(f))).collect();
         for (i, a) in seen.iter().enumerate() {
             for b in &seen[i + 1..] {
-                if track(a.0) && track(b.0) {
+                // Pits are told apart by what lies in them.
+                let pits = matches!((a.0, b.0), (Thing::Pit(_), Thing::Pit(_)));
+                if track(a.0) && track(b.0) || pits {
                     continue;
                 }
                 for (x, y) in [(&a.1, &b.1), (&a.2, &b.2)] {
@@ -2302,6 +2390,18 @@ mod tests {
                     let all = x.len().max(y.len());
                     assert!(same * 2 < all, "{:?} and {:?}: {same} of {all}", a.0, b.0);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn a_pit_looks_different_as_it_fills() {
+        let pit = |stage| parts(Thing::Pit(stage))[0];
+        for a in 0..PIT_STAGES {
+            for b in a + 1..PIT_STAGES {
+                let top = |n| from_above(pit(n), material::WOOD).unwrap();
+                assert_ne!(top(a), top(b), "{a} {b}");
+                assert_ne!(corner(pit(a), 0), corner(pit(b), 0), "{a} {b}");
             }
         }
     }

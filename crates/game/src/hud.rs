@@ -1102,6 +1102,7 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
             (ZoneKind::ArcheryRange, _) => ", archery range",
             (ZoneKind::Warehouse, _) => ", warehouse",
             (ZoneKind::ThroneRoom, _) => ", throne room",
+            (ZoneKind::BurialPit, _) => ", burial pit",
         };
         if zone.kind == ZoneKind::Library {
             s += &format!(" (value {})", world.library_value(zone_id));
@@ -1126,8 +1127,15 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
         };
         s += &format!("   {bed}{}", dead_words(world, who));
     }
-    for who in world.bodies_at(p) {
-        s += &format!("   body of {}", dead_words(world, who));
+    if let Some(held) = world.pits().get(&p) {
+        s += &format!("   {} of {} buried here", held.len(), sim::PIT_HOLDS);
+    }
+    for who in world.bodies_at(p).take(BODIES_TOLD) {
+        s += &format!("   {}", body_words(world, who));
+    }
+    let more = world.bodies_at(p).count().saturating_sub(BODIES_TOLD);
+    if more > 0 {
+        s += &format!(" and {more} more");
     }
     if let Some(pile) = world.piles().get(&p).filter(|pile| pile.amount > 0) {
         s += &format!(
@@ -1174,12 +1182,33 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
 }
 
 /// Who it is and the year they died.
-fn dead_words(world: &World, who: sim::PersonId) -> String {
+pub(crate) fn dead_words(world: &World, who: sim::PersonId) -> String {
     let person = world.people().get(who);
     match person.gone {
         Some((year, _)) => format!("{} (died in year {year})", person.name()),
         None => person.name(),
     }
+}
+
+/// Bodies on one tile the hover names.
+const BODIES_TOLD: usize = 3;
+
+/// Somebody who lies out: "body of Ida (died in year 3)", with the folk of
+/// one who never lived here.
+pub(crate) fn body_words(world: &World, who: sim::PersonId) -> String {
+    let what = if world.only_bones(who) {
+        "bones"
+    } else {
+        "body"
+    };
+    let folk = world
+        .is_stranger(who)
+        .then(|| format!(", {}", world.people().get(who).folk.name()));
+    format!(
+        "{what} of {}{}",
+        dead_words(world, who),
+        folk.unwrap_or_default()
+    )
 }
 
 /// The end of a site's tile text: the one material it is limited to, and
@@ -1361,7 +1390,12 @@ fn idle_words(world: &World, c: &Citizen) -> String {
         } else {
             "Fetching"
         };
-        return format!("{verb} the body of {}", world.people().get(who).name());
+        let what = if world.only_bones(who) {
+            "bones"
+        } else {
+            "body"
+        };
+        return format!("{verb} the {what} of {}", world.people().get(who).name());
     }
     if let Some(r) = c.reading {
         let books = &world.people().lore.books;
@@ -1401,6 +1435,8 @@ pub(crate) enum SitePage {
     Store(Pos),
     /// A farm plot: what it grows and what it can be set to grow.
     Farm(Pos),
+    /// Who lies out on a tile.
+    Bodies(Pos),
     /// Any other room zone: what it is and what it lacks.
     Zone(sim::ZoneId),
     Book(sim::BookId),
@@ -1676,6 +1712,7 @@ pub(crate) fn room_word(kind: sim::ZoneKind) -> &'static str {
         sim::ZoneKind::ArcheryRange => "archery range",
         sim::ZoneKind::Warehouse => "warehouse",
         sim::ZoneKind::ThroneRoom => "throne room",
+        sim::ZoneKind::BurialPit => "burial pit",
     }
 }
 

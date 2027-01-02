@@ -539,31 +539,32 @@ impl super::World {
     /// The people on the map who are neither citizens nor raiders: guests,
     /// traders, those waiting at the edge, and the caged and jailed.
     fn debug_kill_outsiders(&mut self, area: Area) {
-        let mut dead: Vec<PersonId> = Vec::new();
+        let mut dead: Vec<(PersonId, Pos)> = Vec::new();
         let spot = self.stay_spot();
         if let Some(stay) = &self.stay
             && area.contains(spot.unwrap_or(stay.at))
         {
-            dead.extend(&stay.party.members);
+            let at = spot.unwrap_or(stay.at);
+            dead.extend(stay.party.members.iter().map(|&p| (p, at)));
             self.stay = None;
         }
         if let Some(visit) = &self.visit
             && area.contains(visit.depot)
         {
-            dead.extend(&visit.party.members);
+            dead.extend(visit.party.members.iter().map(|&p| (p, visit.depot)));
             self.visit = None;
         }
         self.petitions.retain(|p| {
             let here = area.contains(p.at);
             if here {
-                dead.extend(&p.party.members);
+                dead.extend(p.party.members.iter().map(|&who| (who, p.at)));
             }
             !here
         });
         self.prisoners.retain(|p| {
             let here = area.contains(p.cell);
             if here {
-                dead.push(p.person);
+                dead.push((p.person, p.cell));
             }
             !here
         });
@@ -573,7 +574,7 @@ impl super::World {
                 && area.contains(p)
             {
                 match trap.held.take() {
-                    Some(Held::Raider(person)) => dead.push(person),
+                    Some(Held::Raider(person)) => dead.push((person, p)),
                     Some(Held::Beast(species)) => beasts.push((p, species)),
                     None => {}
                 }
@@ -584,9 +585,10 @@ impl super::World {
             let id = self.add_animal(p, species, None);
             self.kill_animal(id);
         }
-        for person in dead {
+        for (person, at) in dead {
             if self.people.get(person).alive() {
                 self.people.die(person, DeathCause::Colony(Death::Bled));
+                self.lay_out_stranger(person, at);
             }
         }
     }

@@ -161,6 +161,8 @@ pub enum ThoughtKind {
     /// Read somebody's memoir or letter, and how much it moved them: more
     /// for who knew the writer.
     Moved(i8),
+    /// Saw a stranger's body lying about.
+    StrangersDead,
 }
 
 impl ThoughtKind {
@@ -195,7 +197,7 @@ impl ThoughtKind {
             ThoughtKind::FinePlace => FINE_PLACE_MOOD,
             ThoughtKind::GrandPlace => GRAND_PLACE_MOOD,
             ThoughtKind::NoOffice => -2,
-            ThoughtKind::SoakedInRain | ThoughtKind::Cold => -1,
+            ThoughtKind::SoakedInRain | ThoughtKind::Cold | ThoughtKind::StrangersDead => -1,
             ThoughtKind::Prayed => 3,
             ThoughtKind::Cursed(k) => -k.mood(),
             ThoughtKind::Corrupted => -2,
@@ -238,7 +240,9 @@ impl ThoughtKind {
             ThoughtKind::FinePlace | ThoughtKind::GrandPlace => DAY_TICKS,
             ThoughtKind::SleptOnGround => 2 * DAY_TICKS,
             ThoughtKind::SawDeath => 4 * DAY_TICKS,
-            ThoughtKind::LostControl | ThoughtKind::TalkedWithFriend => DAY_TICKS,
+            ThoughtKind::LostControl
+            | ThoughtKind::TalkedWithFriend
+            | ThoughtKind::StrangersDead => DAY_TICKS,
             ThoughtKind::Prayed | ThoughtKind::Warmed | ThoughtKind::Warded => 2 * DAY_TICKS,
             ThoughtKind::Revelled
             | ThoughtKind::LostBook
@@ -300,6 +304,7 @@ impl ThoughtKind {
             ThoughtKind::OwnThings => "glad of their own things",
             ThoughtKind::NewThing => "pleased with something new of their own",
             ThoughtKind::LostThing => "upset about their own things",
+            ThoughtKind::StrangersDead => "saddened by the dead lying about",
             ThoughtKind::Moved(_) => "moved by what somebody wrote of their life",
             ThoughtKind::NoOffice => "has no office for the post",
             ThoughtKind::SoakedInRain => "soaked by the rain",
@@ -664,6 +669,7 @@ impl World {
             .then_some(ThoughtKind::NoOffice);
         let regard = self.folk_regard_of(cid);
         let adorned = self.jewel_joy(cid);
+        let strange_dead = self.by_strange_dead(cid);
         let c = self.citizens.get_mut(cid).expect("live");
         c.feelings.set_folk_regard(regard, now);
         c.feelings.set_cheer(cheer, now);
@@ -701,6 +707,10 @@ impl World {
             c.feelings.think(ThoughtKind::Ragged, now);
         }
         c.feelings.thoughts.retain(|t| t.until > now);
+        // So light that it crowds out nothing else.
+        if strange_dead && c.feelings.thoughts.len() < MAX_THOUGHTS {
+            c.feelings.think(ThoughtKind::StrangersDead, now);
+        }
     }
 
     /// Gladness of a beautiful place, on one day in [`GLAD_EVERY_DAYS`]

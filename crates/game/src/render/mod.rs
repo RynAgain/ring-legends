@@ -145,6 +145,20 @@ pub struct CitizenLook {
     pub bones: Option<MaterialId>,
     /// The statue they carry, drawn instead of a crate.
     pub statue: Option<MaterialId>,
+    /// What covers them once dead.
+    pub shroud: Shroud,
+}
+
+/// How somebody dead lies.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Shroud {
+    /// Under clean linen, as the colony's own do.
+    #[default]
+    Linen,
+    /// Under sacking, as a stranger does.
+    Sacking,
+    /// Nothing left but bones.
+    Bones,
 }
 
 /// The side of a person that is drawn. A side view faces the right of the
@@ -186,6 +200,7 @@ impl CitizenLook {
             hurts: [Hurt::None; 4],
             bones: None,
             statue: None,
+            shroud: Shroud::default(),
         }
     }
 
@@ -646,6 +661,7 @@ pub fn material_name(m: MaterialId) -> &'static str {
         material::BEAST_CARVING => "beast bone carving",
         material::GEM => "rough gem",
         material::CUT_GEM => "cut gem",
+        material::DEMON_ASH => "demon ash",
         m if material::cut_gem(m).is_some() => cut_gem_name(m),
         _ => ash_name(m).unwrap_or_else(|| block_name(m)),
     }
@@ -661,7 +677,6 @@ fn cut_gem_name(m: MaterialId) -> &'static str {
         material::SAPPHIRE => ["cut sapphire", "fine cut sapphire", "flawless sapphire"],
         material::RUBY => ["cut ruby", "fine cut ruby", "flawless ruby"],
         _ => ["cut diamond", "fine cut diamond", "flawless diamond"],
-        material::DEMON_ASH => "demon ash",
     };
     names[usize::from(cut)]
 }
@@ -865,6 +880,17 @@ pub fn lay_graves(map: &Map, decor: &mut [Decor], graves: impl Iterator<Item = P
     for p in graves.filter(|p| p.z == z) {
         let d = &mut decor[(p.y * sx + p.x) as usize];
         d.part = Some(Part::grave(d.piece == Some(Furniture::Coffin)));
+    }
+}
+
+/// Shows the burial pits on level `z`, each tile with how many lie in it.
+pub fn lay_pits(map: &Map, decor: &mut [Decor], pits: impl Iterator<Item = (Pos, usize)>, z: i32) {
+    let sx = map.size().0;
+    for (p, held) in pits.filter(|(p, _)| p.z == z) {
+        let d = &mut decor[(p.y * sx + p.x) as usize];
+        if d.part.is_none() && d.piece.is_none() {
+            d.part = Some(Part::pit(held));
+        }
     }
 }
 
