@@ -156,7 +156,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Hospital supplies (thread, cloth, splints, crutches, plaster, soap) | Improve | M3 | A supply panel with minimum targets kept by standing orders |
 | Rescuing the wounded to a hospital or the nearest free bed | Match (built) | M3 | Hospital beds are for patients only |
 | Infections, syndromes, poisons, diseases | Match | M3 | Cleaning wounds needs clean water and soap. Delay raises the risk |
-| Contaminants, blood, vomit, miasma, cleaning | Match | M3 | Sparse layers (see 01) |
+| Contaminants, blood, vomit, miasma, cleaning | Match | M3 | Sparse layers (see 01). Built: blood on the floor, with trails, drying, rain and a Clean order (see 03) |
 | Disabilities and crutches | Match | M3 | DF has crutches but no prosthetic limbs. Prosthetics are a Ring Legends addition (see below and 03) |
 
 ## Society
