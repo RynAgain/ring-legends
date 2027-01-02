@@ -198,13 +198,13 @@ mod tests {
         let old = World::load_bytes(&w.save_bytes_as(104)).expect("an old save loads");
         assert_eq!(old.people.feuds, Default::default());
         assert_eq!(old.war_words(f), None);
-        // 106 kept the strangers' bodies and no wrongs.
-        let mut before = w.save_bytes_as(106);
+        // 108 kept the lying snow and no wrongs.
+        let mut before = w.save_bytes_as(108);
         assert!(before.len() < w.save_bytes().len());
-        let old = World::load_bytes(&before).expect("a 106 save loads");
+        let old = World::load_bytes(&before).expect("a 108 save loads");
         assert_eq!(old.people.feuds, Default::default());
-        before[4..8].copy_from_slice(&107u32.to_le_bytes());
-        assert!(World::load_bytes(&before).is_err(), "107 keeps them");
+        before[4..8].copy_from_slice(&109u32.to_le_bytes());
+        assert!(World::load_bytes(&before).is_err(), "109 keeps them");
 
         let mut atlas = crate::Atlas::generate(5, crate::ATLAS_SIZES[0]);
         atlas.people.feuds.note(1, Some(2), Grievance::Star, 7);

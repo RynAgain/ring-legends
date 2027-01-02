@@ -110,8 +110,8 @@ const YEAR: [When; 6] = [
 pub(crate) const DEEP_WINTER: When = YEAR[5];
 
 /// The same colony at noon of another day, with nothing else changed: a
-/// save opens with its tick, in bytes of seven bits, and ends with its snow
-/// and a mark.
+/// save opens with its tick, in bytes of seven bits, and ends with its snow,
+/// the wrongs between realms and a mark.
 pub(crate) fn later(sim: &Sim, (_, day, depth): When) -> Sim {
     let mut bytes = sim.world.save_bytes();
     // After four letters and the version.
@@ -129,10 +129,14 @@ pub(crate) fn later(sim: &Sim, (_, day, depth): When) -> Sim {
     let end = from + long(&bytes[from..]);
     bytes.splice(from..end, seven(day * sim::DAY_TICKS + sim::DAY_TICKS / 2));
     let mark = bytes.pop().expect("the debug mark");
+    let wrongs = postcard::to_allocvec(&sim.world.people().feuds).expect("wrongs");
+    let behind = bytes.split_off(bytes.len() - wrongs.len());
     assert_eq!(bytes[bytes.len() - 2..], [0, 0], "no snow yet");
     bytes.truncate(bytes.len() - 2);
     bytes.extend(seven(u64::from(depth)));
-    bytes.extend([0, mark]);
+    bytes.push(0);
+    bytes.extend(behind);
+    bytes.push(mark);
     let sim = Sim::running(sim::World::load_bytes(&bytes).expect("as saved"));
     assert_eq!(sim.world.snow_depth(), depth);
     sim

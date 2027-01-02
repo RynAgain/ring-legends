@@ -64,7 +64,7 @@ pub struct Wrong {
     pub avenged: bool,
 }
 
-/// Saved behind the rings, with worlds that have them.
+/// Saved last, behind the world or the atlas that has them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Feuds {
     pub wrongs: Vec<Wrong>,
