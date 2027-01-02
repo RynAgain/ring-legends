@@ -5,7 +5,7 @@
 
 use super::{
     ANTLER, BUCKLE, Colours, Facing, IVORY, OUTLINE, PINK, Rgb, Stance, armour_colours, colours,
-    dim, figure, mix, worn,
+    dim, figure, fur, mix, worn,
 };
 use crate::render::{CitizenLook, Hurt, Outfit};
 use sim::{Beard, BodyPart, Eyes, Face, FaceMark, Folk, HairStyle, LifeStage, Nose, Sex};
@@ -275,7 +275,12 @@ pub(crate) fn portrait(look: CitizenLook) -> Vec<Rgb> {
         look,
         c: colours(look),
         h,
-        broad: 20.5 + folk + sex + 2.6 * f32::from(l.strength) + 2.2 * f32::from(l.girth),
+        broad: 20.5
+            + folk
+            + sex
+            + 2.6 * f32::from(l.strength)
+            + 2.2 * f32::from(l.girth)
+            + if look.winter { 2.0 } else { 0.0 },
         neck: h.chin() + 3.5 - 1.5 * f32::from(l.strength.max(0)),
     };
     who.draw(&mut f);
@@ -687,6 +692,9 @@ impl Sitter {
             }
         }
         f.paint(|x, y| vee(x, y, 2.6).then_some(collar));
+        if self.look.winter {
+            self.fur_collar(f, open);
+        }
         f.paint(|x, y| {
             vee(x, y, 0.4).then_some(if y < self.h.chin() + 2.5 {
                 dim(c.skin_dark, 0.86)
@@ -695,6 +703,30 @@ impl Sitter {
             })
         });
         self.trunk_wounds(f, arm);
+    }
+
+    /// A thick collar lying on the shoulders, and fur down the front.
+    fn fur_collar(&self, f: &mut Canvas, open: f32) {
+        let fur = fur(&self.c);
+        let tuft = |x: f32, y: f32| {
+            let (i, j) = (x.floor() as i32, y.floor() as i32);
+            match (i * 5 + j * 3 + i * j % 3).rem_euclid(7) {
+                0 | 1 => dim(fur, 0.8),
+                2 => mix(fur, [255; 3], 0.4),
+                _ => fur,
+            }
+        };
+        let neck = self.neck;
+        f.paint(|x, y| {
+            ((x - MID).abs() < 2.2 && y > neck + 8.0 && self.trunk(x, y)).then(|| tuft(x, y))
+        });
+        f.piece(|x, y| {
+            let out = (x - MID).abs();
+            let sag = neck + 2.5 + out * 0.1;
+            let round = ((out - open).max(0.0) / 7.5).powi(2);
+            let deep = 5.5 * (1.0 - round).max(0.0).sqrt();
+            ((y - sag).abs() < deep && out < open + 7.5).then(|| tuft(x, y))
+        });
     }
 
     fn trunk_wounds(&self, f: &mut Canvas, arm: f32) {

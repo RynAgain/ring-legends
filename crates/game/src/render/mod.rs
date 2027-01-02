@@ -148,6 +148,8 @@ pub struct CitizenLook {
     pub facing: Facing,
     pub looks: sim::Looks,
     pub kit: Kit,
+    /// In winter clothes: a long thick coat with a fur collar.
+    pub winter: bool,
     /// Coins or gems heaped on the crate they carry.
     pub heap: Option<MaterialId>,
     /// By [`sim::BodyPart`].
@@ -207,6 +209,7 @@ impl CitizenLook {
             facing: Facing::Front,
             looks: sim::Looks::default(),
             kit: Kit::default(),
+            winter: false,
             heap: None,
             hurts: [Hurt::None; 4],
             bones: None,
@@ -254,6 +257,7 @@ impl CitizenLook {
                 ..plain
             };
             (self.kit, self.hurts) = (Kit::default(), [Hurt::None; 4]);
+            self.winter = false;
         }
         self
     }

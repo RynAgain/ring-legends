@@ -394,10 +394,13 @@ fn clothes(rng: &mut Rng, who: &Who, look: &CitizenLook) -> String {
     // Mail covers the cloth under it.
     let cloth = (k.mail.is_none()).then(|| {
         let dye = l.cloth.word();
-        let what = match l.dress {
-            sim::Dress::Tunic => a_or_an(&format!("{dye} tunic")),
-            sim::Dress::Apron => format!("an apron over {dye}"),
-            sim::Dress::Coat => a_or_an(&format!("long {dye} coat")),
+        let coat = format!("a thick, fur-lined {dye} coat");
+        let what = match (l.dress, look.winter) {
+            (sim::Dress::Apron, true) => format!("an apron over {coat}"),
+            (_, true) => coat,
+            (sim::Dress::Tunic, _) => a_or_an(&format!("{dye} tunic")),
+            (sim::Dress::Apron, _) => format!("an apron over {dye}"),
+            (sim::Dress::Coat, _) => a_or_an(&format!("long {dye} coat")),
         };
         if l.trim == l.cloth {
             what
@@ -1129,6 +1132,7 @@ mod tests {
         let mut elf = CitizenLook::colony(LifeStage::Adult, Sex::Male, Outfit::Tunic);
         elf.folk = Folk::Elf;
         let mut changes: Vec<(&str, Change)> = vec![
+            ("a thick, fur-lined ", Box::new(|l| l.winter = true)),
             ("one ear is gone", Box::new(|l| l.looks.ears_lost = 1)),
             ("both ears are gone", Box::new(|l| l.looks.ears_lost = 2)),
             (

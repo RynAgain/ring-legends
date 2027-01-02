@@ -181,6 +181,39 @@ fn wounds_bandages_and_armour_show() {
     }
 }
 
+/// On every folk, grown and young, over cloth and under plate.
+#[test]
+fn winter_clothes_show_from_every_side() {
+    let stages = [LifeStage::Child, LifeStage::Adult, LifeStage::Elder];
+    for folk in Folk::ALL {
+        for (stage, outfit) in stages.into_iter().flat_map(|s| Outfit::ALL.map(|o| (s, o))) {
+            let usual = CitizenLook {
+                folk,
+                ..CitizenLook::colony(stage, Sex::Female, outfit)
+            };
+            let thick = CitizenLook {
+                winter: true,
+                ..usual
+            };
+            for facing in Facing::ALL {
+                let (a, b) = (drawn(usual, facing), drawn(thick, facing));
+                let apart = a.chunks(4).zip(b.chunks(4)).filter(|(a, b)| a != b);
+                let apart = apart.count();
+                assert!(
+                    apart > 20,
+                    "{folk:?} {stage:?} {outfit:?} {facing:?}: {apart}"
+                );
+            }
+        }
+    }
+    let baby = CitizenLook::colony(LifeStage::Baby, Sex::Female, Outfit::Tunic);
+    let wrapped = CitizenLook {
+        winter: true,
+        ..baby
+    };
+    assert_eq!(baby.seen(), wrapped.seen());
+}
+
 /// Folk are told by outline whatever the build: the same build on two
 /// folk, and a build of one against the plain figure of another.
 #[test]
@@ -234,6 +267,7 @@ fn what_is_dropped_from_a_look_does_not_show() {
                 )
             };
             look.hurts[id as usize % 4] = Hurt::Cut;
+            look.winter = id % 2 == 0;
             if id % 3 == 0 {
                 look.kit.helm = Some(material::IRON_BAR);
             }

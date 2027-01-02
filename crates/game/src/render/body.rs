@@ -28,6 +28,13 @@ const TROUSERS_LIGHT: Rgb = [92, 88, 100];
 const IVORY: Rgb = [250, 236, 190];
 const ANTLER: Rgb = [214, 179, 132];
 const PINK: Rgb = [182, 128, 127];
+/// Sheep's wool, wolf, fox and bear.
+const FURS: [Rgb; 4] = [
+    [238, 226, 200],
+    [158, 152, 150],
+    [190, 120, 72],
+    [122, 86, 58],
+];
 const METAL: Rgb = [178, 186, 198];
 const METAL_DARK: Rgb = [108, 116, 130];
 const WOOD: Rgb = [156, 108, 62];
@@ -359,6 +366,7 @@ impl Build {
             (1, 10..) => 3,
             (g, _) => 2 * i32::from(g),
         };
+        b.tw += 2 * i32::from(look.winter);
         b.aw = (b.aw + i32::from(l.strength)).max(1);
         // No wider than the picture, with an outline and a strong shoulder.
         b.tw = b.tw.min(S - 4 - 2 * b.aw);
@@ -564,6 +572,22 @@ struct Person {
     c: Colours,
 }
 
+/// The fur on someone's winter clothes: by their own trim, and one that
+/// stands out from both the coat and the skin.
+fn fur(c: &Colours) -> Rgb {
+    let [r, g, b] = c.trim.map(usize::from);
+    let first = (r + 3 * g + 7 * b) / 16;
+    let apart = |a: Rgb, b: Rgb| (0..3).map(|i| u32::from(a[i].abs_diff(b[i]))).sum::<u32>();
+    let clear = |f: &Rgb| apart(*f, c.tunic) > 110 && apart(*f, c.skin) > 70;
+    let mut furs = (0..FURS.len()).map(|i| FURS[(first + i) % FURS.len()]);
+    furs.find(clear).unwrap_or(FURS[0])
+}
+
+/// Rows a fur collar hangs below its first, by the length of the trunk.
+fn collar_rows(top: i32, waist: i32) -> i32 {
+    if waist - top > 6 { 2 } else { 1 }
+}
+
 impl Person {
     fn female(&self) -> bool {
         self.look.sex == Sex::Female
@@ -597,6 +621,43 @@ impl Person {
         self.female()
             && self.look.kit.greaves.is_none()
             && matches!(self.outfit_worn(), Outfit::Tunic | Outfit::Apron)
+            || self.look.winter
+    }
+
+    /// Its shadow and its light.
+    fn fur(&self) -> (Rgb, Rgb) {
+        let light = fur(&self.c);
+        (dim(light, 0.74), light)
+    }
+
+    /// The last row of a skirt or a coat below `waist`.
+    fn hem(&self, waist: i32) -> i32 {
+        (waist + 3 + i32::from(self.look.winter)).min(SOLE - 1)
+    }
+
+    /// Fur over the columns and rows given, tufted.
+    fn furred(&self, p: &mut Part, (x0, x1): (i32, i32), (y0, y1): (i32, i32)) {
+        let (dark, light) = self.fur();
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                p.put(x, y, if (x + 2 * y) % 3 == 0 { dark } else { light });
+            }
+        }
+    }
+
+    /// The skirt of a dress or of a winter coat, between the columns given.
+    fn skirt(&self, f: &mut Frame, (x0, x1): (i32, i32), waist: i32) {
+        let mut skirt = Part::default();
+        if self.look.winter {
+            let hem = self.hem(waist);
+            skirt.rect(x0 - 1, x1 + 1, waist + 1, hem, self.c.tunic);
+            self.furred(&mut skirt, (x0 - 1, x1 + 1), (hem - 1, hem));
+        } else {
+            let hem = (waist + 3).min(SOLE - 2);
+            skirt.rect(x0, x1, waist + 1, hem, self.c.tunic);
+            skirt.rect(x0 - 1, x1 + 1, hem, hem, self.c.tunic_dark);
+        }
+        skirt.stamp(f, OUTLINE);
     }
 
     fn skull_front(&self, bob: i32) -> Skull {
@@ -729,11 +790,7 @@ impl Person {
             _ => 1,
         };
         if self.skirted() {
-            let hem = (waist + 3).min(SOLE - 2);
-            let mut skirt = Part::default();
-            skirt.rect(x0, x1, waist + 1, hem, c.tunic);
-            skirt.rect(x0 - 1, x1 + 1, hem, hem, c.tunic_dark);
-            skirt.stamp(f, OUTLINE);
+            self.skirt(f, (x0, x1), waist);
         }
         t.round(x0, x1, top, waist + 1, (cut, 0), c.tunic);
         t.stamp(f, OUTLINE);
@@ -761,6 +818,17 @@ impl Person {
         d.paint(f);
         if self.adult() {
             self.outfit(f, bob, back);
+        }
+        if self.look.winter {
+            let mut fur = Part::default();
+            let low = top + collar_rows(top, waist);
+            self.furred(&mut fur, (x0, x1), (top, low));
+            if !back {
+                self.furred(&mut fur, (mid - 3, mid + 2), (low + 1, low + 1));
+                let hem = self.hem(waist);
+                self.furred(&mut fur, (mid - 1, mid), (waist + 1, hem));
+            }
+            fur.paint(f);
         }
         if !back {
             self.torso_wound(f, (x0, x1), top, waist);
@@ -801,9 +869,11 @@ impl Person {
             Outfit::Coat => {
                 let (light, seam) = (mix(c.trim, [255; 3], 0.2), c.tunic_dark);
                 let mut skirt = Part::default();
-                let hem = (waist + 3).min(SOLE - 1);
-                skirt.rect(x0, x1, waist + 1, hem, c.tunic);
-                skirt.stamp(f, OUTLINE);
+                let hem = self.hem(waist);
+                if !self.look.winter {
+                    skirt.rect(x0, x1, waist + 1, hem, c.tunic);
+                    skirt.stamp(f, OUTLINE);
+                }
                 if back {
                     for y in top + 1..=hem {
                         d.put(mid, y, seam);
@@ -819,7 +889,9 @@ impl Person {
                         d.put(mid, y, [227, 190, 125]);
                     }
                 }
-                d.rect(x0, x1, hem, hem, light);
+                if !self.look.winter {
+                    d.rect(x0, x1, hem, hem, light);
+                }
             }
             Outfit::Leather | Outfit::Mail | Outfit::Plate => {
                 let (dark, mid_c, light) = self.armour();
@@ -886,6 +958,9 @@ impl Person {
         }
         a.rect(ax0, ax1, hand - 1, hand, c.skin);
         a.rect(ax0, ax1, hand, hand, c.skin_dark);
+        if self.look.winter {
+            self.furred(&mut a, (ax0, ax1), (hand - 2, hand - 2));
+        }
         if self.look.outfit == Outfit::Plate && self.adult() {
             let (dark, mid, light) = armour_colours(Outfit::Plate);
             a.rect(ax0, ax1, top + 2, hand - 2, mid);
@@ -1507,11 +1582,7 @@ impl Person {
             l.stamp(f, OUTLINE);
         }
         if self.skirted() && !s.sit {
-            let hem = (waist + 3).min(SOLE - 2);
-            let mut skirt = Part::default();
-            skirt.rect(x0, x1, waist + 1, hem, c.tunic);
-            skirt.rect(x0 - 1, x1 + 1, hem, hem, c.tunic_dark);
-            skirt.stamp(f, OUTLINE);
+            self.skirt(f, (x0, x1), waist);
         }
         let mut t = Part::default();
         let chest = i32::from(matches!(self.look.folk, Folk::Orc | Folk::Dwarf));
@@ -1534,6 +1605,13 @@ impl Person {
         d.paint(f);
         if self.adult() {
             self.outfit_side(f, x0, x1 + chest, top, waist);
+        }
+        if self.look.winter {
+            let mut fur = Part::default();
+            let low = top + collar_rows(top, waist);
+            self.furred(&mut fur, (x0, x1 + chest), (top, low));
+            self.furred(&mut fur, (x1 - 1, x1 + chest), (low + 1, low + 1));
+            fur.paint(f);
         }
         self.torso_wound(f, (x0, x1 + chest), top, waist);
         self.amulet(f, Facing::Side, (x1 + chest - 1, top));
@@ -1577,6 +1655,13 @@ impl Person {
             let thick = b.aw.clamp(1, 5);
             a.line(shoulder, hand, thick, c.tunic);
             a.rect(hand.0, hand.0 + thick - 1, hand.1, hand.1 + 1, c.skin);
+            if self.look.winter {
+                self.furred(
+                    &mut a,
+                    (hand.0, hand.0 + thick - 1),
+                    (hand.1 - 1, hand.1 - 1),
+                );
+            }
             let y = (shoulder.1 + hand.1) / 2 - 1;
             let x = (shoulder.0 + hand.0) / 2;
             self.limb_wound(&mut a, BodyPart::Arm, (x, x + thick - 1), y);
@@ -1611,10 +1696,12 @@ impl Person {
             }
             Outfit::Coat => {
                 let mut skirt = Part::default();
-                let hem = (waist + 3).min(SOLE - 1);
-                skirt.rect(x0 - 1, x1, waist + 1, hem, c.tunic);
-                skirt.stamp(f, OUTLINE);
-                d.rect(x0 - 1, x1, hem, hem, edge);
+                let hem = self.hem(waist);
+                if !self.look.winter {
+                    skirt.rect(x0 - 1, x1, waist + 1, hem, c.tunic);
+                    skirt.stamp(f, OUTLINE);
+                    d.rect(x0 - 1, x1, hem, hem, edge);
+                }
                 for y in top..=hem {
                     d.put(if y > waist { x1 } else { front(y) }, y, edge);
                 }

@@ -286,6 +286,7 @@ pub(crate) fn citizen_look(
             jewels: jewels(world, id),
             ..kit(citizen.arms.worn.iter().map(|w| (w.kind, w.material)))
         },
+        winter: citizen.sets.winter_on && citizen.clothes > 0,
         heap: citizen
             .haul
             .filter(|h| h.carrying)
@@ -3218,6 +3219,22 @@ mod body_tests {
         assert_eq!(dead.looks, alive.looks);
         assert_eq!((dead.folk, dead.sex), (alive.folk, alive.sex));
         assert_eq!(dead.outfit, alive.outfit);
+    }
+
+    #[test]
+    fn a_coat_shows_while_the_winter_set_is_on_and_has_days_left() {
+        let sim = hall();
+        let world = &sim.world;
+        let (id, c) = world.citizens().iter().last().expect("someone lives");
+        let mut c = c.clone();
+        let winter = |c: &sim::Citizen| citizen_look_now(world, id, c).winter;
+        c.clothes = 9;
+        c.sets.winter_on = false;
+        assert!(!winter(&c));
+        c.sets.winter_on = true;
+        assert!(winter(&c));
+        c.clothes = 0;
+        assert!(!winter(&c), "worn through");
     }
 
     #[test]
