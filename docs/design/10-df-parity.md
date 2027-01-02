@@ -142,7 +142,7 @@ Milestones refer to [08-roadmap.md](08-roadmap.md).
 | Migrants and petitions | Improve | M4 + M5 | Migrants are real figures with pasts |
 | Visitors (performers, scholars, mercenaries, monster hunters) | Match | M5 | |
 | Strange moods and artifacts | Replace | M9 | Inspiration with material-tier rules (see 05) |
-| Ghosts, burial, coffins, memorial slabs | Match (burial, coffins and burial pits for strangers built) | M3 | |
+| Ghosts, burial, coffins, memorial slabs | Match (burial, coffins, mourning and burial pits for strangers built) | M3 | |
 | Clothing and nudity thoughts | Match | M3 | |
 | Cave adaptation, sunlight and outdoors thoughts | Match | M3 | |
 | Children, play and childhood memories | Match | M3 | |
