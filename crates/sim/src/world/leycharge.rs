@@ -192,7 +192,7 @@ impl World {
             .iter()
             .filter(|(_, i)| {
                 i.magic.is_some()
-                    && gems.contains(&i.material)
+                    && (gems.contains(&i.material) || m::ash_kind(i.material).is_some())
                     && magic::material_tier(i.material) >= 3
             })
             .count() as u16

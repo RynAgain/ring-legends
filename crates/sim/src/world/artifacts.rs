@@ -52,7 +52,7 @@ const RUIN_SALT: u64 = 0x7c0d_93e2_a864_1b5f;
 const MAKE_SALT: u64 = 0x4e1f_08b7_d3a9_c562;
 
 /// Whether a strange mood can make its work of goods of `m`: any stone,
-/// metal, gem, wood, cloth or hide, never food, seed or ore.
+/// metal, gem, demon ash, wood, cloth or hide, never food, seed or ore.
 fn mood_takes(m: MaterialId) -> bool {
     use material::Kind;
     match material::kind(m) {
@@ -69,6 +69,7 @@ fn mood_takes(m: MaterialId) -> bool {
                         | material::HIDE
                         | material::BONE
                         | material::BEAST_BONE
+                        | material::DEMON_ASH
                         | material::WOOL
                 )
         }

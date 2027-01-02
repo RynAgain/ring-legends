@@ -258,6 +258,24 @@ pub mod material {
         Some((*gem, n % CUTS))
     }
 
+    /// What a dead demon falls apart into, and the class of every ash. It
+    /// is set like a cut gem and found nowhere else.
+    pub const DEMON_ASH: MaterialId = 167;
+    /// How many kinds of ash there are, one for each thing a demon is made
+    /// of. Their ids follow the plain one.
+    pub const ASHES: u16 = 10;
+
+    /// The `n`th kind of ash, from 0 up to [`ASHES`].
+    pub const fn ash_of(n: u16) -> MaterialId {
+        assert!(n < ASHES);
+        DEMON_ASH + 1 + n
+    }
+
+    /// Which kind of demon ash `m` is.
+    pub fn ash_kind(m: MaterialId) -> Option<u16> {
+        m.checked_sub(DEMON_ASH + 1).filter(|&n| n < ASHES)
+    }
+
     pub fn is_rough_gem(m: MaterialId) -> bool {
         GEMS.contains(&m)
     }
@@ -394,6 +412,8 @@ pub mod material {
             BLOCK
         } else if cut_gem(m).is_some() {
             CUT_GEM
+        } else if ash_kind(m).is_some() {
+            DEMON_ASH
         } else if is_coins(m) {
             COPPER_COINS + (m - COPPER_COINS) % COIN_METALS.len() as u16
         } else {
@@ -413,8 +433,9 @@ pub mod material {
             || (want == class(have)
                 && matches!(
                     want,
-                    STONE | ORE | BLOCK | METAL | WOOD | PLANKS | BEAST_BONE | CUT_GEM
+                    STONE | ORE | BLOCK | METAL | WOOD | PLANKS | BEAST_BONE | CUT_GEM | DEMON_ASH
                 ))
+            || (want == CUT_GEM && ash_kind(have).is_some())
             || (want == GEM && is_rough_gem(have))
             || (want == BASE_FOOD && is_base_food(have))
     }
@@ -723,6 +744,24 @@ mod tests {
         }
         for other in 0..material::COPPER_COINS {
             assert!(!material::is_coins(other) && material::coin_metal(other).is_none());
+        }
+    }
+
+    #[test]
+    fn demon_ash_is_set_like_a_cut_gem_and_is_nothing_else() {
+        use material::*;
+        for n in 0..ASHES {
+            let m = ash_of(n);
+            assert_eq!(ash_kind(m), Some(n));
+            assert_eq!((class(m), kind(m)), (DEMON_ASH, Kind::Goods));
+            assert!(matches(CUT_GEM, m) && matches(DEMON_ASH, m));
+            assert!(!matches(GEM, m) && !matches(m, DEMON_ASH) && !matches(DEMON_ASH, CUT_GEM));
+            assert!(cut_gem(m).is_none() && wood_kind(m).is_none() && !is_bar(m));
+            assert!(block_stone(m).is_none() && !is_coins(m) && !is_base_food(m));
+            assert!(m < 200, "{m}");
+        }
+        for other in (0..=DEMON_ASH).chain([ash_of(ASHES - 1) + 1]) {
+            assert_eq!(ash_kind(other), None, "{other}");
         }
     }
 

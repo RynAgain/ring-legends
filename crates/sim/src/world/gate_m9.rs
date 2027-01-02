@@ -563,7 +563,13 @@ fn wardings_cure_corruption_only_on_days_one_was_cast() {
 }
 
 #[test]
-fn a_focus_gem_adds_ten_charge_to_the_pool() {
+fn a_focus_of_gem_or_ash_adds_ten_charge_to_the_pool() {
+    for material in [crate::material::SAPPHIRE, crate::material::ash_of(6)] {
+        a_focus_adds_ten(material);
+    }
+}
+
+fn a_focus_adds_ten(material: crate::MaterialId) {
     let mut w = hall_for(true);
     w.world_map.ley = 4;
     w.run_ley();
@@ -572,7 +578,7 @@ fn a_focus_gem_adds_ten_charge_to_the_pool() {
     w.submit(Command::AddItem {
         at: at0,
         kind: ItemKind::MagicRing,
-        material: crate::material::SAPPHIRE,
+        material,
     });
     w.apply_pending();
     let id = w.items.iter().next().map(|(id, _)| id).unwrap();
@@ -925,6 +931,7 @@ mod magic_items {
             (m::SAPPHIRE, 3),
             (m::RUBY, 3),
             (m::DIAMOND, 3),
+            (m::ash_of(0), 3),
             (m::SYLUVEL, 4),
             (m::STONE, 0),
             (m::FOOD, 0),

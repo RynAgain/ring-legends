@@ -4,7 +4,7 @@
 //! one beast is always the same and two of one kind differ.
 
 use super::monster::MonsterAttack;
-use crate::{BeastKind, Rng};
+use crate::{BeastKind, MaterialId, Rng, material};
 
 const FORM_SALT: u64 = 0x5bd1_e995_a7c3_19d7;
 
@@ -53,7 +53,8 @@ pub struct StuffDef {
     pub weakness: &'static str,
 }
 
-const MYTHICAL: [Stuff; 10] = [
+/// Saves keep a demon's ash by its place in this list: new ones go last.
+const MYTHICAL: [Stuff; material::ASHES as usize] = [
     Stuff::Iron,
     Stuff::Gold,
     Stuff::Obsidian,
@@ -105,6 +106,12 @@ const fn def(
 }
 
 impl Stuff {
+    /// The ash a demon made of it falls apart into, none for flesh.
+    pub fn ash(self) -> Option<MaterialId> {
+        let kind = MYTHICAL.iter().position(|&s| s == self)?;
+        Some(material::ash_of(kind as u16))
+    }
+
     pub fn is_mythical(self) -> bool {
         self.def().mythical
     }

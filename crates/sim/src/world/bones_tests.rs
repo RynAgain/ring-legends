@@ -142,9 +142,37 @@ fn only_flesh_leaves_bones() {
         [(material::BEAST_BONE, BEAST_BONES_LEFT)]
     );
     assert_eq!(of_a_forgotten(true), []);
-    for breed in [MonsterBreed::Demon, MonsterBreed::CaveSpider] {
-        let left = slain(|w| w.monsters.list[0].breed = breed);
-        assert_eq!(left, [], "{breed:?}");
+    let left = slain(|w| w.monsters.list[0].breed = MonsterBreed::CaveSpider);
+    assert_eq!(left, []);
+}
+
+#[test]
+fn a_demon_falls_apart_into_the_ash_of_what_it_was_made_of() {
+    let mut kinds = Vec::new();
+    for n in 0..60 {
+        let mut ash = None;
+        let left = slain(|w| {
+            let m = &mut w.monsters.list[0];
+            (m.breed, m.name) = (MonsterBreed::Demon, format!("Test {n}"));
+            ash = w.monster_stuff(&w.monsters.list[0]).ash();
+        });
+        let ash = ash.expect("no demon is flesh");
+        assert_eq!(left, [(ash, ASH_LEFT)]);
+        if !kinds.contains(&ash) {
+            kinds.push(ash);
+        }
+    }
+    assert_eq!(kinds.len(), usize::from(material::ASHES), "{kinds:?}");
+    // One that history tells of is a demon too.
+    let left = slain(|w| w.people.lore.beasts[0].kind = BeastKind::Demon);
+    assert!(matches!(left[..], [(m, ASH_LEFT)] if material::ash_kind(m).is_some()));
+}
+
+#[test]
+fn ash_is_worth_more_than_the_best_cut_diamond() {
+    let best = unit_value(material::cut_of(material::DIAMOND, material::CUTS - 1));
+    for n in 0..material::ASHES {
+        assert!(unit_value(material::ash_of(n)) > best);
     }
 }
 

@@ -319,7 +319,15 @@ fn recipe_to_set(kind: ItemKind) -> u8 {
 
 #[test]
 fn a_gem_is_set_in_each_kind_of_thing_and_adds_its_worth() {
-    let gem = m::cut_of(m::RUBY, 1);
+    sets_in_everything(m::cut_of(m::RUBY, 1));
+}
+
+#[test]
+fn demon_ash_is_set_wherever_a_cut_gem_goes() {
+    sets_in_everything(m::ash_of(6));
+}
+
+fn sets_in_everything(gem: MaterialId) {
     let recipes = WorkshopKind::Jeweler.recipes();
     let kinds = recipes.iter().filter_map(|r| match r.product {
         crate::Product::Set(kind) => Some(kind),
@@ -386,6 +394,30 @@ fn a_gem_goes_only_in_a_thing_without_one_and_never_in_magic_or_an_artifact() {
         w.step();
     }
     assert!(w.gem_in(other).is_some());
+}
+
+#[test]
+fn a_line_can_name_an_ash_and_the_bench_can_leave_it_alone() {
+    let set_in = |named: MaterialId, off: bool| {
+        let mut w = testkit::hall();
+        let bench = jeweler(&mut w);
+        testkit::citizen(&mut w, 9, 5);
+        let ring = lay(&mut w, ItemKind::PlainRing, m::GOLD, at(5, 4));
+        // The ash lies nearest.
+        w.drop_goods(at(8, 5), m::ash_of(7), 1);
+        w.drop_goods(at(3, 3), m::cut_of(m::RUBY, 0), 1);
+        w.drop_goods(at(3, 5), m::ash_of(2), 1);
+        if off {
+            w.workshops.get_mut(&bench).unwrap().refused = (0..m::ASHES).map(m::ash_of).collect();
+        }
+        w.queue_add_of(bench, recipe_to_set(ItemKind::PlainRing), 1, named);
+        for _ in 0..2000 {
+            w.step();
+        }
+        w.gem_in(ring)
+    };
+    assert_eq!(set_in(m::ash_of(2), false), Some(m::ash_of(2)));
+    assert_eq!(set_in(0, true), Some(m::cut_of(m::RUBY, 0)));
 }
 
 #[test]

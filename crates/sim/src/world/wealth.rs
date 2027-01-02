@@ -46,6 +46,7 @@ pub fn unit_value(material: MaterialId) -> u64 {
         return unit_value(rough) * CUT_PERCENT[usize::from(cut)] / 100;
     }
     match material {
+        _ if m::class(material) == m::DEMON_ASH => 300,
         m::FOOD | m::DRINK | m::MEAT | m::CARCASS | m::SUNROOT | m::DIMCAP | m::BERRIES => 1,
         m::APPLES | m::PEARS | m::HAY | m::MILK | m::EGGS => 1,
         m::BONE => 1,
@@ -121,13 +122,11 @@ impl World {
             let source = if self.in_vault(at) {
                 WealthSource::Vault
             } else {
-                // Coins of every stamp on one line, and every cut gem.
-                let one_line = m::is_coins(p.material) || m::cut_gem(p.material).is_some();
-                WealthSource::Goods(if one_line {
-                    m::class(p.material)
-                } else {
-                    p.material
-                })
+                // Coins of every stamp on one line, every cut gem, every ash.
+                let class = m::class(p.material);
+                let one_line =
+                    m::is_coins(p.material) || [m::CUT_GEM, m::DEMON_ASH].contains(&class);
+                WealthSource::Goods(if one_line { class } else { p.material })
             };
             *sums.entry(source).or_default() += worth;
         }

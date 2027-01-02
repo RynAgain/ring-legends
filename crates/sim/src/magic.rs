@@ -18,6 +18,7 @@ pub fn material_tier(material: MaterialId) -> u8 {
         m::IRON_BAR | m::BRONZE_BAR | m::STEEL_BAR => 3,
         m::SILVER | m::AMETHYST | m::GARNET => 2,
         m::GOLD | m::METAL | m::SAPPHIRE | m::RUBY | m::DIAMOND => 3,
+        _ if m::class(material) == m::DEMON_ASH => 3,
         m::SYLUVEL => 4,
         _ => 0,
     }
