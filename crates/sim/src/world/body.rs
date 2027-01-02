@@ -184,6 +184,12 @@ impl Body {
         !self.hurt() && self.hands_free()
     }
 
+    /// How fast it bleeds: the severities of all that bleeds.
+    pub fn bleeds(&self) -> u8 {
+        let open = self.injuries.iter().filter(|i| i.bleeding);
+        open.map(|i| i.severity).fold(0, u8::saturating_add)
+    }
+
     pub fn is_bleeding(&self) -> bool {
         self.injuries.iter().any(|i| i.bleeding)
     }
@@ -450,8 +456,11 @@ impl World {
         let Some(c) = self.citizens.get_mut(cid) else {
             return false;
         };
-        c.body.hurt_part(part, wound, c.mind.soften(damage));
-        if c.body.lethal() {
+        let (at, damage) = (c.pos, c.mind.soften(damage));
+        c.body.hurt_part(part, wound, damage);
+        let dead = c.body.lethal();
+        self.splash(at, wound, damage);
+        if dead {
             self.kill(cid, cause);
             return true;
         }

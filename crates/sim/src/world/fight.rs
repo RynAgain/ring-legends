@@ -433,6 +433,7 @@ impl World {
         self.drop_belongings(&r);
         self.loot_artifacts(r.person, r.pos);
         self.lay_out_stranger(r.person, r.pos);
+        self.death_blood(r.pos, crate::Death::Slain);
         self.events.push(Event::RaiderSlain { at: r.pos });
     }
 

@@ -792,7 +792,7 @@ mod tests {
     fn pregnancy_and_compost_grow_with_the_season_and_gore_and_armies_do_not() {
         assert_eq!(crate::PREGNANCY_TICKS, 30_000);
         assert_eq!(crate::FERTILIZED_TICKS, 10_000);
-        assert_eq!((crate::GORE_FADE, crate::ARMY_STAY), (5_000, 5_000));
+        assert_eq!(crate::ARMY_STAY, 5_000);
         assert_eq!(crate::FORT_TIMEOUT, 4_998);
     }
 

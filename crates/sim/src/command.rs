@@ -854,7 +854,7 @@ pub enum Command {
         kind: crate::PlantKind,
         grown: bool,
     },
-    /// Orders the gore in the area cleaned, or takes the order back.
+    /// Orders the blood in the area cleaned, or takes the order back.
     MarkGore {
         area: Area,
         on: bool,

@@ -1339,6 +1339,7 @@ impl World {
             self.saw_strike(cid, self.monsters.list[i].id);
             if let Outcome::Hurt(part, wound, points) = result {
                 self.monsters.list[i].body.hurt_beast(part, wound, points);
+                self.monster_bleeds(self.monsters.list[i].id, wound, points);
             }
         }
     }
@@ -1444,6 +1445,7 @@ impl World {
         for m in fallen {
             self.log_combat(format!("{} is slain", m.name));
             self.events.push(Event::MonsterSlain { at: m.pos });
+            self.monster_pool(m.pos, self.monster_stuff(&m));
             self.leave_remains(&m);
             self.saw_monster_fall(&m);
             if let MonsterBreed::Megabeast(b) = m.breed {

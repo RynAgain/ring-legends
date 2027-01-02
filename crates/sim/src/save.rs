@@ -36,9 +36,11 @@ pub(crate) const MAGIC: &[u8; 4] = b"RLSV";
 /// 108: lying snow behind the bodies.
 /// 109: the wrongs between realms behind the snow, and new history records.
 /// 110: who mourns at which grave, behind the wrongs, and a last thought.
-/// 111: who has a winter set and which set is on, last of all before the
-/// debug mark; a last item kind and two last thoughts.
-pub const SAVE_VERSION: u32 = 111;
+/// 111: who has a winter set and which set is on, behind the mourners; a
+/// last item kind and two last thoughts.
+/// 113: blood on the ground, last of all before the debug mark, in place
+/// of the old marks where folk were crushed.
+pub const SAVE_VERSION: u32 = 113;
 /// The oldest save still read; its labor experience counts on the old
 /// curve.
 pub(crate) const OLD_CURVE_VERSION: u32 = 74;
@@ -99,6 +101,8 @@ const FEUDS_VERSION: u32 = 109;
 const MOURNING_VERSION: u32 = 110;
 /// The first version that saves winter clothes, behind the mourners.
 const SETS_VERSION: u32 = 111;
+/// The first version that saves blood, behind the clothes.
+const BLOOD_VERSION: u32 = 113;
 pub(crate) const HEADER: usize = MAGIC.len() + 4;
 const ATLAS_MAGIC: &[u8; 4] = b"RLWD";
 pub const ATLAS_VERSION: u32 = 27;
@@ -151,8 +155,9 @@ impl World {
         let out = postcard::to_extend(&self.snow, out).expect("snow always serializes");
         let out = postcard::to_extend(&self.people().feuds, out).expect("feuds always serialize");
         let out = postcard::to_extend(self.mourning(), out).expect("graves always serialize");
-        let mut out =
+        let out =
             postcard::to_extend(&self.sets_to_save(), out).expect("clothes always serialize");
+        let mut out = postcard::to_extend(&self.blood, out).expect("blood always serializes");
         out.push(u8::from(self.debug_used()));
         out
     }
@@ -163,6 +168,12 @@ impl World {
     pub(crate) fn save_bytes_as(&self, version: u32) -> Vec<u8> {
         let mut bytes = self.save_bytes();
         bytes[MAGIC.len()..HEADER].copy_from_slice(&version.to_le_bytes());
+        if version < BLOOD_VERSION {
+            let mark = bytes.pop().expect("the debug mark");
+            let blood = postcard::to_allocvec(&self.blood).expect("blood");
+            bytes.truncate(bytes.len() - blood.len());
+            bytes.push(mark);
+        }
         if version < SETS_VERSION {
             let mark = bytes.pop().expect("the debug mark");
             let list = postcard::to_allocvec(&self.sets_to_save()).expect("clothes");
@@ -449,6 +460,15 @@ impl World {
             world.take_saved_sets(sets);
             rest
         };
+        let rest = if version < BLOOD_VERSION {
+            world.blood_from_old_gore();
+            rest
+        } else {
+            let (blood, rest) =
+                postcard::take_from_bytes(rest).map_err(|e| LoadError::Corrupt(e.to_string()))?;
+            world.set_blood(blood);
+            rest
+        };
         if !rest.is_empty() {
             return Err(LoadError::Corrupt(format!("{} trailing bytes", rest.len())));
         }
@@ -539,6 +559,7 @@ mod tests {
             SNOW_VERSION,
             FEUDS_VERSION,
             MOURNING_VERSION,
+            SETS_VERSION,
         ] {
             let old = World::load_bytes(&w.save_bytes_as(version)).expect("an old save loads");
             assert_eq!(old.state_hash(), w.state_hash(), "version {version}");

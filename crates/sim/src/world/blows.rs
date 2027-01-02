@@ -402,7 +402,9 @@ impl World {
             return;
         };
         r.body.hurt_part(part, wound, points);
-        if r.body.lethal() {
+        let (at, dead) = (r.pos, r.body.lethal());
+        self.splash(at, wound, points);
+        if dead {
             self.slay_raider(id);
         }
     }

@@ -286,6 +286,7 @@ impl World {
         if let Some(g) = a.species.giant() {
             a.wounds += 1;
             if a.wounds < g.health {
+                self.giant_bleeds(id, 1);
                 return false;
             }
         }
@@ -318,6 +319,8 @@ impl World {
             if a.wounds >= health {
                 let (species, _) = self.kill_animal(id);
                 self.log_combat(format!("The {} falls in a trap", species.name()));
+            } else {
+                self.giant_bleeds(id, wounds);
             }
         }
     }
@@ -341,6 +344,7 @@ impl World {
             self.drop_goods(animal.pos, material::HIDE, animal.species.hide());
         }
         self.goods_version += 1;
+        self.carcass_blood(animal.pos, units);
         (animal.species, animal.pos)
     }
 

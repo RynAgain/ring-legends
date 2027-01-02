@@ -228,6 +228,7 @@ impl World {
         for m in self.monsters.list.iter_mut().filter(|m| m.pos == q) {
             m.body.hurt_beast(part, wound, points);
         }
+        self.monsters_bleed_at(q, wound, points);
         self.trap_giants(q, 1);
     }
 

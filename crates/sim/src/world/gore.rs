@@ -1,20 +1,17 @@
-//! Gore. A mark left where folk were crushed fades after 20 days. A
-//! Clean order on marked tiles sends citizens with the hauling labor to
-//! scrub them off, one citizen to a tile.
+//! Clean orders. One on tiles with blood (see [`super::blood`]) sends
+//! citizens with the hauling labor to scrub them, one citizen to a tile.
 
 use std::collections::BTreeSet;
 
 use super::{CitizenId, World};
-use crate::{Area, DAY_TICKS, Labors, Pos};
+use crate::{Area, Labors, Pos};
 
-/// Ticks a gore mark lasts if nobody cleans it.
-pub const GORE_FADE: u64 = 20 * DAY_TICKS;
 /// Ticks of work to scrub one tile clean.
 pub const CLEAN_TICKS: u32 = 20;
 /// Cleaners one assignment pass sends out.
 const CLEAN_TRIPS_PER_PASS: usize = 8;
 
-/// A citizen scrubbing a gore mark.
+/// A citizen scrubbing a tile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Clean {
     pub at: Pos,
@@ -22,10 +19,10 @@ pub struct Clean {
 }
 
 impl World {
-    /// Orders the gore in the area cleaned, or takes the order back.
+    /// Orders the blood in the area cleaned, or takes the order back.
     pub(super) fn mark_gore(&mut self, area: Area, on: bool) {
         let hit: Vec<Pos> = self
-            .gore
+            .blood()
             .keys()
             .copied()
             .filter(|&p| area.contains(p))
@@ -39,28 +36,13 @@ impl World {
         }
     }
 
-    /// The gore tiles ordered cleaned.
+    /// The tiles ordered cleaned.
     pub fn scrub_marks(&self) -> &BTreeSet<Pos> {
         &self.scrub
     }
 
-    /// Washes away the marks that have lasted a season. Runs daily.
-    pub(super) fn fade_gore(&mut self) {
-        let tick = self.tick;
-        let gone: Vec<Pos> = self
-            .gore
-            .iter()
-            .filter(|&(_, &t)| tick.saturating_sub(t) >= GORE_FADE)
-            .map(|(&p, _)| p)
-            .collect();
-        for p in gone {
-            self.wipe_gore(p);
-        }
-    }
-
-    /// Removes the mark at `p` with any order for it.
-    pub(super) fn wipe_gore(&mut self, p: Pos) {
-        self.gore.remove(&p);
+    /// Takes back the order for a tile, if there is one.
+    pub(super) fn forget_scrub(&mut self, p: Pos) {
         if self.scrub.remove(&p) {
             self.drop_cleaners_at(p);
         }
@@ -85,8 +67,8 @@ impl World {
         }
     }
 
-    /// Sends idle haulers to the nearest ordered gore nobody is scrubbing.
-    /// Gore inside any zone is ordinary work; gore outside every zone is the
+    /// Sends idle haulers to the nearest ordered tile nobody is scrubbing.
+    /// One inside any zone is ordinary work; one outside every zone is the
     /// lowest work there is, so it is handed out last (`in_zones` false),
     /// after every other kind of work has had its turn.
     pub(super) fn assign_cleans(&mut self, in_zones: bool) {
@@ -147,14 +129,10 @@ impl World {
             return;
         }
         citizen.clean = None;
-        self.wipe_gore(at);
+        self.wipe_blood(at);
     }
 
     pub(super) fn hash_gore(&self, h: &mut super::Fnv) {
-        for (&p, &t) in &self.gore {
-            h.pos(p);
-            h.write(t);
-        }
         for &p in &self.scrub {
             h.pos(p);
         }
@@ -167,9 +145,9 @@ impl World {
     }
 
     /// Cleaners only on tiles still ordered cleaned, and orders only on
-    /// tiles that still hold gore.
+    /// tiles that still hold blood.
     pub(super) fn gore_consistent(&self) -> Result<(), Pos> {
-        if let Some(&p) = self.scrub.iter().find(|p| !self.gore.contains_key(p)) {
+        if let Some(&p) = self.scrub.iter().find(|p| !self.blood().contains_key(p)) {
             return Err(p);
         }
         for (_, c) in self.citizens.iter() {
@@ -186,7 +164,13 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Command, Map, Pos, Shape, Tile, World, material};
+    use crate::{BloodKind, BloodMark, Command, Map, Pos, Shape, Tile, World, material};
+
+    const POOL: BloodMark = BloodMark {
+        kind: BloodKind::Blood,
+        amount: crate::MOST_BLOOD,
+        age: 0,
+    };
 
     #[test]
     fn a_cleaners_progress_is_part_of_the_state_hash() {
@@ -197,7 +181,7 @@ mod tests {
         let mut w = World::new(map);
         w.submit(Command::SpawnCitizen { at });
         w.apply_pending();
-        w.gore.insert(at, 0);
+        w.lay_blood(at, POOL);
         w.scrub.insert(at);
         let (cid, _) = w.citizens.iter().next().unwrap();
         w.citizens.get_mut(cid).unwrap().clean = Some(Clean { at, progress: 3 });
@@ -242,7 +226,7 @@ mod tests {
             kind.paint(&mut w, gore);
         }
         w.apply_pending();
-        w.gore.insert(gore, 0);
+        w.lay_blood(gore, POOL);
         w.scrub.insert(gore);
         w
     }
@@ -335,9 +319,8 @@ mod tests {
             let mut w = clean_or_dig(Some(kind));
             let gore = Pos::new(8, 1, 5);
             let beside = Pos::new(9, 1, 5);
-            w.gore.remove(&gore);
-            w.scrub.remove(&gore);
-            w.gore.insert(beside, 0);
+            w.wipe_blood(gore);
+            w.lay_blood(beside, POOL);
             w.scrub.insert(beside);
             assert_eq!(what_the_citizen_took(&mut w), (false, true), "{kind:?}");
         }

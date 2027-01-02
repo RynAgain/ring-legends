@@ -294,6 +294,9 @@ impl World {
         }
         self.reach_version += 1;
         let at = citizen.pos;
+        if !young {
+            self.death_blood(at, cause);
+        }
         self.events.push(if young {
             Event::CitizenSpiritedAway { citizen: cid, at }
         } else {

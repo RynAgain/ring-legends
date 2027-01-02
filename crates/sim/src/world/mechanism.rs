@@ -48,8 +48,6 @@ pub const SENSOR_RANGE: i32 = 5;
 pub const SENSOR_LEVEL: u8 = 3;
 /// A trap set to rearm by hand waits at this tick for a citizen.
 pub const TRAP_SPENT: u64 = u64::MAX;
-/// Spots of gore kept; the oldest is washed away for a new one.
-const GORE_CAP: usize = 200;
 
 const SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
@@ -1035,7 +1033,7 @@ impl World {
         landing
     }
 
-    /// Kills everyone on the tiles, leaving gore. Returns how many died.
+    /// Kills everyone on the tiles, leaving blood. Returns how many died.
     fn crush(&mut self, zone: &[Pos]) -> u16 {
         let mut dead = 0;
         for &q in zone {
@@ -1058,12 +1056,10 @@ impl World {
                 let band = self.raiders.get(*id).expect("live").band;
                 self.band_hurt_at(band, zone);
                 self.slay_raider(*id);
+                self.death_blood(q, Death::Crushed);
             }
             let beasts = self.crush_monsters(q);
-            if !folk.is_empty() || !raiders.is_empty() || beasts > 0 {
-                dead += (folk.len() + raiders.len()) as u16 + beasts;
-                self.add_gore(q);
-            }
+            dead += (folk.len() + raiders.len()) as u16 + beasts;
         }
         dead
     }
@@ -1096,20 +1092,7 @@ impl World {
             m.body.hurt_beast(BodyPart::Leg, Wound::Break, half);
             m.body.hurt_beast(BodyPart::Leg, Wound::Cut, half);
         }
-    }
-
-    fn add_gore(&mut self, p: Pos) {
-        self.gore.insert(p, self.tick);
-        if self.gore.len() > GORE_CAP
-            && let Some((&oldest, _)) = self.gore.iter().min_by_key(|&(&q, &t)| (t, q))
-        {
-            self.wipe_gore(oldest);
-        }
-    }
-
-    /// Where something died under a piston wall, the oldest washed away.
-    pub fn gore(&self) -> &BTreeMap<Pos, u64> {
-        &self.gore
+        self.monsters_bleed_at(p, Wound::Cut, half);
     }
 
     fn set_raised(&mut self, p: Pos, raised: bool) {
@@ -1864,12 +1847,12 @@ mod tests {
         );
         w.settle_piston(at);
         assert!(w.citizens.get(id).is_none(), "crushed");
-        assert_eq!(w.gore.len(), 1);
+        assert_eq!(w.blood().len(), 1);
         assert_eq!(w.check_invariants(), Ok(()));
     }
 
     #[test]
-    fn a_piston_crushes_a_raider_and_leaves_gore() {
+    fn a_piston_crushes_a_raider_and_leaves_blood() {
         let (mut w, at) = yard();
         let r = w.raiders.iter().next().unwrap().0;
         let spot = at.offset(1, 0, 0);
@@ -1884,7 +1867,7 @@ mod tests {
         );
         w.settle_piston(at);
         assert!(w.raiders.is_empty());
-        assert!(w.gore.contains_key(&spot));
+        assert!(w.blood().contains_key(&spot));
         assert!(w.bands[0].hazards.contains(&spot), "the band saw the wall");
         assert!(
             w.events
@@ -1978,17 +1961,6 @@ mod tests {
         let after: Vec<_> = (1..=3).map(|k| w.map.get(at.offset(k, 0, 0))).collect();
         assert_eq!(before, after);
         assert_eq!(w.check_invariants(), Ok(()));
-    }
-
-    #[test]
-    fn only_the_newest_gore_is_kept() {
-        let (mut w, at) = yard();
-        for k in 0..=GORE_CAP as i32 {
-            w.tick += 1;
-            w.add_gore(at.offset(0, k + 1, 0));
-        }
-        assert_eq!(w.gore.len(), GORE_CAP);
-        assert!(!w.gore.contains_key(&at.offset(0, 1, 0)), "the oldest went");
     }
 
     #[test]

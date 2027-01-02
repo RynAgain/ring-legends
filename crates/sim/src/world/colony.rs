@@ -266,7 +266,6 @@ impl World {
             self.kill(id, Death::OldAge);
         }
         self.heal_wounds();
-        self.fade_gore();
         self.age_petitions();
         self.stay_day();
         self.travel();

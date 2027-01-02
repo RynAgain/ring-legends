@@ -15,6 +15,7 @@ mod beastform;
 mod belongings;
 mod belts;
 mod bench;
+mod blood;
 mod blows;
 mod body;
 mod bonds;
@@ -143,6 +144,7 @@ mod writing;
 
 pub use artifacts::{LEGEND_START, Relics, Strange, lore_magic};
 pub use beastform::{Form, Source, Stuff, StuffDef, form_of, stuff_of};
+pub use blood::{BLOOD_CAP, BloodKind, BloodLook, BloodMark, MOST_BLOOD, POOL_AT, SPLASH_AT};
 pub use blows::{BOW_RANGE, DOWN_AT, LOG_CAP, QUIVER, points_on_beast};
 pub use coins::{Mint, SEAT_COIN_PERCENT, TOWN_COIN_PERCENT};
 pub use fight::{HEALTH, HURT_AT, SIGHT, STRIKE_TICKS};
@@ -227,7 +229,7 @@ pub use farm::{
 pub use fortrun::{
     FortFit, FortRun, Hold as FortHold, TIMEOUT as FORT_TIMEOUT, TREE_HOLDS as FORT_TREE_HOLDS,
 };
-pub use gore::{CLEAN_TICKS, Clean, GORE_FADE};
+pub use gore::{CLEAN_TICKS, Clean};
 pub use guilds::{
     DISSOLVE_BELOW, FORM_MEMBERS, GUILD_DAYS, Guild, HALL_FAILED_MOOD, HALL_LEVELS, HALL_MET_MOOD,
     SKILLED_LEVEL,
@@ -750,9 +752,10 @@ pub struct World {
     sites: BTreeMap<Pos, Site>,
     /// Levers, bridges and spike traps by tile.
     mechs: BTreeMap<Pos, Mech>,
-    /// Where folk were crushed, and when.
+    /// What saves from before 113 had where folk were crushed, and when:
+    /// empty once loaded.
     gore: BTreeMap<Pos, u64>,
-    /// Gore tiles ordered cleaned.
+    /// Tiles with blood ordered cleaned.
     scrub: BTreeSet<Pos>,
     /// Stone tiles ordered engraved, and what is cut on those done.
     engrave: BTreeSet<Pos>,
@@ -1012,6 +1015,9 @@ pub struct World {
     /// Who mourns at which grave, saved behind the wrongs between realms.
     #[serde(skip)]
     mourning: mourning::Mourning,
+    /// Blood on the ground, saved behind the mourners.
+    #[serde(skip)]
+    pub(crate) blood: blood::Blood,
 }
 
 impl World {
@@ -1089,6 +1095,7 @@ impl World {
             strangers: Default::default(),
             snow: Default::default(),
             mourning: Default::default(),
+            blood: Default::default(),
             housing: Housing::default(),
             roles: roles::starter_roles(),
             next_role: roles::starter_roles().len() as RoleId,
@@ -1422,6 +1429,7 @@ impl World {
         self.move_citizens();
         self.carry_babies();
         self.move_animals();
+        self.run_blood();
         self.work();
         self.settle_handwork();
         self.log_bench_ticks();
@@ -3191,6 +3199,7 @@ impl World {
         if !self.mourning.is_empty() {
             h.write(self.mourning.fingerprint());
         }
+        self.hash_blood(&mut h);
         self.coinage.hash_into(&mut h);
         for (&p, &bin) in &self.store_wants {
             h.pos(p);
