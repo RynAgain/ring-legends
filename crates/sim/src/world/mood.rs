@@ -163,6 +163,8 @@ pub enum ThoughtKind {
     Moved(i8),
     /// Saw a stranger's body lying about.
     StrangersDead,
+    /// Stood at the grave of somebody they mourn.
+    VisitedGrave,
 }
 
 impl ThoughtKind {
@@ -222,7 +224,7 @@ impl ThoughtKind {
             ThoughtKind::GuildhallBuilt => super::guilds::HALL_MET_MOOD,
             ThoughtKind::GuildSlighted => super::guilds::HALL_FAILED_MOOD,
             ThoughtKind::FolkRegard(n) => i32::from(n),
-            ThoughtKind::RingPride => 2,
+            ThoughtKind::RingPride | ThoughtKind::VisitedGrave => 2,
             ThoughtKind::RingDistrust => -3,
             ThoughtKind::RingParanoia => -4,
             ThoughtKind::RingLonging(n) => -i32::from(n),
@@ -243,6 +245,7 @@ impl ThoughtKind {
             ThoughtKind::LostControl
             | ThoughtKind::TalkedWithFriend
             | ThoughtKind::StrangersDead => DAY_TICKS,
+            ThoughtKind::VisitedGrave => 3 * DAY_TICKS,
             ThoughtKind::Prayed | ThoughtKind::Warmed | ThoughtKind::Warded => 2 * DAY_TICKS,
             ThoughtKind::Revelled
             | ThoughtKind::LostBook
@@ -304,6 +307,7 @@ impl ThoughtKind {
             ThoughtKind::OwnThings => "glad of their own things",
             ThoughtKind::NewThing => "pleased with something new of their own",
             ThoughtKind::LostThing => "upset about their own things",
+            ThoughtKind::VisitedGrave => "comforted by mourning at a grave",
             ThoughtKind::StrangersDead => "saddened by the dead lying about",
             ThoughtKind::Moved(_) => "moved by what somebody wrote of their life",
             ThoughtKind::NoOffice => "has no office for the post",
@@ -423,6 +427,16 @@ impl Feelings {
 
     fn forget(&mut self, kind: ThoughtKind) {
         self.thoughts.retain(|t| t.kind != kind);
+    }
+
+    /// What is left of the lighter grief passes in half the time.
+    pub(super) fn ease_by_visit(&mut self, kin: bool, now: u64) {
+        let light = [true, false].map(|coffin| light_grief(kin, coffin));
+        for t in &mut self.thoughts {
+            if light.contains(&t.kind) {
+                t.until = now + t.until.saturating_sub(now) / 2;
+            }
+        }
     }
 
     /// Swaps the meal thought for the one a meal of `tier` gives: a citizen
@@ -775,6 +789,11 @@ impl World {
         }
         f.stress = f.stress.saturating_sub(relief);
         f.stress = (f.stress + ring_stress).min(STRESS_MAX);
+        // Nobody breaks down at a grave; what is left comes out later.
+        if c.mourns.is_some() {
+            f.stress = f.stress.min(STRESS_MAX - 1);
+            return;
+        }
         let mut rng = Rng::mixed(now ^ MOOD_SALT ^ u64::from(cid.index()).rotate_left(23));
         if f.stress >= STRESS_MAX {
             f.stress = AFTER_TANTRUM;

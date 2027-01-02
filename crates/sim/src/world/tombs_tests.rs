@@ -22,7 +22,7 @@ fn at(x: i32, y: i32) -> Pos {
     Pos::new(x, y, Z)
 }
 
-fn tomb(w: &mut World, from: Pos, to: Pos) {
+pub(crate) fn tomb(w: &mut World, from: Pos, to: Pos) {
     w.submit(Command::SetZone {
         area: crate::Area::new(from, to),
         zone: Some(ZoneKind::Tomb),
@@ -30,18 +30,18 @@ fn tomb(w: &mut World, from: Pos, to: Pos) {
     w.apply_pending();
 }
 
-fn coffin(w: &mut World, p: Pos) {
+pub(crate) fn coffin(w: &mut World, p: Pos) {
     w.place_furniture(crate::Area::single(p), Furniture::Coffin);
     assert!(w.has_coffin(p));
 }
 
-fn dies(w: &mut World, cid: CitizenId) {
+pub(crate) fn dies(w: &mut World, cid: CitizenId) {
     w.kill(cid, Death::Bled);
     w.update_mood();
 }
 
 /// Steps until `done`, with the world whole at each step.
-fn until(w: &mut World, most: u32, done: impl Fn(&World) -> bool) {
+pub(crate) fn until(w: &mut World, most: u32, done: impl Fn(&World) -> bool) {
     for _ in 0..most {
         if done(w) {
             return;
@@ -364,7 +364,7 @@ fn taking_the_coffin_away_leaves_the_dead_in_a_plain_grave() {
 
 /// Someone, their kin and a friend of theirs, and one more the friend is
 /// no kin of.
-fn mourned() -> (World, [(CitizenId, PersonId); 4]) {
+pub(crate) fn mourned() -> (World, [(CitizenId, PersonId); 4]) {
     let mut w = hall();
     w.people = Register::lineage(7, 6);
     let all = w.people.adults_at(Home::Town(0));
@@ -392,7 +392,7 @@ fn mourned() -> (World, [(CitizenId, PersonId); 4]) {
     (w, ids)
 }
 
-fn griefs(w: &World, cid: CitizenId) -> Vec<(ThoughtKind, u64)> {
+pub(crate) fn griefs(w: &World, cid: CitizenId) -> Vec<(ThoughtKind, u64)> {
     use ThoughtKind::*;
     let c = w.citizens.get(cid).unwrap();
     let all = c.feelings.thoughts.iter();
@@ -474,6 +474,7 @@ fn a_world_of_version_89_keeps_its_graves_and_has_no_bodies() {
     tomb(&mut w, at(6, 4), at(9, 4));
     let dead = w.people.get(c[0].1).mother.unwrap();
     w.tombs.insert(at(7, 4), dead);
+    w.mourn_old_graves();
     let old = World::load_bytes(&w.save_bytes_as(89)).expect("loads");
     assert_eq!(old.buried_at(at(7, 4)), Some(dead));
     assert!(old.remains().is_empty());

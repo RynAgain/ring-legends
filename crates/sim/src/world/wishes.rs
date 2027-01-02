@@ -534,13 +534,8 @@ impl World {
 // What they write.
 impl World {
     /// What `other` was to `person`, kin before friends.
-    fn tie(&self, person: PersonId, other: PersonId) -> Option<Tie> {
+    pub(super) fn tie(&self, person: PersonId, other: PersonId) -> Option<Tie> {
         let (me, them) = (self.people.get(person), self.people.get(other));
-        let lost = self.wishes.lost.get(&person).into_iter().flatten();
-        let lost = lost
-            .filter(|l| l.0 == other)
-            .map(|l| l.1)
-            .min_by_key(|&t| t as u8);
         let mine = |p: Option<PersonId>| p == Some(person);
         let shared = |a: Option<PersonId>, b: Option<PersonId>| a.is_some() && a == b;
         if me.partner == Some(other) {
@@ -552,8 +547,16 @@ impl World {
         } else if shared(me.mother, them.mother) || shared(me.father, them.father) {
             Some(Tie::Sibling)
         } else {
-            lost
+            self.lost_tie(person, other)
         }
+    }
+
+    /// What `dead`, who died here, was to `person` by choice: a partner or
+    /// a friend. The register parts them at a death.
+    pub(super) fn lost_tie(&self, person: PersonId, dead: PersonId) -> Option<Tie> {
+        let lost = self.wishes.lost.get(&person).into_iter().flatten();
+        let ties = lost.filter(|l| l.0 == dead).map(|l| l.1);
+        ties.min_by_key(|&t| t as u8)
     }
 
     /// The dead whose end `person` knows of: who died in the fort after

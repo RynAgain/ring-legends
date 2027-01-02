@@ -76,7 +76,7 @@ impl World {
     }
 
     /// Whether `cid` has nothing to do and nothing to keep them put.
-    fn may_stroll(&self, cid: CitizenId) -> bool {
+    pub(super) fn may_stroll(&self, cid: CitizenId) -> bool {
         let Some(c) = self.citizens.get(cid) else {
             return false;
         };
@@ -89,7 +89,7 @@ impl World {
             && self.stage_of(cid) != LifeStage::Baby
     }
 
-    fn strolls_allowed(&self) -> bool {
+    pub(super) fn strolls_allowed(&self) -> bool {
         !self.alert.raised && !self.under_raid()
     }
 
@@ -168,7 +168,7 @@ impl World {
     }
 
     /// Whether a stroll may end on `p`.
-    fn may_rest(&self, cid: CitizenId, p: Pos, gathering: &BTreeSet<Pos>) -> bool {
+    pub(super) fn may_rest(&self, cid: CitizenId, p: Pos, gathering: &BTreeSet<Pos>) -> bool {
         let chair = match self.furniture.get(&p) {
             None => false,
             Some(Furniture::Chair) => true,

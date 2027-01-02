@@ -264,6 +264,7 @@ impl World {
             return;
         };
         self.tombs.remove(&spot);
+        self.mourning.forget(dead);
         let thrall = self.add_citizen(spot, None);
         self.citizens.get_mut(thrall).expect("live").curse = Some(Curse {
             kind: CurseKind::Undead,

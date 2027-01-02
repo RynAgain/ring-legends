@@ -70,7 +70,7 @@ pub enum Tie {
 }
 
 impl Tie {
-    fn word(self, sex: Sex) -> &'static str {
+    pub fn word(self, sex: Sex) -> &'static str {
         let man = sex == Sex::Male;
         match self {
             Tie::Partner if man => "husband",

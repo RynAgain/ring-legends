@@ -130,7 +130,8 @@ pub(crate) fn later(sim: &Sim, (_, day, depth): When) -> Sim {
     bytes.splice(from..end, seven(day * sim::DAY_TICKS + sim::DAY_TICKS / 2));
     let mark = bytes.pop().expect("the debug mark");
     let wrongs = postcard::to_allocvec(&sim.world.people().feuds).expect("wrongs");
-    let behind = bytes.split_off(bytes.len() - wrongs.len());
+    let graves = sim.world.mourning_bytes_for_tests();
+    let behind = bytes.split_off(bytes.len() - wrongs.len() - graves.len());
     assert_eq!(bytes[bytes.len() - 2..], [0, 0], "no snow yet");
     bytes.truncate(bytes.len() - 2);
     bytes.extend(seven(u64::from(depth)));

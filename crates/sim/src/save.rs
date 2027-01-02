@@ -34,9 +34,10 @@ pub(crate) const MAGIC: &[u8; 4] = b"RLSV";
 /// kind and thought, and the ash of demons among the materials.
 /// 107: never used.
 /// 108: lying snow behind the bodies.
-/// 109: the wrongs between realms, last of all before the debug mark, and
-/// new history records.
-pub const SAVE_VERSION: u32 = 109;
+/// 109: the wrongs between realms behind the snow, and new history records.
+/// 110: who mourns at which grave, last of all before the debug mark, and
+/// a last thought.
+pub const SAVE_VERSION: u32 = 110;
 /// The oldest save still read; its labor experience counts on the old
 /// curve.
 pub(crate) const OLD_CURVE_VERSION: u32 = 74;
@@ -92,6 +93,9 @@ const STRANGERS_VERSION: u32 = 106;
 const SNOW_VERSION: u32 = 108;
 /// Saves from this one on keep the wrongs between realms, behind the snow.
 const FEUDS_VERSION: u32 = 109;
+/// The first version that saves who mourns at which grave, behind the
+/// wrongs.
+const MOURNING_VERSION: u32 = 110;
 pub(crate) const HEADER: usize = MAGIC.len() + 4;
 const ATLAS_MAGIC: &[u8; 4] = b"RLWD";
 pub const ATLAS_VERSION: u32 = 27;
@@ -142,8 +146,8 @@ impl World {
         let out = postcard::to_extend(&self.people().rings, out).expect("rings always serialize");
         let out = postcard::to_extend(&self.strangers, out).expect("bodies always serialize");
         let out = postcard::to_extend(&self.snow, out).expect("snow always serializes");
-        let mut out =
-            postcard::to_extend(&self.people().feuds, out).expect("feuds always serialize");
+        let out = postcard::to_extend(&self.people().feuds, out).expect("feuds always serialize");
+        let mut out = postcard::to_extend(self.mourning(), out).expect("graves always serialize");
         out.push(u8::from(self.debug_used()));
         out
     }
@@ -154,6 +158,12 @@ impl World {
     pub(crate) fn save_bytes_as(&self, version: u32) -> Vec<u8> {
         let mut bytes = self.save_bytes();
         bytes[MAGIC.len()..HEADER].copy_from_slice(&version.to_le_bytes());
+        if version < MOURNING_VERSION {
+            let mark = bytes.pop().expect("the debug mark");
+            let list = postcard::to_allocvec(self.mourning()).expect("graves");
+            bytes.truncate(bytes.len() - list.len());
+            bytes.push(mark);
+        }
         // The wrongs between realms are not in older saves.
         if version < FEUDS_VERSION {
             let mark = bytes.pop().expect("the debug mark");
@@ -411,6 +421,15 @@ impl World {
             world.people_mut().feuds = feuds;
             rest
         };
+        let rest = if version < MOURNING_VERSION {
+            world.mourn_old_graves();
+            rest
+        } else {
+            let (mourning, rest) =
+                postcard::take_from_bytes(rest).map_err(|e| LoadError::Corrupt(e.to_string()))?;
+            world.set_mourning(mourning);
+            rest
+        };
         if !rest.is_empty() {
             return Err(LoadError::Corrupt(format!("{} trailing bytes", rest.len())));
         }
@@ -498,6 +517,8 @@ mod tests {
             OWN_BOOKS_VERSION - 1,
             RINGS_VERSION,
             STRANGERS_VERSION,
+            SNOW_VERSION,
+            FEUDS_VERSION,
         ] {
             let old = World::load_bytes(&w.save_bytes_as(version)).expect("an old save loads");
             assert_eq!(old.state_hash(), w.state_hash(), "version {version}");

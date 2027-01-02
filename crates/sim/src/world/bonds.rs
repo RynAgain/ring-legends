@@ -9,7 +9,7 @@
 
 use super::mood::ThoughtKind;
 use super::{CitizenId, World};
-use crate::{Facet, LifeStage, PersonId, Pos, Rng};
+use crate::{Facet, LifeStage, PersonId, Pos, Rng, Tie};
 
 const BOND_SALT: u64 = 0x7a3b_91c5_e2d4_0f68;
 /// Ticks between looks at who stands near whom.
@@ -194,7 +194,8 @@ impl World {
     pub(super) fn grief_for(&self, cid: CitizenId, dead: PersonId) -> Option<ThoughtKind> {
         let c = self.citizens.get(cid)?;
         let me = c.person?;
-        if self.people.direct_kin(me, dead) {
+        let partner = self.lost_tie(me, dead) == Some(Tie::Partner);
+        if partner || self.people.direct_kin(me, dead) {
             Some(ThoughtKind::KinDied)
         } else if c.bonds.score(dead) >= FRIEND_AT {
             Some(ThoughtKind::FriendDied)

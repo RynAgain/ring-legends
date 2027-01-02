@@ -104,6 +104,12 @@ impl World {
         }
     }
 
+    /// Brings in this very person.
+    #[doc(hidden)]
+    pub fn settle_for_tests(&mut self, person: PersonId, at: Pos) -> CitizenId {
+        self.add_citizen(at, Some(person))
+    }
+
     pub(super) fn add_citizen(&mut self, at: Pos, person: Option<PersonId>) -> CitizenId {
         let labors = person.map_or(Labors::default(), |p| {
             let person = self.people.get(p);
@@ -138,6 +144,7 @@ impl World {
             pack: Vec::new(),
             carry: None,
             bears: None,
+            mourns: None,
             hunt: None,
             farm: None,
             compost: None,

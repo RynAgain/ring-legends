@@ -15,7 +15,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::haul::Waiting;
-use super::{Citizen, CitizenId, Furniture, World, ZoneId, ZoneKind};
+use super::{Citizen, CitizenId, Furniture, ThoughtKind, World, ZoneId, ZoneKind};
 use crate::{Happened, Labors, PersonId, Pos, Shape};
 
 /// Most bodies a pass looks for a grave and a hauler for.
@@ -388,6 +388,7 @@ impl World {
             return;
         };
         self.tombs.insert(at, who);
+        self.remember_grave(who, at, &r);
         self.goods_version += 1;
         self.rooms_version += 1;
         if r.post {
@@ -420,9 +421,16 @@ impl World {
         c.pos = at;
         let person = c.person.expect("somebody");
         self.kill(cid, crate::Death::Bled);
-        if self.in_tomb(at) {
-            self.entomb(person, at);
+        if !self.in_tomb(at) {
+            return;
         }
+        let grief = |id| Some((id, self.grief_for(id, person)? == ThoughtKind::KinDied));
+        let all = self.citizens.iter();
+        let mourners = all.filter_map(|(id, _)| grief(id)).collect();
+        if let Some(r) = self.remains.get_mut(&person) {
+            r.mourners = mourners;
+        }
+        self.entomb(person, at);
     }
 
     /// Puts a carried body down where its bearer stands and frees them and
@@ -455,6 +463,7 @@ impl World {
         }
         self.open_pit(p, to);
         if let Some(who) = self.tombs.remove(&p) {
+            self.mourning.open(who);
             self.remains.insert(who, Remains::at(to, self.tick));
             self.goods_version += 1;
             self.rooms_version += 1;
@@ -528,4 +537,4 @@ impl World {
 
 #[cfg(test)]
 #[path = "tombs_tests.rs"]
-mod tests;
+pub(super) mod tests;

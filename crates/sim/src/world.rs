@@ -80,6 +80,7 @@ mod mills;
 mod missions;
 mod monster;
 mod mood;
+mod mourning;
 mod needs;
 mod needs_report;
 mod nobles;
@@ -449,6 +450,9 @@ pub struct Citizen {
     /// The dead they fetch or carry to a tomb; see [`World::remains`].
     #[serde(skip)]
     pub bears: Option<PersonId>,
+    /// The dead whose grave they visit; see [`mourning`].
+    #[serde(skip)]
+    pub mourns: Option<PersonId>,
 }
 
 /// A child on the way.
@@ -478,6 +482,7 @@ impl Citizen {
             && self.smooth.is_none()
             && self.carry.is_none()
             && self.bears.is_none()
+            && self.mourns.is_none()
             && self.hunt.is_none()
             && self.farm.is_none()
             && self.compost.is_none()
@@ -998,6 +1003,9 @@ pub struct World {
     /// Behind the strangers in a save.
     #[serde(skip)]
     pub(crate) snow: snow::Snow,
+    /// Who mourns at which grave, saved behind the wrongs between realms.
+    #[serde(skip)]
+    mourning: mourning::Mourning,
 }
 
 impl World {
@@ -1074,6 +1082,7 @@ impl World {
             wishes: Default::default(),
             strangers: Default::default(),
             snow: Default::default(),
+            mourning: Default::default(),
             housing: Housing::default(),
             roles: roles::starter_roles(),
             next_role: roles::starter_roles().len() as RoleId,
@@ -1192,6 +1201,7 @@ impl World {
         self.reach = Reach::new(&self.map);
         self.water = water::Water::default();
         self.rebuild_bearers();
+        self.rebuild_mourning();
         self.note_books();
         // A loaded world reads its supply now, as the saved one had read
         // it a few ticks ago, so machines do not stand still after a load.
@@ -1325,6 +1335,7 @@ impl World {
             self.assign_revels();
             self.run_wishes();
             self.assign_readings();
+            self.assign_mourning();
             self.assign_strolls();
             self.learn_tongues();
         }
@@ -2221,6 +2232,10 @@ impl World {
                 self.work_burial(cid);
                 continue;
             }
+            if citizen.mourns.is_some() {
+                self.work_mourning(cid);
+                continue;
+            }
             if citizen.errand.is_some() {
                 self.work_errand(cid);
                 continue;
@@ -2506,6 +2521,7 @@ impl World {
         self.drop_haul(cid);
         self.drop_carry(cid);
         self.drop_burial(cid);
+        self.drop_mourning(cid);
         self.drop_build(cid);
         self.drop_craft(cid);
         self.drop_fell(cid);
@@ -2731,6 +2747,7 @@ impl World {
                 c.smooth.is_some(),
                 c.carry.is_some(),
                 c.bears.is_some(),
+                c.mourns.is_some(),
                 c.hunt.is_some(),
                 c.farm.is_some(),
                 c.compost.is_some(),
@@ -2799,6 +2816,7 @@ impl World {
             .and_then(|()| self.plants_consistent())
             .and_then(|()| self.remains_consistent())
             .and_then(|()| self.strangers_consistent())
+            .and_then(|()| self.mourning_consistent())
             .map_err(|at| Violation::RoomsMismatch { at })?;
         self.posts_consistent()
             .map_err(|citizen| Violation::PostMismatch { citizen })?;
@@ -3163,6 +3181,9 @@ impl World {
         }
         if !self.strangers.is_empty() {
             h.write(fingerprint(&self.strangers));
+        }
+        if !self.mourning.is_empty() {
+            h.write(self.mourning.fingerprint());
         }
         self.coinage.hash_into(&mut h);
         for (&p, &bin) in &self.store_wants {
