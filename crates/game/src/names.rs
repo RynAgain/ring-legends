@@ -178,7 +178,12 @@ fn bare_name(kind: ItemKind) -> &'static str {
 /// What a thing's name ends with when a gem is set in it, or nothing.
 pub(crate) fn set_with(gem: Option<sim::MaterialId>) -> String {
     gem.map_or(String::new(), |g| {
-        format!(" set with a {}", render::material_name(g))
+        let a = if sim::material::ash_kind(g).is_some() {
+            ""
+        } else {
+            "a "
+        };
+        format!(" set with {a}{}", render::material_name(g))
     })
 }
 

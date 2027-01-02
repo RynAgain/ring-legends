@@ -1334,7 +1334,7 @@ impl Person {
         head.stamp(f, OUTLINE);
     }
 
-    /// Coins or gems heaped over the rim of a crate, down its side far
+    /// Coins, gems or ash heaped over the rim of a crate, down its side far
     /// enough to show under a chin.
     fn heap(&self, f: &mut Frame, x0: i32, x1: i32, top: i32) {
         let Some(load) = self.look.heap else {
@@ -1348,6 +1348,11 @@ impl Person {
             )
         } else if material::cut_gem(load).is_some() {
             (&[(-2, 2), (-1, 1), (0, 0), (1, 1)], [1.6, 1.0, 0.45])
+        } else if material::ash_kind(load).is_some() {
+            (
+                &[(-3, 5), (-2, 3), (-1, 1), (0, 0), (1, 1)],
+                [1.15, 1.0, 0.85],
+            )
         } else {
             (&[(-2, 3), (-1, 1), (0, 0), (1, 1)], [1.25, 0.95, 0.6])
         };

@@ -223,6 +223,8 @@ enum Lie {
     Carvings,
     /// Cut stones, each with its own facets.
     Gems,
+    /// Powder in one smooth mound.
+    Ash,
     Heaped,
 }
 
@@ -245,6 +247,8 @@ fn lie(m: MaterialId) -> Lie {
         Lie::Coins
     } else if material::cut_gem(m).is_some() {
         Lie::Gems
+    } else if material::ash_kind(m).is_some() {
+        Lie::Ash
     } else if [material::BONE_CARVING, material::BEAST_CARVING].contains(&class) {
         Lie::Carvings
     } else if super::bone_art::is_bony(m) {
@@ -265,7 +269,7 @@ fn boxed_goods(k: &mut Kit, m: MaterialId, fill: u8) {
     let load = Some(m);
     let level = [0.0, 5.0, 7.0, 9.5, 12.5][usize::from(fill)];
     let cover = cover(fill);
-    if matches!(lie(m), Lie::Stacked | Lie::Heaped) {
+    if matches!(lie(m), Lie::Stacked | Lie::Heaped | Lie::Ash) {
         k.cube(Stuff::Load, cover, Y, (FLOOR, level)).of(load);
     }
     match lie(m) {
@@ -329,6 +333,20 @@ fn boxed_goods(k: &mut Kit, m: MaterialId, fill: u8) {
                 k.cube(Stuff::Gem, about(x, 1.7), about(y, 1.2), (FLOOR, up))
                     .cube(Stuff::Gem, about(x, 0.9), about(y, 0.7), (up, up + 1.0))
                     .of_last(2, load);
+            }
+        }
+        Lie::Ash => {
+            let (west, east) = cover;
+            for i in 1..5 {
+                let (x, y) = (i as f32 * (east - west) / 10.0, i as f32 * deep / 10.0);
+                let low = level + (i - 1) as f32 * 0.8;
+                k.cube(
+                    Stuff::Load,
+                    (west + x, east - x),
+                    (Y.0 + y, Y.1 - y),
+                    (low, low + 0.8),
+                )
+                .of(load);
             }
         }
         Lie::Stacked => {

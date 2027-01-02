@@ -7312,6 +7312,10 @@ mod tests {
     fn the_workshop_status_line_follows_orders_and_keep() {
         let mut sim = world_sim();
         let mut view = test_view();
+        let ash = sim::material::ash_of(7);
+        sim.world.set_gem_for_tests(sword, ash, sim::Quality::Plain);
+        let said = hud::item_text(&sim.world, sword);
+        assert_eq!(said, format!("{bare} set with fire demon ash"));
         let at = place_shop(&mut sim, WorkshopKind::Forge);
         open_shop_page(&mut sim, &mut view, at);
         let has = |sim: &Sim, view: &View, start: &str| {

@@ -262,12 +262,17 @@ pub(crate) fn citizen_look(
     }
 }
 
-/// Loads that show in a crate: coins by their metal, and gems.
+/// Loads that show in a crate: coins by their metal, gems and demon ash.
 fn heaped(m: sim::MaterialId) -> Option<sim::MaterialId> {
     if material::is_coins(m) {
         return Some(material::class(m));
     }
-    (material::is_rough_gem(m) || material::cut_gem(m).is_some()).then_some(m)
+    let shown = [
+        material::is_rough_gem(m),
+        material::cut_gem(m).is_some(),
+        material::ash_kind(m).is_some(),
+    ];
+    shown.contains(&true).then_some(m)
 }
 
 /// How a citizen looks, worked out afresh.
@@ -2996,6 +3001,19 @@ mod body_tests {
             .remains()
             .iter()
             .find_map(|(who, r)| Some((who, r.trip.filter(|t| t.lifted)?)))
+#[cfg(test)]
+mod ash_tests {
+    use super::*;
+
+    #[test]
+    fn a_load_of_ash_shows_in_the_crate() {
+        for ash in (0..material::ASHES).map(material::ash_of) {
+            assert_eq!(heaped(ash), Some(ash));
+        }
+        assert_eq!(heaped(material::STONE), None);
+    }
+}
+
             .expect("someone is carried");
         let lying: BTreeMap<PersonId, Pos> = world
             .remains()

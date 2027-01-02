@@ -662,6 +662,7 @@ const DROP: Shape = ["..kk..", "..kk..", ".kllk.", "kllmmk", "kmmmdk", ".kkkk."]
 const COIN: Shape = [".kkkk.", "kllllk", "klkkmk", "klkkmk", "kmmmdk", ".kkkk."];
 const ROUGH: Shape = ["..kk..", ".klmk.", "klmdmk", "kdmlmk", "kkdmdk", "..kkk."];
 const BRILLIANT: Shape = [".kkkk.", "kllmmk", "kmlmdk", ".kmdk.", "..kk..", "......"];
+const ASH: Shape = ["......", "..kk..", ".kllk.", "kllmmk", "klmmdk", "kkkkkk"];
 const SHEET: Shape = ["kkkkk.", "kllllk", "kmmmmk", "kmmmmk", "kddddk", ".kkkkk"];
 const BONE: Shape = [".kk...", "kllk..", "kkllkk", "..kmmk", "..kmdk", "...kk."];
 const FIGURE: Shape = [".kk...", "kllk.k", "klmkkm", "kllmmk", ".kmmdk", "kkkkkk"];
@@ -672,6 +673,7 @@ fn goods_shape(material: MaterialId) -> &'static Shape {
         m if material::is_coins(m) => &COIN,
         m if material::is_rough_gem(m) || m == material::GEM => &ROUGH,
         m if material::class(m) == material::CUT_GEM => &BRILLIANT,
+        m if material::class(m) == material::DEMON_ASH => &ASH,
         m if material::is_bar(m) => &INGOT,
         m if material::class(m) == material::WOOD => &LOG,
         m if material::class(m) == material::PLANKS => &PLANK,
@@ -938,9 +940,11 @@ mod tests {
         });
         for kind in sets {
             let mut seen = vec![picture(kind)];
-            for gem in material::GEMS {
+            let gems = material::GEMS.map(|g| material::cut_of(g, 1));
+            let ashes = (0..material::ASHES).map(material::ash_of);
+            for gem in gems.into_iter().chain(ashes) {
                 let mut set = look(kind);
-                set.gem = Some(material::cut_of(gem, 1));
+                set.gem = Some(gem);
                 let now = (0..32 * 32).map(|i| item_pixel(set, i % 32, i / 32));
                 let now: Vec<_> = now.collect();
                 assert!(!seen.contains(&now), "{kind:?} with {gem}");

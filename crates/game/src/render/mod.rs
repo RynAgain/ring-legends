@@ -28,6 +28,7 @@ pub use creature_frames::{
     CreaturePose, animal_strip, monster_strip, raider_start, raider_strip, raider_strip_len,
 };
 pub use frames::{Pose, citizen_frames, citizen_strip};
+use pixel::ashes::ash_name;
 pub(crate) use pixel::{trunk_half, trunk_side};
 /// Side of a great beast's drawing.
 pub const BEAST_SIDE: usize = pixel::BIG;
@@ -646,7 +647,7 @@ pub fn material_name(m: MaterialId) -> &'static str {
         material::GEM => "rough gem",
         material::CUT_GEM => "cut gem",
         m if material::cut_gem(m).is_some() => cut_gem_name(m),
-        _ => block_name(m),
+        _ => ash_name(m).unwrap_or_else(|| block_name(m)),
     }
 }
 
@@ -660,6 +661,7 @@ fn cut_gem_name(m: MaterialId) -> &'static str {
         material::SAPPHIRE => ["cut sapphire", "fine cut sapphire", "flawless sapphire"],
         material::RUBY => ["cut ruby", "fine cut ruby", "flawless ruby"],
         _ => ["cut diamond", "fine cut diamond", "flawless diamond"],
+        material::DEMON_ASH => "demon ash",
     };
     names[usize::from(cut)]
 }

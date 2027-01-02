@@ -1,6 +1,7 @@
 //! The hand-made code art: palette, tile shapes and creature sprites, all
 //! 32 pixels a tile. [`super::baked`] bakes these into the tiles drawn.
 
+pub(super) mod ashes;
 mod coins;
 mod gems;
 
@@ -143,6 +144,9 @@ pub fn goods_color(m: MaterialId) -> Rgb {
     if let Some((gem, _)) = material::cut_gem(m) {
         return gems::cut_color(gem);
     }
+    if let Some(powder) = ashes::ash_color(m) {
+        return powder;
+    }
     if let Some(face) = wood::face(m) {
         let sawn = material::class(m) == material::PLANKS;
         return if sawn { scale(face, 1.12) } else { face };
@@ -213,6 +217,7 @@ pub fn goods_color(m: MaterialId) -> Rgb {
         material::SAPPHIRE => [52, 92, 224],
         material::RUBY => [224, 32, 62],
         material::DIAMOND | material::GEM | material::CUT_GEM => [232, 246, 255],
+        material::DEMON_ASH => [120, 104, 124],
         material::OBSIDIAN => [88, 70, 112],
         material::BONE => [232, 222, 196],
         material::BEAST_BONE => [196, 184, 204],
@@ -530,6 +535,9 @@ pub(super) fn goods_pixel(goods: Goods, px: i32, py: i32) -> Option<Rgb> {
         return bone_art::bone_pixel(goods, px, py);
     }
     if gems::is_gems(goods.material) {
+    if material::ash_kind(goods.material).is_some() {
+        return ashes::ash_pixel(goods, px, py);
+    }
         return gems::gem_pixel(goods, px, py);
     }
     let last = GOODS_SIDE - 1;
