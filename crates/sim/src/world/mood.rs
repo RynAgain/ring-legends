@@ -795,8 +795,8 @@ impl World {
     }
 
     /// The citizen smashes the nearest piece of furniture in reach, which
-    /// leaves the order to build it again. Without one, the nearest box or
-    /// barrel in a store; the store still wants one there.
+    /// leaves the order to build it again, but never a coffin. Without one,
+    /// the nearest box or barrel in a store; the store still wants one there.
     pub(super) fn tantrum(&mut self, cid: CitizenId, now: u64) {
         self.abandon(cid);
         let c = self.citizens.get_mut(cid).expect("live");
@@ -812,7 +812,10 @@ impl World {
                 near(p)
                     && !matches!(
                         f,
-                        Furniture::Workshop(_) | Furniture::Annex | Furniture::Well
+                        Furniture::Workshop(_)
+                            | Furniture::Annex
+                            | Furniture::Well
+                            | Furniture::Coffin
                     )
             })
             .min_by_key(|(p, _)| far(p))

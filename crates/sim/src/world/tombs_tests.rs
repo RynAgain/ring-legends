@@ -551,3 +551,17 @@ fn a_coffin_is_made_where_beds_are_and_planned_from_the_item() {
         assert!(later.count() > 0);
     }
 }
+
+#[test]
+fn a_raging_citizen_beside_a_coffin_breaks_something_else() {
+    let mut w = hall();
+    let id = w.add_citizen(at(10, 8), None);
+    w.furniture.insert(at(11, 8), Furniture::Coffin);
+    w.furniture.insert(at(14, 8), Furniture::Chair);
+    w.tantrum(id, 100);
+    assert!(w.furniture.contains_key(&at(11, 8)));
+    assert!(!w.furniture.contains_key(&at(14, 8)));
+    assert!(w.sites.contains_key(&at(14, 8)));
+    w.tantrum(id, 100);
+    assert!(w.furniture.contains_key(&at(11, 8)), "not even as the last");
+}
