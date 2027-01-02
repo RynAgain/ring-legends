@@ -14,7 +14,7 @@ fn file(name: &str) -> String {
     let home = std::env::var_os("HOME").expect("home");
     let round = std::env::var("RL_LANDS").expect("RL_LANDS names the folder");
     let dir = std::path::PathBuf::from(home)
-        .join(".aki/reports/ring-legends-lands")
+        .join(".aki/reports/ring-legends-seasons")
         .join(round);
     std::fs::create_dir_all(&dir).expect("a folder");
     dir.join(format!("{name}.png"))
@@ -94,43 +94,141 @@ fn views(walk: &mut Walk, at: Pos, name: &str) {
     }
 }
 
-/// The same colony at noon of a day `seasons` on, with nothing else changed:
-/// a save opens with its tick, in bytes of seven bits.
-fn later(sim: &Sim, seasons: u64) -> Sim {
+/// A time to see the lands at: its name, the day since the founding and how
+/// deep snow lies.
+pub(crate) type When = (&'static str, u64, u16);
+
+const YEAR: [When; 6] = [
+    ("1spring", 16, 0),
+    ("2summer", 62, 0),
+    ("3autumn", 104, 0),
+    ("4winter", 140, 0),
+    ("5dusted", 140, 120),
+    ("6snowed", 140, 1000),
+];
+
+pub(crate) const DEEP_WINTER: When = YEAR[5];
+
+/// The same colony at noon of another day, with nothing else changed: a
+/// save opens with its tick, in bytes of seven bits, and ends with its snow
+/// and a mark.
+pub(crate) fn later(sim: &Sim, (_, day, depth): When) -> Sim {
     let mut bytes = sim.world.save_bytes();
     // After four letters and the version.
     let from = 8;
-    let end = from
-        + bytes[from..]
-            .iter()
-            .position(|b| b & 128 == 0)
-            .expect("a tick")
-        + 1;
-    let mut tick = seasons * sim::SEASON_TICKS + sim::DAY_TICKS * 5 / 2;
-    let mut new = Vec::new();
-    while tick > 127 {
-        new.push(tick as u8 | 128);
-        tick >>= 7;
-    }
-    new.push(tick as u8);
-    bytes.splice(from..end, new);
-    Sim::running(sim::World::load_bytes(&bytes).expect("as saved"))
+    let long = |bytes: &[u8]| bytes.iter().position(|b| b & 128 == 0).expect("an end") + 1;
+    let seven = |mut n: u64| {
+        let mut out = Vec::new();
+        while n > 127 {
+            out.push(n as u8 | 128);
+            n >>= 7;
+        }
+        out.push(n as u8);
+        out
+    };
+    let end = from + long(&bytes[from..]);
+    bytes.splice(from..end, seven(day * sim::DAY_TICKS + sim::DAY_TICKS / 2));
+    let mark = bytes.pop().expect("the debug mark");
+    assert_eq!(bytes[bytes.len() - 2..], [0, 0], "no snow yet");
+    bytes.truncate(bytes.len() - 2);
+    bytes.extend(seven(u64::from(depth)));
+    bytes.extend([0, mark]);
+    let sim = Sim::running(sim::World::load_bytes(&bytes).expect("as saved"));
+    assert_eq!(sim.world.snow_depth(), depth);
+    sim
 }
 
 fn shots(sim: Sim, at: (i32, i32), name: &str) {
-    for (seasons, when) in [(1, "summer"), (3, "winter")] {
-        if std::env::var("RL_SEASON").is_ok_and(|only| only != when) {
+    for when in YEAR {
+        if std::env::var("RL_SEASON").is_ok_and(|only| !when.0.contains(&only)) {
             continue;
         }
         let at = spot(&sim, at);
-        let mut walk = fort(later(&sim, seasons), at, true);
-        let name = format!("{name}-{when}");
+        let mut walk = fort(later(&sim, when), at, true);
+        let name = format!("{name}-{}", when.0);
         views(&mut walk, at, &name);
         walk.enter();
         for (how, pitch) in [("out", -0.16), ("down", -0.7)] {
             let toward = Vec2::new(at.x as f32 + 6.5, at.y as f32 - 3.5);
             let file = file(&format!("{name}-fps-{how}"));
             walk.picture(at, toward, pitch, &file);
+        }
+    }
+}
+
+/// A house, a pit, a pond and orders, zones, goods and a scooped patch in
+/// little and much snow.
+#[test]
+#[ignore = "draws with the GPU"]
+fn pictures_of_a_yard_in_snow() {
+    for when in YEAR {
+        if !matches!(when.0, "2summer" | "5dusted" | "6snowed") {
+            continue;
+        }
+        let mut sim = crate::rain::tests::yard();
+        let z = SURFACE;
+        let area =
+            |a: (i32, i32), b: (i32, i32)| Area::new(Pos::new(a.0, a.1, z), Pos::new(b.0, b.1, z));
+        for (kind, a, b) in [
+            (DigKind::Floor, (18, 37), (20, 38)),
+            (DigKind::Channel, (22, 37), (24, 38)),
+            (DigKind::Ramp, (26, 37), (27, 38)),
+        ] {
+            sim.world.submit(Command::Designate {
+                area: area(a, b),
+                order: sim::DigOrder::new(kind),
+            });
+        }
+        for (kind, a, b) in [
+            (sim::ZoneKind::Pasture, (40, 27), (44, 30)),
+            (sim::ZoneKind::Temple, (14, 24), (17, 26)),
+        ] {
+            sim.world.submit(Command::SetZone {
+                area: area(a, b),
+                zone: Some(kind),
+            });
+        }
+        sim.world.submit(Command::SetStockpile {
+            area: area((14, 29), (18, 31)),
+            on: true,
+        });
+        sim.world.submit(Command::SetFarm {
+            area: area((31, 36), (33, 39)),
+            on: true,
+        });
+        for (i, x) in (14..18).enumerate() {
+            sim.world.submit(Command::AddItem {
+                at: Pos::new(x, 30, z),
+                kind: [sim::ItemKind::Pick, sim::ItemKind::Barrel][i % 2],
+                material: [material::IRON_BAR, material::WOOD][i % 2],
+            });
+        }
+        sim.world.apply_pending();
+        let mut map = sim.world.world_map().clone();
+        map.climate = Some(sim::Climate {
+            temperature: 6,
+            rain: 50,
+        });
+        sim.world.set_world_map(map);
+        let mut sim = later(&sim, when);
+        for (x, y) in (29..=32).flat_map(|x| (29..=30).map(move |y| (x, y))) {
+            sim.world.take_snow(Pos::new(x, y, z), 1000);
+        }
+        let at = Pos::new(30, 31, z);
+        let mut walk = fort(sim, at, true);
+        let name = format!("yard-{}", when.0);
+        for (up, how) in [(0, ""), (1, "-roof")] {
+            views(&mut walk, at.offset(0, 0, up), &format!("{name}{how}"));
+        }
+        walk.enter();
+        for (how, from, toward) in [
+            ("house", (30, 34), (25.0, 28.0)),
+            ("orders", (23, 33), (22.0, 38.0)),
+            ("goods", (20, 31), (15.0, 30.0)),
+            ("pond", (34, 31), (40.0, 35.0)),
+        ] {
+            let file = file(&format!("{name}-fps-{how}"));
+            walk.picture(Pos::new(from.0, from.1, z), Vec2::from(toward), -0.3, &file);
         }
     }
 }
@@ -213,7 +311,7 @@ fn pictures_of_a_coast() {
             continue;
         };
         let name = format!("coast-{}", here.name()).to_lowercase();
-        let mut walk = fort(later(&sim, 1), at, true);
+        let mut walk = fort(later(&sim, YEAR[1]), at, true);
         views(&mut walk, at, &name);
         walk.enter();
         let toward = Vec2::new(at.x as f32, at.y as f32);
@@ -253,6 +351,70 @@ fn frame_times_of_the_lands() {
         walk.enter();
         walk.stand(at, Vec2::new(at.x as f32 + 6.5, at.y as f32 - 3.5), -0.16);
         timed(&mut walk, "first person");
+    }
+}
+
+/// The frames after the land takes each step of a year, beside those after
+/// the same colony was swapped in with no step taken.
+#[test]
+#[ignore = "timing with the GPU"]
+fn frame_times_while_the_land_turns() {
+    const STEPS: [(&str, u64, u16); 14] = [
+        ("still", 62, 0),
+        ("turning", 85, 0),
+        ("turned", 104, 0),
+        ("still", 104, 0),
+        ("bare", 140, 0),
+        ("snow 1", 140, 30),
+        ("snow 2", 140, 100),
+        ("snow 3", 140, 300),
+        ("snow 4", 140, 1000),
+        ("still", 140, 1000),
+        ("melting 3", 140, 300),
+        ("melting 2", 140, 100),
+        ("melted", 140, 0),
+        ("spring", 20, 0),
+    ];
+    let atlas = atlas();
+    for here in [Biome::Meadow, Biome::Forest, Biome::Tundra] {
+        let sim = heart(&atlas, here);
+        let at = spot(&sim, (64, 64));
+        let years = STEPS.map(|when| later(&sim, when).world.save_bytes());
+        let mut walk = fort(later(&sim, STEPS[0]), at, false);
+        let turned = |walk: &mut Walk, view: &str| {
+            for round in 1..=3 {
+                for ((name, ..), year) in STEPS.iter().zip(&years) {
+                    let world = sim::World::load_bytes(year).expect("as saved");
+                    walk.app.world_mut().resource_mut::<Sim>().world = world;
+                    let mut times: Vec<f32> = (0..150)
+                        .map(|_| {
+                            let start = std::time::Instant::now();
+                            walk.app.update();
+                            start.elapsed().as_secs_f32() * 1000.0
+                        })
+                        .collect();
+                    let first = times[0];
+                    times.sort_by(f32::total_cmp);
+                    let (middle, most) = (times[75], times[149]);
+                    let land = here.name();
+                    println!(
+                        "TURN {land} {view} round {round} {name}: first {first:.2} ms, median {middle:.2}, most {most:.2}"
+                    );
+                }
+            }
+        };
+        for (view, iso, zoom) in [
+            ("flat", false, 1.0),
+            ("iso", true, 1.0),
+            ("flat far", false, 3.0),
+            ("iso far", true, 3.0),
+        ] {
+            look(&mut walk, at, iso, zoom);
+            turned(&mut walk, view);
+        }
+        walk.enter();
+        walk.stand(at, Vec2::new(at.x as f32 + 6.5, at.y as f32 - 3.5), -0.16);
+        turned(&mut walk, "first person");
     }
 }
 
