@@ -1466,6 +1466,58 @@ mod ring_in_the_world {
         assert_eq!(lesser_rings_in_the_colony(&w).len(), 1);
     }
 
+    /// A citizen and the person they are.
+    fn a_citizen_person(w: &World) -> u32 {
+        (w.citizens.iter())
+            .find_map(|(_, c)| c.person)
+            .expect("a citizen from the register")
+    }
+
+    #[test]
+    fn a_grown_citizen_who_inherits_a_ring_has_it_at_hand() {
+        let mut w = bare();
+        let parent = a_citizen_person(&w);
+        // Their other children and grandchildren would come first.
+        let mut before: Vec<u32> = vec![parent];
+        for p in 0..w.people.len() as u32 {
+            if w.people.get(p).parents().any(|q| before.contains(&q)) {
+                before.push(p);
+                if w.people.get(p).alive() {
+                    w.people.end(p, crate::Gone::Died);
+                }
+            }
+        }
+        let child = w.people.birth(parent, None, &mut crate::Rng::new(1));
+        let magic = ring_for(&mut w, child, crate::Element::Fire);
+        w.people.end(child, crate::Gone::Died);
+        w.pass_day();
+        assert_eq!(w.people.rings[0].hands, crate::RingHands::Colony(parent));
+        assert_eq!(lesser_rings_in_the_colony(&w), vec![magic]);
+        w.pass_day();
+        assert_eq!(lesser_rings_in_the_colony(&w).len(), 1);
+    }
+
+    #[test]
+    fn a_grown_citizen_prince_of_an_old_save_gets_the_ring() {
+        let mut w = bare();
+        let mother = (w.people.living().into_iter())
+            .find(|&p| w.people.get(p).folk == crate::Folk::Elf)
+            .expect("an elf");
+        let child = w.people.birth(mother, None, &mut crate::Rng::new(1));
+        w.people.year += w.people.get(child).folk.adult_age();
+        let (cid, _) = w.citizens.iter().next().expect("a citizen");
+        w.citizens.get_mut(cid).expect("live").person = Some(child);
+        let realm = &mut w.world_map.factions[0];
+        realm.folk = crate::Folk::Elf;
+        realm.ruler = Some(mother);
+        let mut w = World::load_bytes(&w.save_bytes_as(102)).expect("an old save loads");
+        assert!(w.people.rings.is_empty());
+        w.pass_day();
+        let ring = w.people.rings.iter().find(|r| r.made_for == child);
+        assert_eq!(ring.expect("made").hands, crate::RingHands::Colony(child));
+        assert!(!lesser_rings_in_the_colony(&w).is_empty());
+    }
+
     #[test]
     fn a_lesser_ring_that_came_in_can_be_worn_and_its_traits_apply() {
         let mut w = bare();

@@ -83,9 +83,8 @@ impl World {
         }
     }
 
-    /// A grown founder, newcomer or colony child come of age who holds
-    /// lesser rings has them at hand as magic rings, each with the traits
-    /// rolled when it was made.
+    /// A grown founder, newcomer or citizen who holds lesser rings has them at
+    /// hand as magic rings, each with the traits rolled when it was made.
     pub(super) fn holder_brings_lesser_rings(&mut self, person: Option<PersonId>, at: Pos) {
         let Some(person) = person else {
             return;
@@ -120,6 +119,22 @@ impl World {
                 made_for: was.made_for,
                 person,
             });
+        }
+    }
+
+    /// A grown citizen may come to hold a ring while living here, by
+    /// inheritance, at a parent's crowning or by coming of age.
+    pub(super) fn citizens_take_up_lesser_rings(&mut self) {
+        for i in 0..self.people.rings.len() {
+            let Some(holder) = self.people.rings[i].holder() else {
+                continue;
+            };
+            let at = (self.citizens.iter())
+                .find(|(_, c)| c.person == Some(holder))
+                .map(|(_, c)| c.pos);
+            if let Some(at) = at {
+                self.holder_brings_lesser_rings(Some(holder), at);
+            }
         }
     }
 

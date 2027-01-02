@@ -9,7 +9,7 @@
 use std::collections::BTreeSet;
 
 use crate::history::Happened;
-use crate::inherit::{Kin, Successor, successor};
+use crate::inherit::{Kin, RAISE_AFTER, Successor, successor};
 use crate::people::{Allegiance, Folk, Home, PersonId, Register};
 use crate::settlement::{Faction, FactionId};
 use crate::{Magic, Rng};
@@ -81,11 +81,53 @@ const LOOT_SALT: u64 = 0x1e55_1007_ba77_1e5d;
 /// who falls on the losing side of a battle.
 pub(crate) const LOOT_ODDS: f32 = 0.5;
 
+/// What the last look at the rings saw: the year, how many are in the
+/// register, the rulers and where each ring was. Not saved, and no part of
+/// the register's value.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Seen(Option<(i32, usize, Vec<PersonId>, Vec<RingHands>)>);
+
+impl PartialEq for Seen {
+    fn eq(&self, _: &Seen) -> bool {
+        true
+    }
+}
+
+impl Eq for Seen {}
+
+impl std::hash::Hash for Seen {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+
+fn seen(people: &Register, factions: &[Faction]) -> Seen {
+    Seen(Some((
+        people.year,
+        people.len(),
+        crate::rule::rulers(factions),
+        people.rings.iter().map(|r| r.hands).collect(),
+    )))
+}
+
 /// Makes the rings that are due, then passes on those whose holders are
 /// gone. Run with the succession, so it is the same in worldgen and play.
+/// Most days nothing can have changed, and it stops early: a ring comes due,
+/// and an heir to a waiting one appears, only with a birth, a crowning, a new
+/// year or a ring changing hands.
 pub(crate) fn keep_lesser_rings(people: &mut Register, factions: &[Faction]) {
+    // A dead holder is seen to at once. Past the wait, any death may leave
+    // an orphan to adopt, so that ring is looked at every time.
+    let loose = people.rings.iter().any(|r| match r.hands {
+        RingHands::Held(h) => !people.get(h).alive(),
+        RingHands::Waiting { since, .. } => people.year - since >= RAISE_AFTER,
+        RingHands::Colony(_) => false,
+    });
+    let now = seen(people, factions);
+    if !loose && people.rings_seen.0 == now.0 {
+        return;
+    }
     make_rings(people, factions);
     pass_rings(people);
+    people.rings_seen = seen(people, factions);
 }
 
 /// A ring for every child of a living elven ruler who never had one made.
@@ -268,7 +310,8 @@ pub(crate) fn loot(
         }
         let won_back = was.taken_from == Some(winner);
         people.rings[i].hands = RingHands::Held(taker);
-        people.rings[i].taken_from = (!won_back).then_some(loser);
+        // The realm it was first taken from, until that realm has it back.
+        people.rings[i].taken_from = (!won_back).then_some(was.taken_from.unwrap_or(loser));
         people.history.push(
             year,
             Happened::RingLooted {
@@ -291,16 +334,20 @@ pub(crate) fn loot(
     if !taken(0) {
         return;
     }
+    // Taken from the winner, if the first taking since it was last won
+    // back was from them.
     let won_back = people
         .history
         .entries()
         .iter()
         .rev()
-        .find_map(|e| match e.what {
-            Happened::StarTaken { from, .. } => Some(from == winner),
+        .filter_map(|e| match e.what {
+            Happened::StarTaken { from, won_back, .. } => Some((from, won_back)),
             _ => None,
         })
-        .unwrap_or(false);
+        .take_while(|&(_, back)| !back)
+        .last()
+        .is_some_and(|(from, _)| from == winner);
     people.ring = Some(taker);
     people.history.push(
         year,
@@ -370,7 +417,6 @@ impl Register {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inherit::RAISE_AFTER;
     use crate::people::{Gone, Person, Sex};
     use crate::settlement::SuccessionLaw;
 
@@ -558,6 +604,36 @@ mod tests {
             )),
             1
         );
+    }
+
+    #[test]
+    fn a_ring_taken_twice_still_goes_back_to_the_first_realm() {
+        let (mut r, mut f) = court();
+        f.push(realm(Folk::Men, 5));
+        keep_lesser_rings(&mut r, &f);
+        r.ring = Some(0);
+        for (fallen, winner, loser, holder) in [([1, 0], 1, 0, 6), ([6, 6], 2, 1, 5)] {
+            r.year = year_of(&r, 1, true);
+            loot(&mut r, &f, &fallen[..1], winner, loser);
+            assert_eq!(r.rings[0].holder(), Some(holder));
+            assert_eq!(r.rings[0].taken_from, Some(0));
+            r.year = year_of(&r, 0, true);
+            loot(&mut r, &f, &fallen[1..], winner, loser);
+            assert_eq!(r.ring, Some(holder));
+        }
+        r.year = year_of(&r, 1, true);
+        loot(&mut r, &f, &[5], 0, 2);
+        r.year = year_of(&r, 0, true);
+        loot(&mut r, &f, &[5], 0, 2);
+        assert_eq!(r.rings[0].taken_from, None);
+        let back = |h: &Happened| {
+            matches!(
+                h,
+                Happened::RingLooted { won_back: true, .. }
+                    | Happened::StarTaken { won_back: true, .. }
+            )
+        };
+        assert_eq!(said(&r, back), 2, "the ring and the Star");
     }
 
     #[test]

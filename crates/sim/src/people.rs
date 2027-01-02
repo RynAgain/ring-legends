@@ -602,6 +602,9 @@ pub struct Register {
     /// behind the world, not here, so old saves still read.
     #[serde(skip)]
     pub rings: Vec<crate::LesserRing>,
+    /// Lets the daily look at the rings stop early.
+    #[serde(skip)]
+    pub(crate) rings_seen: crate::lesser::Seen,
     /// The order of master wizards (see 05).
     #[serde(default)]
     pub order: crate::WizardOrder,
