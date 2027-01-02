@@ -22,10 +22,12 @@ pub enum Pose {
     Smash,
     /// Dead, a sheet over the legs.
     Dead,
+    /// At a grave, the head bowed and the hands folded.
+    Mourn,
 }
 
 impl Pose {
-    pub const ALL: [Pose; 12] = [
+    pub const ALL: [Pose; 13] = [
         Pose::Idle,
         Pose::Walk,
         Pose::Dig,
@@ -38,6 +40,7 @@ impl Pose {
         Pose::Down,
         Pose::Smash,
         Pose::Dead,
+        Pose::Mourn,
     ];
 
     /// Frames in the strip of this pose, the same for every look.
@@ -52,16 +55,19 @@ impl Pose {
             | Pose::Fight
             | Pose::Smash => 4,
             Pose::Sleep | Pose::Sit => 2,
-            Pose::Down | Pose::Dead => 1,
+            Pose::Down | Pose::Dead | Pose::Mourn => 1,
         }
     }
 
     /// Whether a look of this stage is drawn in this pose. Babies and
-    /// children only idle, walk and lie down.
+    /// children only idle, walk, lie down and mourn.
     pub fn drawn(self, stage: LifeStage) -> bool {
         match stage {
             LifeStage::Baby => matches!(self, Pose::Idle | Pose::Walk),
-            LifeStage::Child => matches!(self, Pose::Idle | Pose::Walk | Pose::Sleep | Pose::Down),
+            LifeStage::Child => matches!(
+                self,
+                Pose::Idle | Pose::Walk | Pose::Sleep | Pose::Down | Pose::Mourn
+            ),
             LifeStage::Adult | LifeStage::Elder => true,
         }
     }
@@ -507,6 +513,11 @@ pub fn citizen_frames(look: CitizenLook, pose: Pose) -> Vec<Vec<u8>> {
             stain(&mut f);
             vec![f]
         }
+        Pose::Mourn => vec![still(Stance {
+            bow: if look.stage == LifeStage::Child { 1 } else { 2 },
+            arms: [2, 2],
+            ..Stance::default()
+        })],
         Pose::Dead if look.shroud == Shroud::Bones => vec![skeleton()],
         Pose::Dead => {
             let mut f = fallen(&figure(flat, &shut), false);

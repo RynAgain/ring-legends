@@ -14,6 +14,7 @@ mod mesh;
 mod orders;
 mod page;
 mod plants;
+mod plate;
 mod rain;
 mod scene;
 mod slots;
@@ -36,6 +37,8 @@ mod farm_shots;
 pub(crate) mod jewel_shots;
 #[cfg(test)]
 mod magma_shots;
+#[cfg(test)]
+pub(crate) mod mourning_shots;
 #[cfg(test)]
 pub(crate) mod shots;
 #[cfg(test)]

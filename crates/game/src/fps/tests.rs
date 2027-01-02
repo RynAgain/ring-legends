@@ -71,6 +71,24 @@ fn triangles(m: &ChunkMesh) -> usize {
 }
 
 #[test]
+fn a_name_on_a_coffin_is_drawn_and_drawn_again_when_it_changes() {
+    let map = passage();
+    let mut g = grid(&map);
+    let bare = triangles(&built(&g));
+    let p = Pos::new(3, 2, Z);
+    let named = |n: &str| std::collections::BTreeMap::from([(p, n.to_string())]);
+    let here = vec![(0, 0, Z / sim::CHUNK)];
+    assert_eq!(g.set_names(Z, named("Ida Fen")), here);
+    assert!(g.set_names(Z, named("Ida Fen")).is_empty());
+    let drawn = super::plate::strokes("Ida Fen").len() + 1;
+    assert_eq!(triangles(&built(&g)), bare + 2 * drawn);
+    assert_eq!(g.set_names(Z, named("Bo Fen")), here);
+    assert!(g.set_names(Z + 1, Default::default()).is_empty());
+    assert_eq!(g.set_names(Z, Default::default()), here);
+    assert_eq!(triangles(&built(&g)), bare);
+}
+
+#[test]
 fn nothing_unseen_shows_in_the_mesh() {
     let plain = passage();
     let mut secret = passage();

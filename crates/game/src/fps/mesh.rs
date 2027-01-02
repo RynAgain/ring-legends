@@ -3,6 +3,7 @@
 
 use super::atlas::{Atlas, GROUNDS, Lies, Over, Tex, uv};
 use super::plants::{self, Kit};
+use super::plate;
 use super::scene::{BRIM, Cell, Grid, Kind, LAKE, LEVEL, SLAB};
 use crate::render::shapes::{Cube, LEAF, Part, Stuff, UNIT};
 use crate::render::{Decor, PlotLook, PlotStage, TreeLook, noise, trunk_half};
@@ -305,6 +306,33 @@ impl Builder<'_> {
                 *out = (at(corners[i]), [(u - u0) / UNIT, (v - v0) / UNIT], shade);
             }
             self.quad(layer, Tex::Stuff(stuff, dye), face, tint);
+        }
+    }
+
+    /// The brass on a coffin's foot and the name in it.
+    fn plate(&mut self, p: Pos, name: &str) {
+        let ([x0, x1], [y0, y1], out) = plate::PLATE;
+        let (layer, tint) = self.light(p, 0.9);
+        let mut lay = |stuff, [a, b]: [[f32; 2]; 2], out: f32| {
+            let at = |x: f32, y: f32| {
+                let h = (plate::HUNG - y) / UNIT;
+                [
+                    p.x as f32 + x / UNIT,
+                    (p.z as f32 + h) * LEVEL,
+                    p.y as f32 + out / UNIT,
+                ]
+            };
+            let face = [
+                (at(a[0], a[1]), [0.3, 0.3], 1.0),
+                (at(b[0], a[1]), [0.4, 0.3], 1.0),
+                (at(b[0], b[1]), [0.4, 0.4], 1.0),
+                (at(a[0], b[1]), [0.3, 0.4], 1.0),
+            ];
+            self.quad(layer, Tex::Stuff(stuff, material::WOOD), face, tint);
+        };
+        lay(Stuff::Brass, [[x0, y0], [x1, y1]], out);
+        for stroke in plate::strokes(name) {
+            lay(Stuff::Soot, stroke, out + 0.1);
         }
     }
 
@@ -864,6 +892,9 @@ impl Builder<'_> {
         let things = cell.things;
         if let Some(part) = things.part {
             self.shape(p, part, things.made);
+        }
+        if let Some(name) = self.grid.name(p) {
+            self.plate(p, name);
         }
         if let Some(mech) = things.mech {
             match mech.kind {

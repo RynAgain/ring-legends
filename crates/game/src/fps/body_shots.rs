@@ -293,7 +293,7 @@ fn forts() -> [(&'static str, Sim); 3] {
 }
 
 /// The mean, the median, the 99th percentile and the worst, in microseconds.
-fn told(took: &mut [f64]) -> String {
+pub(super) fn told(took: &mut [f64]) -> String {
     took.sort_by(f64::total_cmp);
     let n = took.len();
     format!(

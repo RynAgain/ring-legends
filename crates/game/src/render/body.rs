@@ -459,6 +459,19 @@ pub(super) struct Stance {
     /// On a chair: the legs short.
     pub sit: bool,
     pub shut: bool,
+    /// Rows the head hangs, with the hands folded in front.
+    pub bow: i32,
+}
+
+impl Stance {
+    /// The same with the head where a bow leaves it.
+    fn head(&self) -> Stance {
+        Stance {
+            bob: self.bob + self.bow,
+            shut: self.shut || self.bow > 0,
+            ..*self
+        }
+    }
 }
 
 const CHAIR_TOP: Rgb = [168, 126, 82];
@@ -602,7 +615,7 @@ impl Person {
         let (x0, x1) = b.torso_x();
         self.shield(f, Facing::Front, (x0, x1), b.torso_top() + s.bob);
         self.tail_front(f, s.bob);
-        self.hair_behind(f, s.bob);
+        self.hair_behind(f, s.bob + s.bow);
         self.legs(f, s, false);
         self.torso(f, s.bob, false);
         let tool_side = 0;
@@ -613,9 +626,14 @@ impl Person {
             if s.loaf.is_some() && side == 1 {
                 continue;
             }
-            self.arm(f, side, s.bob, s.arms[side]);
+            if s.bow == 0 {
+                self.arm(f, side, s.bob, s.arms[side]);
+            }
         }
-        self.head_front(f, s);
+        if s.bow > 0 {
+            self.folded_arms(f, (x0 - 1, x1 + 1), s.bob);
+        }
+        self.head_front(f, &s.head());
         if let Some(held) = s.held {
             // Drawn for the eye's left, away from the braid.
             let shoulder = (x0 - 1, b.torso_top() + s.bob + 2);
@@ -681,7 +699,7 @@ impl Person {
         }
         self.tail_back(f, s.bob);
         self.shield(f, Facing::Back, (x0, x1), b.torso_top() + s.bob);
-        self.head_back(f, s.bob);
+        self.head_back(f, s.bob + s.bow);
         if let Some(held) = s.held
             && !low
         {
@@ -1407,6 +1425,20 @@ impl Person {
         }
     }
 
+    /// Both hands together low in front.
+    fn folded_arms(&self, f: &mut Frame, (left, right): (i32, i32), bob: i32) {
+        let y = self.b.torso_top() + bob + 2;
+        let low = (self.b.leg_top() - 2).max(y + 1);
+        for (shoulder, hand) in [(left, 14), (right, 17)] {
+            let mut a = Part::default();
+            a.line((shoulder, y), (hand, low), 2, self.c.tunic);
+            a.stamp(f, OUTLINE);
+        }
+        let mut hands = Part::default();
+        hands.rect(14, 17, low, low + 1, self.c.skin);
+        hands.stamp(f, OUTLINE);
+    }
+
     fn eating_arm(&self, f: &mut Frame, shoulder: (i32, i32), hand: (i32, i32)) {
         let mut arm = Part::default();
         arm.line(shoulder, (hand.0 + 1, hand.1), 2, self.c.tunic);
@@ -1529,7 +1561,7 @@ impl Person {
             hand.rect(x1, x1 + 2, ctop + 3, ctop + 4, c.skin);
             hand.stamp(f, OUTLINE);
         }
-        self.head_side(f, s);
+        self.head_side(f, &s.head());
         if let Some(held) = s.held {
             self.tool(f, shoulder, held, 1);
         } else if let Some(up) = s.loaf {

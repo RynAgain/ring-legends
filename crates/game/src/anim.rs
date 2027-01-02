@@ -53,6 +53,8 @@ pub struct Facts {
     pub hammer: bool,
     /// On a chair, or eating where they stand.
     pub seated: bool,
+    /// Standing at the grave of someone they mourn.
+    pub mourning: bool,
     pub felling: bool,
     pub digging: bool,
     /// Building, crafting, engraving, smoothing or cleaning.
@@ -88,6 +90,7 @@ pub fn facts_of(world: &World, id: CitizenId, moving: bool) -> Facts {
         seated: world.furniture().get(&c.pos) == Some(&Furniture::Chair)
             || c.errand
                 .is_some_and(|e| e.need == Need::Hunger && e.at == c.pos),
+        mourning: world.mourning_at(id).is_some(),
         felling: c.fell.is_some(),
         digging: c.job.is_some_and(|j| world.jobs().get(j).is_some()),
         making: c.build.is_some()
@@ -116,6 +119,8 @@ pub fn pose_from(f: Facts) -> Pose {
         fight_pose(f.hammer)
     } else if f.seated {
         Pose::Sit
+    } else if f.mourning {
+        Pose::Mourn
     } else if f.felling {
         Pose::Chop
     } else if f.digging {
@@ -223,7 +228,7 @@ pub fn frame_index(pose: Pose, step: Step, clock: Clock, who: Who) -> usize {
         }
         Pose::Sleep => cycle(1.2),
         Pose::Sit => cycle(0.7),
-        Pose::Down | Pose::Dead => 0,
+        Pose::Down | Pose::Dead | Pose::Mourn => 0,
     }
 }
 
@@ -402,6 +407,7 @@ pub fn toward(world: &World, id: CitizenId) -> Option<(i32, i32)> {
         c.pray.map(|p| p.at),
         c.revel.map(|r| r.at),
         c.reading.map(|r| r.at),
+        world.mourning_at(id),
         c.errand.map(|e| e.at),
     ];
     if let Some(at) = work.into_iter().flatten().find(near) {
@@ -600,6 +606,13 @@ mod tests {
             Pose::Carry
         );
         assert_eq!(on(Facts { digging: true, ..f }), Pose::Dig);
+        assert_eq!(
+            on(Facts {
+                mourning: true,
+                ..f
+            }),
+            Pose::Mourn
+        );
         assert_eq!(on(Facts { felling: true, ..f }), Pose::Chop);
         assert_eq!(on(Facts { making: true, ..f }), Pose::Craft);
         assert_eq!(

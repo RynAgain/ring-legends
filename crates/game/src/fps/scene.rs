@@ -3,7 +3,7 @@
 
 use crate::render::Decor;
 use sim::{CHUNK, Map, MaterialId, Pos, Shape};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Height of one level in tiles, so a corridor is not a crawl space.
 pub const LEVEL: f32 = 1.25;
@@ -108,6 +108,8 @@ pub struct Grid {
     levels: Vec<Option<Vec<Cell>>>,
     /// Per column, the highest level that is not seen open air.
     roof: Vec<i32>,
+    /// The name on each coffin with somebody in it.
+    names: BTreeMap<Pos, String>,
 }
 
 /// A chunk, by its place in chunks.
@@ -129,6 +131,7 @@ impl Grid {
             size,
             levels: vec![None; size.2 as usize],
             roof: vec![0; (size.0 * size.1) as usize],
+            names: BTreeMap::new(),
         };
         grid.roof_over(map);
         grid
@@ -217,6 +220,25 @@ impl Grid {
         }
         self.levels[z as usize] = Some(cells);
         dirty
+    }
+
+    /// Takes the names on the coffins of level `z` and returns the chunks to
+    /// be drawn again.
+    pub fn set_names(&mut self, z: i32, names: BTreeMap<Pos, String>) -> Vec<Chunk> {
+        let old: BTreeMap<_, _> = self.names.extract_if(.., |p, _| p.z == z).collect();
+        let differs = |p: &&Pos| old.get(p) != names.get(p);
+        let mut dirty: Vec<Chunk> = (old.keys().chain(names.keys()))
+            .filter(differs)
+            .map(|p| (p.x / CHUNK, p.y / CHUNK, p.z / CHUNK))
+            .collect();
+        dirty.sort_unstable();
+        dirty.dedup();
+        self.names.extend(names);
+        dirty
+    }
+
+    pub fn name(&self, p: Pos) -> Option<&str> {
+        self.names.get(&p).map(String::as_str)
     }
 
     /// Outside the map is unseen.

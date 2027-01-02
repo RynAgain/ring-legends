@@ -251,6 +251,11 @@ fn read_level(world: &World, grid: &mut Grid, z: i32, dirty: &mut BTreeSet<Chunk
     if scene::seen(world.map(), z) {
         let decor = level_decor(world, z, false);
         dirty.extend(grid.set_level(world.map(), z, &decor));
+        let coffins = world.graves().iter().filter(|&(p, _)| {
+            p.z == z && world.furniture().get(p) == Some(&sim::Furniture::Coffin)
+        });
+        let names = coffins.map(|(&p, &who)| (p, world.people().get(who).name()));
+        dirty.extend(grid.set_names(z, names.collect()));
     }
 }
 

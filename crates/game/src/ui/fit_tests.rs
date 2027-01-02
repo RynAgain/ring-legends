@@ -489,6 +489,24 @@ fn every_inspector_tab_fits_the_column_at_every_size() {
 }
 
 #[test]
+fn the_page_of_a_mourned_grave_fits_at_every_size() {
+    let sim = crate::fps::mourning_shots::hall();
+    let mut fails = Vec::new();
+    for &grave in sim.world.graves().keys() {
+        let mut view = test_view();
+        view.site_page = Some(hud::SitePage::Grave(grave));
+        let (_, blocks) = float::page(&sim, &view).expect("a page");
+        let page = super::Page { blocks };
+        for (size, layout) in layouts() {
+            let room = float::room(&layout);
+            let lines = page.lines_in(room);
+            check(&mut fails, "grave", &size, &lines, room, false);
+        }
+    }
+    assert!(fails.is_empty(), "{fails:?}");
+}
+
+#[test]
 fn the_gear_tab_fits_with_the_longest_jewellery_at_every_size() {
     use sim::{ItemKind, Quality, material};
     let mut sim = colony(30);
