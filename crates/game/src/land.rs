@@ -20,7 +20,6 @@ pub enum Land {
 }
 
 impl Land {
-    #[cfg(test)]
     pub const ALL: [Land; 8] = [
         Land::Meadow,
         Land::Forest,

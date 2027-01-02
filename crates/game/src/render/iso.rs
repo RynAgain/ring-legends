@@ -233,6 +233,8 @@ pub struct Stamps {
     wedge: [Vec<Texel>; 4],
     /// Furniture drawn so far, by what it is made of.
     shapes: Mutex<HashMap<(Part, MaterialId), Picture>>,
+    /// Trees drawn so far, and the time of the year they show.
+    trees: Mutex<(Year, HashMap<super::TreeLook, Picture>)>,
 }
 
 impl Stamps {
@@ -246,6 +248,7 @@ impl Stamps {
             floor: block_stamp(rot, px, LIP, false),
             wedge: wedge_up.map(|up| wedge_stamp(rot, px, up)),
             shapes: Mutex::default(),
+            trees: Mutex::default(),
         }
     }
 
@@ -266,6 +269,15 @@ impl Stamps {
             )
         };
         shapes.entry((part, made)).or_insert_with(draw).clone()
+    }
+
+    fn tree(&self, look: super::TreeLook, year: Year) -> Picture {
+        let mut trees = self.trees.lock().expect("tree cache");
+        if trees.0 != year {
+            *trees = (year, HashMap::new());
+        }
+        let draw = || Arc::new(tree_sprite(look, year, self.px));
+        trees.1.entry(look).or_insert_with(draw).clone()
     }
 
     pub fn matches(&self, rot: u8, px: i32) -> bool {
@@ -518,7 +530,7 @@ pub fn tree_place(frame: Frame, p: Pos, px: i32, levels: i32) -> (f32, f32, f32)
 type Cell = (
     Piece,
     Vec<[u8; 4]>,
-    Option<Vec<u8>>,
+    Option<Picture>,
     Shape,
     Option<(i32, i32)>,
     Option<Vec<u8>>,
@@ -537,6 +549,7 @@ fn along(map: &Map, p: Pos) -> bool {
 /// Bakes level `z` of chunk `chunk` for a view cut at `view`. `decor` is
 /// that level's, as the top-down view draws it. With `apart` the pixels
 /// leave room for water, as [`Art::part_water`] does.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn bake_layer(
     art: &dyn Art,
@@ -545,17 +558,89 @@ pub fn bake_layer(
     stamps: &Stamps,
     frame: Frame,
     chunk: (i32, i32),
-    (z, view): (i32, i32),
+    level: (i32, i32),
     apart: bool,
 ) -> Layer {
-    let (sx, _, _) = map.size();
-    let mut water = false;
-    let px = art.px();
-    let mut tile = vec![[0; 3]; (px * px) as usize];
-    let mut bare = tile.clone();
-    let mut cells: Vec<Cell> = Vec::new();
-    for ly in 0..CHUNK {
-        for lx in 0..CHUNK {
+    let whole = Bake::new(chunk, level, apart).on(art, map, decor, stamps, frame, || true);
+    whole.expect("never told to stop")
+}
+
+/// A layer being baked, which may take several frames.
+pub struct Bake {
+    chunk: (i32, i32),
+    level: (i32, i32),
+    apart: bool,
+    /// Tiles looked at so far, row by row, and what they came to.
+    next: i32,
+    cells: Vec<Cell>,
+    water: bool,
+    sheet: Option<Sheet>,
+}
+
+/// The image of a layer being filled from its cells.
+struct Sheet {
+    layer: Layer,
+    cells: std::vec::IntoIter<Cell>,
+    /// Where each class of slot starts, its slots a row and those filled.
+    top: [i32; CLASSES],
+    across: [usize; CLASSES],
+    used: [usize; CLASSES],
+}
+
+impl Bake {
+    pub fn new(chunk: (i32, i32), level: (i32, i32), apart: bool) -> Bake {
+        Bake {
+            chunk,
+            level,
+            apart,
+            next: 0,
+            cells: Vec::new(),
+            water: false,
+            sheet: None,
+        }
+    }
+
+    /// Goes on, a tile at least, for as long as `more` says so. The rest
+    /// has to be the same every time.
+    pub fn on(
+        &mut self,
+        art: &dyn Art,
+        map: &Map,
+        decor: &[Decor],
+        stamps: &Stamps,
+        frame: Frame,
+        mut more: impl FnMut() -> bool,
+    ) -> Option<Layer> {
+        if self.sheet.is_none() {
+            if !self.look(art, map, decor, stamps, frame, &mut more) {
+                return None;
+            }
+            let cells = std::mem::take(&mut self.cells);
+            self.sheet = Some(Sheet::new(cells, self.level.0, art.px(), self.water));
+        }
+        let sheet = self.sheet.as_mut()?;
+        let filled = sheet.fill(map, decor, stamps, self.level.0, &mut more);
+        filled.then(|| self.sheet.take().map(|s| s.layer)).flatten()
+    }
+
+    /// Works out the cells, and says whether that is all of them.
+    fn look(
+        &mut self,
+        art: &dyn Art,
+        map: &Map,
+        decor: &[Decor],
+        stamps: &Stamps,
+        frame: Frame,
+        more: &mut dyn FnMut() -> bool,
+    ) -> bool {
+        let (chunk, (z, view)) = (self.chunk, self.level);
+        let (sx, _, _) = map.size();
+        let px = art.px();
+        let mut tile = vec![[0; 3]; (px * px) as usize];
+        let mut bare = tile.clone();
+        while self.next < CHUNK * CHUNK {
+            let (lx, ly) = (self.next % CHUNK, self.next / CHUNK);
+            self.next += 1;
             let (x, y) = (chunk.0 * CHUNK + lx, chunk.1 * CHUNK + ly);
             let p = Pos::new(x, y, z);
             let shape = map.get(p).map_or(Shape::Open, |t| t.shape());
@@ -592,7 +677,7 @@ pub fn bake_layer(
             art.paint(map, flat, p, &mut bare);
             let standing = d
                 .tree
-                .map(|look| tree_sprite(look, art.drawn(), px))
+                .map(|look| stamps.tree(look, art.drawn()))
                 .or_else(|| {
                     stands.then(|| {
                         art.paint(map, d, p, &mut tile);
@@ -602,7 +687,7 @@ pub fn bake_layer(
                                 rgba[i * 4..i * 4 + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
                             }
                         }
-                        rgba
+                        Arc::new(rgba)
                     })
                 });
             let up = (shape == Shape::Ramp)
@@ -635,115 +720,148 @@ pub fn bake_layer(
                 rgba
             });
             let mut face: Vec<_> = bare.iter().map(|&[r, g, b]| [r, g, b, 255]).collect();
-            water |= apart && art.part_water(map, flat, p, &mut face);
+            self.water |= self.apart && art.part_water(map, flat, p, &mut face);
             if shape == Shape::Ramp {
                 clear_marks(&mut face);
             }
-            cells.push((piece, face, standing, shape, up, form));
+            self.cells.push((piece, face, standing, shape, up, form));
+            if self.next < CHUNK * CHUNK && !more() {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+impl Sheet {
+    fn new(cells: Vec<Cell>, z: i32, px: i32, water: bool) -> Sheet {
+        let mut wanted: Vec<usize> = Vec::new();
+        for c in &cells {
+            if extent(c.3, z).is_some() {
+                wanted.push(class_of(Some(block_rows(c.3, c.4.is_some()))));
+            }
+            if c.5.is_some() {
+                wanted.push(class_of(Some(STAMP_H)));
+            }
+            if c.2.is_some() {
+                wanted.push(STANDING);
+            }
+        }
+        let slots = wanted.len();
+        let mut count = [0usize; CLASSES];
+        for &c in &wanted {
+            count[c] += 1;
+        }
+        let w = COLS as i32 * class_size(0, px).1.0;
+        let mut top = [0i32; CLASSES];
+        let mut across = [1usize; CLASSES];
+        let mut h = 0;
+        for class in 0..CLASSES {
+            let (_, (sw, sh)) = (class_size(class, px).0, class_size(class, px).1);
+            across[class] = (w / sw).max(1) as usize;
+            top[class] = h;
+            h += count[class].div_ceil(across[class]) as i32 * sh;
+        }
+        let layer = Layer {
+            w: w as usize,
+            h: h as usize,
+            rgba: vec![0; (w * h) as usize * 4],
+            pieces: Vec::with_capacity(slots),
+            water,
+            rects: Vec::with_capacity(slots),
+            px,
+        };
+        Sheet {
+            layer,
+            cells: cells.into_iter(),
+            top,
+            across,
+            used: [0; CLASSES],
         }
     }
-    let mut wanted: Vec<usize> = Vec::new();
-    for c in &cells {
-        if extent(c.3, z).is_some() {
-            wanted.push(class_of(Some(block_rows(c.3, c.4.is_some()))));
-        }
-        if c.5.is_some() {
-            wanted.push(class_of(Some(STAMP_H)));
-        }
-        if c.2.is_some() {
-            wanted.push(STANDING);
-        }
-    }
-    let slots = wanted.len();
-    let mut count = [0usize; CLASSES];
-    for &c in &wanted {
-        count[c] += 1;
-    }
-    let w = COLS as i32 * class_size(0, px).1.0;
-    let mut top = [0i32; CLASSES];
-    let mut across = [1usize; CLASSES];
-    let mut h = 0;
-    for class in 0..CLASSES {
-        let (_, (sw, sh)) = (class_size(class, px).0, class_size(class, px).1);
-        across[class] = (w / sw).max(1) as usize;
-        top[class] = h;
-        h += count[class].div_ceil(across[class]) as i32 * sh;
-    }
-    let mut layer = Layer {
-        w: w as usize,
-        h: h as usize,
-        rgba: vec![0; (w * h) as usize * 4],
-        pieces: Vec::with_capacity(slots),
-        water,
-        rects: Vec::with_capacity(slots),
-        px,
-    };
-    let mut used = [0usize; CLASSES];
-    let mut put = |layer: &mut Layer, class: usize| -> (u32, u32, u32, u32) {
-        let ((cw, ch), (sw, sh)) = class_size(class, px);
-        let k = used[class];
-        used[class] += 1;
-        let (col, row) = ((k % across[class]) as i32, (k / across[class]) as i32);
+
+    /// The next free slot of `class`.
+    fn put(&mut self, class: usize) -> (u32, u32, u32, u32) {
+        let ((cw, ch), (sw, sh)) = class_size(class, self.layer.px);
+        let k = self.used[class];
+        self.used[class] += 1;
+        let across = self.across[class];
+        let (col, row) = ((k % across) as i32, (k / across) as i32);
         let rect = (
             (col * sw + GUTTER) as u32,
-            (top[class] + row * sh + GUTTER) as u32,
+            (self.top[class] + row * sh + GUTTER) as u32,
             cw as u32,
             ch as u32,
         );
-        layer.rects.push(rect);
+        self.layer.rects.push(rect);
         rect
-    };
-    for (piece, art_px, standing, shape, up, form) in cells {
-        if extent(shape, z).is_some() {
-            let slot = layer.pieces.len();
-            let piece = Piece { slot, ..piece };
-            let class = class_of(Some(block_rows(shape, up.is_some())));
-            let (l, t, _, rows) = put(&mut layer, class);
-            let cut = STAMP_H as usize - rows as usize;
-            let mean = average(&art_px);
-            let stamp = stamps.of(shape, up);
-            for sy in 0..rows as usize {
-                for sx in 0..W as usize {
-                    let texel = stamp[(sy + cut) * W as usize + sx];
-                    let c = match texel.src {
-                        NONE => continue,
-                        MEAN => mean,
-                        i => art_px[i as usize],
-                    };
-                    let [r, g, b] = scale([c[0], c[1], c[2]], u32::from(texel.shade));
-                    let water = scale([255 - c[3]; 3], u32::from(texel.shade))[0];
-                    let o = ((t as usize + sy) * layer.w + l as usize + sx) * 4;
-                    layer.rgba[o..o + 4].copy_from_slice(&[r, g, b, 255 - water.min(254)]);
-                }
-            }
-            layer.pieces.push(piece);
-        }
-        let mut lay = |rgba: &[u8], kind, feet| {
-            let slot = layer.pieces.len();
-            let class = class_of((kind == Kind::Shape).then_some(STAMP_H));
-            let (l, t, wide, tall) = put(&mut layer, class);
-            let row = wide as usize * 4;
-            for sy in 0..tall as usize {
-                let o = ((t as usize + sy) * layer.w + l as usize) * 4;
-                layer.rgba[o..o + row].copy_from_slice(&rgba[sy * row..(sy + 1) * row]);
-            }
-            layer.pieces.push(Piece {
-                slot,
-                kind,
-                feet,
-                ..piece
-            });
-        };
-        if let Some(rgba) = form {
-            lay(&rgba, Kind::Shape, piece.feet);
-        }
-        if let Some(rgba) = standing {
-            let part = decor[(piece.at.y * sx + piece.at.x) as usize].part;
-            let up = part.map_or(0, |part| part.rest() as i32);
-            lay(&rgba, Kind::Standing, piece.feet + up);
-        }
     }
-    layer
+
+    /// Puts cells in, and says whether that was the last of them.
+    fn fill(
+        &mut self,
+        map: &Map,
+        decor: &[Decor],
+        stamps: &Stamps,
+        z: i32,
+        more: &mut dyn FnMut() -> bool,
+    ) -> bool {
+        let sx = map.size().0;
+        while let Some((piece, art_px, standing, shape, up, form)) = self.cells.next() {
+            if extent(shape, z).is_some() {
+                let slot = self.layer.pieces.len();
+                let piece = Piece { slot, ..piece };
+                let class = class_of(Some(block_rows(shape, up.is_some())));
+                let (l, t, _, rows) = self.put(class);
+                let cut = STAMP_H as usize - rows as usize;
+                let mean = average(&art_px);
+                let stamp = stamps.of(shape, up);
+                for sy in 0..rows as usize {
+                    for sx in 0..W as usize {
+                        let texel = stamp[(sy + cut) * W as usize + sx];
+                        let c = match texel.src {
+                            NONE => continue,
+                            MEAN => mean,
+                            i => art_px[i as usize],
+                        };
+                        let [r, g, b] = scale([c[0], c[1], c[2]], u32::from(texel.shade));
+                        let water = scale([255 - c[3]; 3], u32::from(texel.shade))[0];
+                        let o = ((t as usize + sy) * self.layer.w + l as usize + sx) * 4;
+                        self.layer.rgba[o..o + 4].copy_from_slice(&[r, g, b, 255 - water.min(254)]);
+                    }
+                }
+                self.layer.pieces.push(piece);
+            }
+            let mut lay = |rgba: &[u8], kind, feet| {
+                let slot = self.layer.pieces.len();
+                let class = class_of((kind == Kind::Shape).then_some(STAMP_H));
+                let (l, t, wide, tall) = self.put(class);
+                let row = wide as usize * 4;
+                for sy in 0..tall as usize {
+                    let o = ((t as usize + sy) * self.layer.w + l as usize) * 4;
+                    self.layer.rgba[o..o + row].copy_from_slice(&rgba[sy * row..(sy + 1) * row]);
+                }
+                self.layer.pieces.push(Piece {
+                    slot,
+                    kind,
+                    feet,
+                    ..piece
+                });
+            };
+            if let Some(rgba) = form {
+                lay(&rgba, Kind::Shape, piece.feet);
+            }
+            if let Some(rgba) = standing {
+                let part = decor[(piece.at.y * sx + piece.at.x) as usize].part;
+                let up = part.map_or(0, |part| part.rest() as i32);
+                lay(&rgba, Kind::Standing, piece.feet + up);
+            }
+            if !more() {
+                return self.cells.len() == 0;
+            }
+        }
+        true
+    }
 }
 
 /// Replaces the pale chevron a ramp's art carries with the tile's own
@@ -908,6 +1026,14 @@ pub fn column_tops(map: &Map) -> Vec<i32> {
                 .unwrap_or(-1)
         })
         .collect()
+}
+
+/// Whether the year shows on level `z` of a chunk: some of it, or of the
+/// tiles round it, has only sky above.
+pub fn outdoors(tops: &[i32], size: (i32, i32, i32), chunk: (i32, i32), z: i32) -> bool {
+    let span = |at: i32, most: i32| (at * CHUNK - 1).max(0)..((at + 1) * CHUNK + 1).min(most);
+    span(chunk.1, size.1)
+        .any(|y| span(chunk.0, size.0).any(|x| z >= tops[(y * size.0 + x) as usize]))
 }
 
 /// Equal for two bakes of a layer only if they would look the same: what

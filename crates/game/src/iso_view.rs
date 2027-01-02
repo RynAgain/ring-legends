@@ -63,6 +63,8 @@ struct Baked {
     year: Year,
     bytes: usize,
     pieces: usize,
+    /// Itself at a later time of the year, as far as it is baked.
+    next: Option<(Year, Box<iso::Bake>)>,
     /// The mesh and its material, if the layer has anything to show.
     quads: Option<(Entity, Look)>,
 }
@@ -425,7 +427,7 @@ pub(crate) fn draw_iso(
     let tick = world.tick();
     let due = art.marks.values().any(|l| tick >= l.tick + STALE_TICKS);
     let key = (versions, view.z, view.rot, near, ahead);
-    let year = map_art.turn(&sim);
+    let year = map_art.turn(&sim, &view);
     let same = art.drawn.as_ref() == Some(&key) && art.year == year;
     if same && !art.behind && !due {
         return;
@@ -467,6 +469,8 @@ pub(crate) fn draw_iso(
     }
     art.behind = stale.iter().skip(STALE_LEVELS).any(|&(_, same, ..)| !same);
     let mut spent = std::time::Duration::ZERO;
+    let started = std::time::Instant::now();
+    let more = || started.elapsed() < TURN_BUDGET;
     let mut early = 0;
     let wanted = near.iter().map(|&k| (k, false));
     for (key, off) in wanted.chain(ahead.iter().map(|&k| (k, true))) {
@@ -485,7 +489,7 @@ pub(crate) fn draw_iso(
         if read && !turned {
             continue;
         }
-        if read && spent > TURN_BUDGET {
+        if read && !more() {
             art.behind = true;
             continue;
         }
@@ -500,9 +504,10 @@ pub(crate) fn draw_iso(
         let fade = iso::fade(view.z, z);
         let hash = iso::layer_hash(map, tops, &level.marks, (cx, cy), (z, view.z));
         art.stats.looked += 1;
+        // The old picture will do until the new one is whole.
+        let (mut next, mut waits) = (None, false);
         if let Some(b) = art.layers.get_mut(&key)
             && b.hash == hash
-            && !turned
         {
             b.seen = seen;
             if b.fade != fade {
@@ -517,24 +522,40 @@ pub(crate) fn draw_iso(
                     None => {}
                 }
             }
-            continue;
-        }
-        if let Some((e, _)) = art.layers.remove(&key).and_then(|old| old.quads) {
-            commands.entity(e).despawn();
+            if !turned || b.pieces == 0 || !iso::outdoors(tops, size, (cx, cy), z) {
+                b.year = year;
+                continue;
+            }
+            waits = true;
+            next = b.next.take_if(|(at, _)| *at == year);
         }
         early += usize::from(off);
-        let started = std::time::Instant::now();
-        let layer = iso::bake_layer(
+        let baking = std::time::Instant::now();
+        let (_, mut bake) = next.unwrap_or_else(|| {
+            (
+                year,
+                Box::new(iso::Bake::new((cx, cy), (z, view.z), water.ready())),
+            )
+        });
+        let layer = bake.on(
             &*map_art.art,
             map,
             &level.marks,
             art.stamps.as_ref().expect("stamps were just made"),
             frame,
-            (cx, cy),
-            (z, view.z),
-            water.ready(),
+            || !waits || more(),
         );
-        spent += started.elapsed();
+        spent += baking.elapsed();
+        let Some(layer) = layer else {
+            if let Some(b) = art.layers.get_mut(&key) {
+                b.next = Some((year, bake));
+            }
+            art.behind = true;
+            continue;
+        };
+        if let Some((e, _)) = art.layers.remove(&key).and_then(|old| old.quads) {
+            commands.entity(e).despawn();
+        }
         art.stats.baked += 1;
         let bytes = layer.bytes();
         let image = (!layer.pieces.is_empty()).then(|| {
@@ -582,6 +603,7 @@ pub(crate) fn draw_iso(
                 rot: view.rot,
                 fade,
                 year,
+                next: None,
                 bytes,
                 pieces: layer.pieces.len(),
                 quads,

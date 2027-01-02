@@ -90,8 +90,11 @@ pub(crate) struct MapArt {
 
 impl MapArt {
     /// Lets the art follow the time of the year, as far as it is ready to,
-    /// and says what it draws now.
-    pub(crate) fn turn(&mut self, sim: &Sim) -> Year {
+    /// and says what it draws now. It waits while nobody looks from above.
+    pub(crate) fn turn(&mut self, sim: &Sim, view: &View) -> Year {
+        if view.first_person.is_some() {
+            return self.art.drawn();
+        }
         let want = self.turning.almanac.year(sim.era, &sim.world);
         self.art.year(want)
     }
@@ -117,7 +120,7 @@ impl Turning {
 }
 
 /// How long a frame may redraw ground only because the year went on.
-pub(crate) const TURN_BUDGET: std::time::Duration = std::time::Duration::from_millis(3);
+pub(crate) const TURN_BUDGET: std::time::Duration = std::time::Duration::from_millis(2);
 
 /// Sprite images for creatures, made once at start.
 #[derive(Resource)]
@@ -1303,7 +1306,7 @@ pub(crate) fn draw_map(
     let map = sim.world.map();
     let world = &sim.world;
     let art = &mut *art;
-    let year = art.turn(&sim);
+    let year = art.turn(&sim, &view);
     let key = (map_versions(&sim, &view), view.z, view.deep);
     let same = art.drawn == Some(key);
     if same && art.turning.year == year && art.turning.left.is_empty() {
@@ -1333,7 +1336,8 @@ pub(crate) fn draw_map(
     let mut meshes = meshes.filter(|_| water.ready());
     let started = std::time::Instant::now();
     while let Some((cx, cy)) = dirty.next().or_else(|| {
-        let more = started.elapsed() < TURN_BUDGET;
+        // A chunk is drawn whole, which takes about as long again.
+        let more = started.elapsed() < TURN_BUDGET / 2;
         more.then(|| left.pop()).flatten()
     }) {
         let chunk = (cy * art.chunks_wide + cx) as usize;

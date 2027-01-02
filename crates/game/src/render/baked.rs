@@ -204,6 +204,7 @@ const FAR_LEVELS: i32 = 12;
 
 impl Baked {
     pub fn new() -> Baked {
+        snow::prepare(false);
         let walls = |bits: usize| [0, 1, 2, 3].map(|i| bits >> i & 1 == 1);
         let glyph = |on: fn(i32, i32) -> bool| overlay(|dx, dy| on(dx, dy).then_some((GLYPH, 255)));
         Baked {
@@ -225,6 +226,7 @@ impl Baked {
     /// Ground of one tone all over, for tiles of it that are laid side by
     /// side in any order.
     pub fn even() -> Baked {
+        snow::prepare(true);
         let art = Baked {
             even: true,
             ..Baked::new()

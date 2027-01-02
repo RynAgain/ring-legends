@@ -57,11 +57,14 @@ fn frame(app: &mut App) -> Stats {
 /// at, layers baked and levels marked over all of them.
 fn settle(app: &mut App) -> (usize, usize, usize) {
     let mut sum = (0, 0, 0);
-    for _ in 0..64 {
+    for n in 0.. {
         let s = frame(app);
         sum = (sum.0 + s.looked, sum.1 + s.baked, sum.2 + s.marked);
+        if n >= 64 && !app.world().resource::<IsoArt>().behind {
+            break;
+        }
+        assert!(n < 4000, "still behind");
     }
-    assert!(!app.world().resource::<IsoArt>().behind);
     sum
 }
 

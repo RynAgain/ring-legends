@@ -21,6 +21,12 @@ const THIN: u32 = 14;
 /// before it.
 type Flake = (Rgb, u8);
 
+/// Makes the sheet on a thread of its own, as it takes longer than a frame
+/// has, so that it is there before the first snow.
+pub(super) fn prepare(even: bool) {
+    std::thread::spawn(move || sheet(even));
+}
+
 /// The snow of one sheet of ground. With `even`, any tile of it goes on in
 /// any other.
 fn sheet(even: bool) -> &'static [Flake] {
