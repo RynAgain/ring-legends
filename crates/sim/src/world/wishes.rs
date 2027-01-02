@@ -1164,7 +1164,7 @@ impl World {
             return Vec::new();
         }
         let first = (u64::from(person) % parts.len() as u64) as usize;
-        let first = if matches!(parts[0].0, Fact::Hymn { .. }) && person % 3 > 0 {
+        let first = if matches!(parts[0].0, Fact::Hymn { .. }) && !person.is_multiple_of(3) {
             0
         } else {
             first
