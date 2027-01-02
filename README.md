@@ -2,18 +2,35 @@
 
 A colony simulation game in a living, simulated world, written in Rust. Run a settlement in a world with real history: every person has parents and a past, every raider comes from a real home and walks there and back, and every story comes from things that happened in the simulation. The game shows all of it on a clear, mouse-first screen.
 
-Ring Legends started in the spirit of Dwarf Fortress. The aim is to be friendlier to play than DF, to go further than it, and to grow into its own game.
+Ring Legends started in the spirit of Dwarf Fortress. It never reached full parity with DF, and no longer tries to: there is enough of a base now to reshape it into its own game, with its own vision.
 
-> **Status: early development.** M2 to M10 are done: the colony loop, living people, the world and its history, society, books and knowledge, war, machines and fluids, artifacts and magic, and the polish pass. The game runs, but it is not yet a finished game, and save formats change often (save version 113). The stable release is 0.3.0; 0.4.0 is in beta. See [Releases](#releases), [In development](#in-development) and [Roadmap](#roadmap).
+<img src="docs/images/fort-play.jpg" alt="Workshops and beds of an underground fort in the isometric view, with the game's toolbars">
+
+> **Status: early development.** M2 to M10 are done: the colony loop, living people, the world and its history, society, books and knowledge, war, machines and fluids, artifacts and magic, and the polish pass. The game runs, but it is not yet a finished game, and save formats change often (save version 113). The stable release is 0.4.0. See [Releases](#releases) and [Roadmap](#roadmap).
 
 ## Releases
 
 | Channel | Version | Built from | Where it is |
 |---|---|---|---|
-| **Stable** | ![stable](https://img.shields.io/github/v/release/RynAgain/ring-legends?label=stable) | a `v*` tag on `main` | v0.3.0: M0 to M10 done, promoted from beta v0.3.0-beta.52 |
+| **Stable** | ![stable](https://img.shields.io/github/v/release/RynAgain/ring-legends?label=stable) | a `v*` tag on `main` | v0.4.0: M0 to M10 done, promoted from beta v0.4.0-beta.61 |
 | **Beta** | ![beta](https://img.shields.io/github/v/release/RynAgain/ring-legends?include_prereleases&sort=semver&label=beta) | every push to [`gate/integrate`](https://github.com/RynAgain/ring-legends/tree/gate/integrate) that passes the tests | M0 to M10 done, and the work since; see its [README](https://github.com/RynAgain/ring-legends/blob/gate/integrate/README.md) |
 
 Stable is the [latest release](https://github.com/RynAgain/ring-legends/releases/latest). Betas are the [releases](https://github.com/RynAgain/ring-legends/releases) marked Pre-release; the three newest are kept. A beta's saves may not load in the next one.
+
+## Screenshots
+
+All from one played fort: Wildton, 41 citizens, summer of year 503. The winter picture is the same fort run ahead to winter.
+
+| | |
+|---|---|
+| <img src="docs/images/fort-hall.jpg" alt="The dining halls and the library"><br>The dining halls and the library | <img src="docs/images/fort-tavern-citizen.jpg" alt="A citizen's page: looks, habits, past and friends"><br>A citizen's page: looks, habits, past and friends |
+| <img src="docs/images/fort-surface.jpg" alt="Above ground, with the farm inside the wall"><br>Above ground, with the farm inside the wall | <img src="docs/images/fort-winter.jpg" alt="The same fort in winter"><br>The same fort in winter |
+| <img src="docs/images/fort-bedrooms.jpg" alt="A floor of private bedrooms"><br>A floor of private bedrooms | <img src="docs/images/fort-stores.jpg" alt="Stockpiles next to the carpenter and the stonecutter"><br>Stockpiles next to the carpenter and the stonecutter |
+| <img src="docs/images/fort-temple.jpg" alt="The temple, next to the halls"><br>The temple, next to the halls | <img src="docs/images/fort-workshops-top.jpg" alt="The workshops from straight above"><br>The workshops from straight above |
+| <img src="docs/images/fp-farm.jpg" alt="First person: the farm"><br>First person: the farm | <img src="docs/images/fp-outside.jpg" alt="First person: haulers on the grass"><br>First person: haulers on the grass |
+| <img src="docs/images/fp-temple.jpg" alt="First person: the temple"><br>First person: the temple | <img src="docs/images/fp-library.jpg" alt="First person: the library"><br>First person: the library |
+| <img src="docs/images/fp-tavern.jpg" alt="First person: at a table in the hall"><br>First person: at a table in the hall | <img src="docs/images/panel-history.jpg" alt="The history the colony knows, with a map"><br>The history the colony knows, with a map |
+| <img src="docs/images/panel-needs.jpg" alt="What the fort needs, with a Fix button"><br>What the fort needs, with a Fix button | <img src="docs/images/panel-beauty.jpg" alt="The beauty overlay"><br>The beauty overlay |
 
 ## Why another colony game?
 
@@ -67,13 +84,11 @@ The design pillars are in [docs/design/00-vision.md](docs/design/00-vision.md).
 - **Since M10:** an auto-fort director that plans by phase; Fort plan buttons in the Build tray that place a whole fort one phase at a time; per-tile stamp steps; a Tower level stamp that stacks into a tower when the level changes during the drag; a material for every build tool, and items that keep their exact material (sturdiness, finish and room value by material); siege digging and automatic defence; a deeper embark (64 levels, three cavern layers and a magma sea); arrivals dressed for the site; great beasts bound under the caverns until someone digs to them; great monsters whose bodies are made of something (flesh, scale, iron, ice, smoke, fire and more), which changes how they fight, and a page that pauses the game and describes one when it comes; and a world history with 200 first elves and half-elves among Men and elves, towns that dig too deep and become a demon king's warren (or let up three demons), demon kings who hold an artifact of random magic, and heroes remembered for slaying one. Warrens cannot be conquered: a won raid wipes one out and brings the demon's artifact home. A town the colony conquers is left alone by the realms' wars and moves. Men and elves start 200 strong each, the realm nearest the Men is always elven, and wildbloods and orcs are born only while they stay below a share of the Men and elves.
 - **Saves:** quicksave, autosave and load, by world and colony, and a Worlds screen on the title to open or delete a world or a save.
 
-## In development
-
-Not built yet: adventure mode, retiring and reclaiming settlements, several settlements per world, scripting, more schools and mythic artifacts, a grid editor for stamps, a framed Help and History, and undo for more than dig marks and build plans.
-
 ## Roadmap
 
-The full plan, with exit criteria for each milestone, is in [docs/design/08-roadmap.md](docs/design/08-roadmap.md). Every Dwarf Fortress fortress-mode system is mapped to a milestone in [10-df-parity.md](docs/design/10-df-parity.md).
+**Where the milestones ended up.** M0 to M10 were planned around parity with Dwarf Fortress's fortress mode. We never reached full parity. With M10 done we decided we had enough of a base to stop chasing it and begin reshaping the game into its own vision. What comes next is chosen for what makes Ring Legends better, not for what DF has.
+
+The milestones and their exit criteria are in [docs/design/08-roadmap.md](docs/design/08-roadmap.md). The DF systems they were planned from are in [10-df-parity.md](docs/design/10-df-parity.md), kept as a record.
 
 | # | Milestone | State |
 |---|---|---|
@@ -89,11 +104,31 @@ The full plan, with exit criteria for each milestone, is in [docs/design/08-road
 | M9 | Artifacts and magic: learned magic, forging tiers, the First Star | Done: four schools and twenty spells, ley charge and strain, magic items in four material tiers, artifacts and inspiration, the First Star with its wearers, Keepers and the order, curses and Rot, tools claimed by miners and woodcutters, workshop pages, and the ring in the world |
 | M10 | Polish | Done: hubs and tabs, overlays, undo, rebindable keys, stamp suggestions, a first-ten-minutes start, an Arena, and the performance gate |
 
-**Next: a playable first loop** ([14-living-world.md](docs/design/14-living-world.md)): migrants who walk in from real towns, drinking from rivers, skills, then goblin warrens and the raids they send, and the M2 leftovers.
+### What comes next
+
+From the [open issues](https://github.com/RynAgain/ring-legends/issues), roughly in order within each row. There are no dates, and the order can change.
+
+| Area | Planned |
+|---|---|
+| **Goblins and raids** | Goblins who look the part ([#276](https://github.com/RynAgain/ring-legends/issues/276)); rescuing people carried off in a raid ([#277](https://github.com/RynAgain/ring-legends/issues/277)); Horde Law, goblins who take towns ([#278](https://github.com/RynAgain/ring-legends/issues/278)); trolls ([#111](https://github.com/RynAgain/ring-legends/issues/111)) |
+| **Fighting and wounds** | A combat log told blow by blow, and how everyone died ([#273](https://github.com/RynAgain/ring-legends/issues/273)); real body parts, lost limbs, pain and infection ([#269](https://github.com/RynAgain/ring-legends/issues/269)); replacement limbs and eyes ([#270](https://github.com/RynAgain/ring-legends/issues/270)); a Gear tab for squads ([#275](https://github.com/RynAgain/ring-legends/issues/275)); crossbows ([#251](https://github.com/RynAgain/ring-legends/issues/251)); hydras kept out of the shelter ([#81](https://github.com/RynAgain/ring-legends/issues/81)) |
+| **People** | A page and portrait for every living thing ([#265](https://github.com/RynAgain/ring-legends/issues/265)); murder as its own crime ([#204](https://github.com/RynAgain/ring-legends/issues/204)); a new look at skills ([#107](https://github.com/RynAgain/ring-legends/issues/107)) and at needs ([#159](https://github.com/RynAgain/ring-legends/issues/159)) |
+| **Trade and visitors** | Caravans with real cargo from towns with real stores ([#256](https://github.com/RynAgain/ring-legends/issues/256)); visitors and traders who walk on the map ([#266](https://github.com/RynAgain/ring-legends/issues/266)); a Village that needs only a tavern ([#260](https://github.com/RynAgain/ring-legends/issues/260)) |
+| **Land and weather** | More art for each kind of land ([#203](https://github.com/RynAgain/ring-legends/issues/203)); smoothed and engraved stone that looks it ([#271](https://github.com/RynAgain/ring-legends/issues/271)); snow melted for water ([#258](https://github.com/RynAgain/ring-legends/issues/258)); weather for the whole world ([#238](https://github.com/RynAgain/ring-legends/issues/238)); rain that fills ponds and waters crops ([#162](https://github.com/RynAgain/ring-legends/issues/162)); rivers that flow one way ([#66](https://github.com/RynAgain/ring-legends/issues/66)) and falling water with mist ([#58](https://github.com/RynAgain/ring-legends/issues/58), [#90](https://github.com/RynAgain/ring-legends/issues/90)) |
+| **Animals** | Animals for each kind of land ([#164](https://github.com/RynAgain/ring-legends/issues/164)); cats and dogs ([#146](https://github.com/RynAgain/ring-legends/issues/146)); riding ([#165](https://github.com/RynAgain/ring-legends/issues/165)) |
+| **History** | Royal weddings and alliances ([#240](https://github.com/RynAgain/ring-legends/issues/240)); disputed thrones and civil wars ([#241](https://github.com/RynAgain/ring-legends/issues/241)); named ages ([#242](https://github.com/RynAgain/ring-legends/issues/242)); plagues, disasters, faith, heroes and discoveries ([#243](https://github.com/RynAgain/ring-legends/issues/243), [#244](https://github.com/RynAgain/ring-legends/issues/244), [#245](https://github.com/RynAgain/ring-legends/issues/245), [#246](https://github.com/RynAgain/ring-legends/issues/246), [#247](https://github.com/RynAgain/ring-legends/issues/247)); ruins and battlefields with real remains ([#248](https://github.com/RynAgain/ring-legends/issues/248)) |
+| **Names and magic** | Spells that make more sense ([#103](https://github.com/RynAgain/ring-legends/issues/103)); names in their maker's language ([#148](https://github.com/RynAgain/ring-legends/issues/148), [#149](https://github.com/RynAgain/ring-legends/issues/149)); magic items and magic buildings only from those born with the gift ([#163](https://github.com/RynAgain/ring-legends/issues/163), [#166](https://github.com/RynAgain/ring-legends/issues/166)); gems and jewellery, the last part ([#218](https://github.com/RynAgain/ring-legends/issues/218)) |
+| **Building** | Bridges that turn or lift as one building ([#147](https://github.com/RynAgain/ring-legends/issues/147)); mine and large tower stamps ([#160](https://github.com/RynAgain/ring-legends/issues/160), [#161](https://github.com/RynAgain/ring-legends/issues/161)) |
+| **Auto fort** | A 250-person fort planned from the start and built in phases ([#131](https://github.com/RynAgain/ring-legends/issues/131)); work priorities by need and skill ([#207](https://github.com/RynAgain/ring-legends/issues/207)); enough drink on dry sites ([#186](https://github.com/RynAgain/ring-legends/issues/186)); gates that stay put ([#200](https://github.com/RynAgain/ring-legends/issues/200)) |
+| **Speed and screens** | Smoother isometric view ([#173](https://github.com/RynAgain/ring-legends/issues/173)); fewer slow moments in large forts ([#214](https://github.com/RynAgain/ring-legends/issues/214), [#183](https://github.com/RynAgain/ring-legends/issues/183), [#140](https://github.com/RynAgain/ring-legends/issues/140), [#142](https://github.com/RynAgain/ring-legends/issues/142)); alerts that do not pile up over the map ([#15](https://github.com/RynAgain/ring-legends/issues/15)); panels that show more on small windows ([#184](https://github.com/RynAgain/ring-legends/issues/184), [#254](https://github.com/RynAgain/ring-legends/issues/254)); water depth in numbers ([#232](https://github.com/RynAgain/ring-legends/issues/232)) |
+| **First person** | More to do as a citizen of your own fort ([#177](https://github.com/RynAgain/ring-legends/issues/177)) |
+| **After 1.0** | [Adventure mode](#adventure-mode) ([#174](https://github.com/RynAgain/ring-legends/issues/174)) |
+
+Also wanted, without an issue yet: several settlements in one world, retiring and reclaiming them, scripting, more schools and mythic artifacts, a grid editor for stamps, a framed Help and History, and undo for more than dig marks and build plans.
 
 ## Fortress mode
 
-Fortress mode is the main game, and everything above serves it. You found a settlement on a site you pick, and you dig, build, farm, craft and defend it through the years, while the world around it carries on. The plan for 1.0 is parity with DF's fortress mode, plus what it never had: legible systems, a stable long game, real machines, books that carry knowledge, and learned magic. A lost colony is not the end: new settlers can be sent to reclaim the site, and the ruins of the old one stay where they fell.
+Fortress mode is the main game, and everything above serves it. You found a settlement on a site you pick, and you dig, build, farm, craft and defend it through the years, while the world around it carries on. The plan for 1.0 is no longer parity with DF's fortress mode, but a game with its own strengths: legible systems, a stable long game, real machines, books that carry knowledge, and learned magic. A lost colony is not the end: new settlers can be sent to reclaim the site, and the ruins of the old one stay where they fell.
 
 ## Adventure mode
 

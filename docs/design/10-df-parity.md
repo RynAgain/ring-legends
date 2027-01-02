@@ -1,5 +1,7 @@
 # Dwarf Fortress feature parity
 
+> **Kept as a record.** Full parity was never reached and is no longer the goal. After M10 there was enough of a base to begin reshaping the game into its own vision. The text below is the plan M0 to M10 were built from. What comes next is in the [README](../../README.md#what-comes-next).
+
 Goal: every major system a DF fortress-mode player relies on has a planned home in Ring Legends, either matched, improved or deliberately replaced. Nothing is quietly dropped.
 
 This list comes from DF's publicly documented gameplay (genre mechanics only). We never copy DF code, data, names or text (see 00, IP rules).
