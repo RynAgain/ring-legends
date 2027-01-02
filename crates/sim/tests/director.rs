@@ -1,8 +1,8 @@
 //! The auto fort director: phases, the Defence part, the save, and a
 //! Full auto colony of seven run for a year.
 use sim::{
-    AutoPart, CHUNK, Command, DAY_TICKS, Death, Event, Favour, Map, MechKind, Need, Phase, Piece,
-    Pos, Preset, Rng, RoomFor, Shape, Tile, World, material,
+    AutoPart, BloodKind, BloodMark, CHUNK, Command, DAY_TICKS, Death, Event, Favour, MOST_BLOOD,
+    Map, MechKind, Need, Phase, Piece, Pos, Preset, Rng, RoomFor, Shape, Tile, World, material,
 };
 
 const SURFACE: i32 = 10;
@@ -426,6 +426,45 @@ fn nothing_moves_while_every_part_is_off() {
     run(&mut w, DAY_TICKS * 10);
     assert_eq!(w.auto_phase(), Phase::Found);
     assert_eq!(w.auto_phase_why(), "The colony is new");
+}
+
+/// The same colony with blood all over it and without does the same work.
+#[test]
+fn a_full_auto_colony_neither_cleans_blood_nor_stalls_on_it() {
+    let mut clean = dug_colony(7);
+    clean.submit(Command::SetAutoPreset {
+        preset: Preset::FullAuto,
+    });
+    clean.step();
+    let saved = clean.save_bytes();
+    let mut clean = World::load_bytes(&saved).expect("loads");
+    let mut bloody = World::load_bytes(&saved).expect("loads");
+    let floors: Vec<Pos> = (0..2 * CHUNK * 2 * CHUNK)
+        .map(|i| (i % (2 * CHUNK), i / (2 * CHUNK)))
+        .flat_map(|(x, y)| [Pos::new(x, y, SURFACE), Pos::new(x, y, SURFACE - 1)])
+        .filter(|&p| clean.map().walkable(p))
+        .collect();
+    for day in 0..12 {
+        for &p in &floors {
+            let pool = BloodMark {
+                kind: BloodKind::Blood,
+                amount: MOST_BLOOD,
+                age: 0,
+            };
+            bloody.lay_blood(p, pool);
+        }
+        for _ in 0..DAY_TICKS {
+            clean.step();
+            bloody.step();
+            assert_eq!(clean.events(), bloody.events(), "day {day}");
+            assert!(bloody.citizens().iter().all(|(_, c)| c.clean.is_none()));
+        }
+        assert!(bloody.scrub_marks().is_empty());
+    }
+    assert!(clean.auto_log().next().is_some(), "it was at work");
+    bloody.stop_blood_for_tests();
+    clean.stop_blood_for_tests();
+    assert_eq!(clean.state_hash(), bloody.state_hash());
 }
 
 #[test]

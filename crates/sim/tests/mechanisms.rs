@@ -519,11 +519,11 @@ fn the_safety_holds_the_piston_back_while_a_citizen_stands_in_the_way() {
             .iter()
             .any(|e| matches!(e, Event::CitizenDied { .. }))
     );
-    assert!(w.gore().is_empty());
+    assert!(w.blood().is_empty());
 }
 
 #[test]
-fn with_the_safety_off_a_piston_crushes_the_citizen_and_leaves_gore() {
+fn with_the_safety_off_a_piston_crushes_the_citizen_and_leaves_blood() {
     let mut w = yard();
     configure(&mut w, 3, false);
     let tile = zone(3)[1];
@@ -554,7 +554,7 @@ fn with_the_safety_off_a_piston_crushes_the_citizen_and_leaves_gore() {
             .iter()
             .any(|e| matches!(e, Event::PistonMoved { crushed, .. } if *crushed >= 1))
     );
-    assert_eq!(w.gore().keys().copied().collect::<Vec<_>>(), vec![tile]);
+    assert_eq!(w.blood().keys().copied().collect::<Vec<_>>(), vec![tile]);
 }
 
 #[test]
@@ -648,7 +648,7 @@ fn a_piston_can_only_be_set_while_drawn_back_and_reach_is_clamped() {
 }
 
 #[test]
-fn the_state_hash_and_a_save_hold_pistons_and_gore() {
+fn the_state_hash_and_a_save_hold_pistons_and_blood() {
     let mut w = yard();
     configure(&mut w, 3, false);
     let bare = w.state_hash();
@@ -660,10 +660,10 @@ fn the_state_hash_and_a_save_hold_pistons_and_gore() {
     pull(&mut w);
     run(&mut w, 600, extended);
     assert_ne!(w.state_hash(), bare);
-    assert!(!w.gore().is_empty());
+    assert!(!w.blood().is_empty());
     let back = World::load_bytes(&w.save_bytes()).unwrap();
     assert_eq!(back.state_hash(), w.state_hash());
-    assert_eq!(back.gore(), w.gore());
+    assert_eq!(back.blood(), w.blood());
     assert_eq!(back.mechanisms(), w.mechanisms());
     assert_eq!(back.check_invariants(), Ok(()));
 }
@@ -840,7 +840,7 @@ fn crush_one(w: &mut World) -> Pos {
     });
     throw(w, true);
     throw(w, false);
-    assert_eq!(w.gore().keys().copied().collect::<Vec<_>>(), vec![tile]);
+    assert_eq!(w.blood().keys().copied().collect::<Vec<_>>(), vec![tile]);
     tile
 }
 
@@ -853,24 +853,23 @@ fn mark_gore(w: &mut World, at: Pos, on: bool) {
 }
 
 #[test]
-fn gore_fades_after_a_season() {
+fn blood_under_a_piston_goes_after_five_days() {
     let mut w = yard();
     let tile = crush_one(&mut w);
-    let left = sim::GORE_FADE - (w.tick() - w.gore()[&tile]);
-    run(&mut w, left - 2 * sim::DAY_TICKS, |_| false);
-    assert!(w.gore().contains_key(&tile), "still there a day early");
-    run(&mut w, 4 * sim::DAY_TICKS, |_| false);
-    assert!(w.gore().is_empty(), "washed away after a season");
+    run(&mut w, 4 * sim::DAY_TICKS - 100, |_| false);
+    assert!(w.blood().contains_key(&tile), "still there a day early");
+    run(&mut w, 2 * sim::DAY_TICKS, |_| false);
+    assert!(w.blood().is_empty(), "gone after five days");
 }
 
 #[test]
-fn a_clean_order_sends_a_citizen_to_scrub_the_gore_away() {
+fn a_clean_order_sends_a_citizen_to_scrub_the_blood_away() {
     let mut w = yard();
     let tile = crush_one(&mut w);
     mark_gore(&mut w, tile, true);
     assert!(w.scrub_marks().contains(&tile));
-    run(&mut w, 900, |w| w.gore().is_empty());
-    assert!(w.gore().is_empty(), "scrubbed");
+    run(&mut w, 900, |w| w.blood().is_empty());
+    assert!(w.blood().is_empty(), "scrubbed");
     assert!(w.scrub_marks().is_empty());
     assert!(w.citizens().iter().all(|(_, c)| c.clean.is_none()));
 }
@@ -885,32 +884,32 @@ fn scrubbing_takes_time_once_the_cleaner_is_on_the_tile() {
             .iter()
             .any(|(_, c)| c.clean.is_some_and(|k| k.at == c.pos))
     });
-    assert!(w.gore().contains_key(&tile));
+    assert!(w.blood().contains_key(&tile));
     for _ in 0..5 {
         w.step();
     }
-    assert!(w.gore().contains_key(&tile), "still scrubbing");
+    assert!(w.blood().contains_key(&tile), "still scrubbing");
 }
 
 #[test]
-fn without_a_clean_order_the_gore_stays_and_an_order_can_be_taken_back() {
+fn without_a_clean_order_the_blood_stays_and_an_order_can_be_taken_back() {
     let mut w = yard();
     let tile = crush_one(&mut w);
-    run(&mut w, 900, |_| false);
-    assert!(w.gore().contains_key(&tile));
+    run(&mut w, 500, |_| false);
+    assert!(w.blood().contains_key(&tile));
     mark_gore(&mut w, tile, true);
     mark_gore(&mut w, tile, false);
     assert!(w.scrub_marks().is_empty());
-    run(&mut w, 900, |_| false);
-    assert!(w.gore().contains_key(&tile));
+    run(&mut w, 500, |_| false);
+    assert!(w.blood().contains_key(&tile));
 }
 
 #[test]
-fn only_gore_tiles_can_be_marked_and_hauling_citizens_do_the_cleaning() {
+fn only_bloody_tiles_can_be_marked_and_hauling_citizens_do_the_cleaning() {
     let mut w = yard();
     let tile = crush_one(&mut w);
     mark_gore(&mut w, Pos::new(6, 1, Z), true);
-    assert!(w.scrub_marks().is_empty(), "no gore there");
+    assert!(w.scrub_marks().is_empty(), "no blood there");
     let (cid, _) = w.citizens().iter().next().unwrap();
     w.submit(Command::SetLabors {
         citizen: cid,
@@ -918,17 +917,17 @@ fn only_gore_tiles_can_be_marked_and_hauling_citizens_do_the_cleaning() {
     });
     mark_gore(&mut w, tile, true);
     run(&mut w, 900, |_| false);
-    assert!(w.gore().contains_key(&tile), "nobody holds the labor");
+    assert!(w.blood().contains_key(&tile), "nobody holds the labor");
     w.submit(Command::SetLabors {
         citizen: cid,
         labors: sim::Labors::HAULING,
     });
-    run(&mut w, 900, |w| w.gore().is_empty());
-    assert!(w.gore().is_empty());
+    run(&mut w, 900, |w| w.blood().is_empty());
+    assert!(w.blood().is_empty());
 }
 
 #[test]
-fn gore_orders_and_cleaners_are_in_the_hash_and_the_save() {
+fn blood_orders_and_cleaners_are_in_the_hash_and_the_save() {
     let mut w = yard();
     let tile = crush_one(&mut w);
     let plain = w.state_hash();
