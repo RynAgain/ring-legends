@@ -645,6 +645,10 @@ impl View {
                 self.feel.toggle_other_plans();
                 self.keep_feel();
             }
+            Action::ToggleBlood => {
+                self.feel.toggle_blood();
+                self.keep_feel();
+            }
             Action::SetOverlay(overlay) => self.overlay = overlay,
             Action::GoLevel(_) => {}
             Action::TogglePause | Action::Speed(_) => {}
@@ -1555,6 +1559,7 @@ impl View {
             | Action::NextUiScale
             | Action::NextNameTags
             | Action::ToggleOtherPlans
+            | Action::ToggleBlood
             | Action::ClearFilter
             | Action::SetDifficulty(_)
             | Action::SetSiegeDig(_)

@@ -21,7 +21,9 @@ use crate::shell_spawn::{
     AnimalSprite, BodySprite, CitizenSprite, MainCamera, MonsterSprite, RaiderSprite, UiButton,
     button_color, button_row,
 };
-use crate::systems::{Looks, citizen_look, level_decor, raider_look, sim_time, sync_monsters};
+use crate::systems::{
+    Looks, citizen_look, hide_blood, level_decor, raider_look, sim_time, sync_monsters,
+};
 use crate::tools::{Category, Tool};
 use crate::view::View;
 use crate::water::Survey;
@@ -123,6 +125,8 @@ fn wanted(view: Option<Res<View>>, session: Option<Res<Session>>) -> bool {
 #[derive(Resource)]
 pub(super) struct Session {
     pub(super) who: CitizenId,
+    /// Blood shows.
+    blood: bool,
     era: u64,
     pub(super) grid: Grid,
     pub(super) eye: Eye,
@@ -247,9 +251,12 @@ struct Stores<'w> {
     survey: Res<'w, Survey>,
 }
 
-fn read_level(world: &World, grid: &mut Grid, z: i32, dirty: &mut BTreeSet<Chunk>) {
+fn read_level(world: &World, grid: &mut Grid, z: i32, blood: bool, dirty: &mut BTreeSet<Chunk>) {
     if scene::seen(world.map(), z) {
-        let decor = level_decor(world, z, false);
+        let mut decor = level_decor(world, z, false);
+        if !blood {
+            hide_blood(&mut decor);
+        }
         dirty.extend(grid.set_level(world.map(), z, &decor));
         let coffins = world.graves().iter().filter(|&(p, _)| {
             p.z == z && world.furniture().get(p) == Some(&sim::Furniture::Coffin)
@@ -304,7 +311,8 @@ fn enter_or_leave(
             view.status = None;
             view.tool = Tool::Select;
             sim.world.submit(Command::Play { citizen: Some(id) });
-            let session = start(&mut commands, &sim, id, &mut stores);
+            let blood = view.feel.blood == 1;
+            let session = start(&mut commands, &sim, id, blood, &mut stores);
             commands.insert_resource(session);
         }
         (None, Some(session)) => {
@@ -379,7 +387,13 @@ fn point(cursor: &mut Query<&mut CursorOptions>, held: bool) {
     }
 }
 
-fn start(commands: &mut Commands, sim: &Sim, who: CitizenId, stores: &mut Stores) -> Session {
+fn start(
+    commands: &mut Commands,
+    sim: &Sim,
+    who: CitizenId,
+    blood: bool,
+    stores: &mut Stores,
+) -> Session {
     let world = &sim.world;
     let at = world.citizens().get(who).expect("checked").pos;
     let mut grid = Grid::new(world.map());
@@ -388,7 +402,7 @@ fn start(commands: &mut Commands, sim: &Sim, who: CitizenId, stores: &mut Stores
     let mut unread = Vec::new();
     for z in 0..depth {
         if (z - at.z).abs() <= AT_ONCE {
-            read_level(world, &mut grid, z, &mut dirty);
+            read_level(world, &mut grid, z, blood, &mut dirty);
         } else {
             unread.push(z);
         }
@@ -484,6 +498,7 @@ fn start(commands: &mut Commands, sim: &Sim, who: CitizenId, stores: &mut Stores
     let year = art.year(almanac.year(sim.era, world));
     Session {
         who,
+        blood,
         era: sim.era,
         yaw: open_way(&grid, eye.tile()),
         pitch: -0.1,
@@ -792,7 +807,13 @@ fn refresh(sim: Res<Sim>, session: Option<ResMut<Session>>) {
         session.version = world.map().version();
         session.grid.roof_over(world.map());
     }
-    read_level(world, &mut session.grid, z, &mut session.dirty);
+    read_level(
+        world,
+        &mut session.grid,
+        z,
+        session.blood,
+        &mut session.dirty,
+    );
 }
 
 pub(super) fn bevy_mesh(quads: Quads) -> Mesh {

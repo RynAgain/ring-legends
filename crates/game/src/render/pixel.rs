@@ -450,15 +450,6 @@ fn piston_pixel(look: MechLook, px: i32, py: i32) -> Option<Rgb> {
     Some(if arrow { [200, 60, 50] } else { base })
 }
 
-/// A few dark red splashes.
-pub(super) fn gore_pixel(px: i32, py: i32) -> Option<Rgb> {
-    const SPLASH: [(i32, i32, i32); 4] = [(9, 10, 4), (20, 8, 3), (14, 21, 5), (24, 24, 3)];
-    SPLASH
-        .iter()
-        .any(|&(x, y, r)| (px - x).pow(2) + (py - y).pow(2) <= r * r)
-        .then_some([120, 18, 18])
-}
-
 /// Colour of a piece's plan: its blanket, bench or block.
 pub fn piece_color(piece: Piece) -> Rgb {
     match piece {

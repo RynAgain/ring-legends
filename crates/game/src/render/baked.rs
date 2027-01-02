@@ -3,13 +3,14 @@
 //! thing drawn over a tile into an overlay, so painting a tile copies and
 //! blends pixels instead of working each one out.
 
+use super::blood;
 use super::body::citizen_sprite;
 use super::flora::plant_pixel;
 use super::pixel::{
     DIGIT_BACK, GLYPH, OPEN_DARK, PLAN, PX, SPRITE, STOCKPILE_HATCH, UNKNOWN, UNREACHABLE_BACK,
-    animal_sprite, dig_color, digit_pixel, fleck, goods_color, goods_pixel, gore_pixel,
-    is_ramp_glyph, is_stair_glyph, item_pixel, material_color, mech_pixel, mix, monster_sprite,
-    noise, plot_pixel, scale, standing_tree, tree_pixel, tree_shadow, zone_color,
+    animal_sprite, dig_color, digit_pixel, fleck, goods_color, goods_pixel, is_ramp_glyph,
+    is_stair_glyph, item_pixel, material_color, mech_pixel, mix, monster_sprite, noise, plot_pixel,
+    scale, standing_tree, tree_pixel, tree_shadow, zone_color,
 };
 use super::shapes::{Dot, Part, from_above};
 use super::snow;
@@ -78,7 +79,8 @@ enum Layer {
     Goods(Goods),
     Item(ItemLook),
     Mech(MechLook, MaterialId),
-    Gore,
+    /// How it looks, and in which painting.
+    Blood(sim::BloodLook, u8),
     Mark(Mark),
     Roof,
     Ghost(Ghost),
@@ -453,6 +455,7 @@ impl Baked {
                 Layer::Zone(kind, soil && Around::of(map, p).sky)
             }),
             decor.plot.map(Layer::Plot),
+            (decor.blood).map(|look| Layer::Blood(look, blood::variant(p))),
             decor.plant.map(Layer::Plant),
             decor.tree.map(Layer::Tree),
             decor.part.map(|part| Layer::Part(part, decor.made)),
@@ -460,7 +463,6 @@ impl Baked {
             decor.plan.map(Layer::Plan).or(decor.site.map(Layer::Site)),
             decor.goods.map(Layer::Goods),
             decor.mech.map(|m| Layer::Mech(m, decor.made)),
-            decor.gore.then_some(Layer::Gore),
             decor.item.map(Layer::Item),
             decor.mark.map(Layer::Mark),
             (decor.up || decor.down).then_some(Layer::Elsewhere {
@@ -492,7 +494,7 @@ impl Art for Baked {
 
     /// Unrevealed tiles are unknown rock and open tiles a dim view of what
     /// is below. Over the tile come, in order: stockpile hatching, zone
-    /// tint, plot, tree, furniture, site, goods, item and designation.
+    /// tint, plot, blood, tree, furniture, site, goods, item and designation.
     fn paint(&self, map: &Map, decor: Decor, p: Pos, out: &mut [Rgb]) {
         self.paint_over(map, decor, p, None, out);
     }
@@ -741,7 +743,7 @@ fn bake_layer(layer: Layer, year: Year) -> Overlay {
         Layer::Mech(look, made) => overlay(move |dx, dy| {
             mech_pixel(look, dx, dy).map(|c| (wood::furnish(c, made, dx, dy), 255))
         }),
-        Layer::Gore => overlay(|dx, dy| gore_pixel(dx, dy).map(|c| (c, 230))),
+        Layer::Blood(look, variant) => blood::over(look, variant),
         Layer::Goods(goods) => overlay(|dx, dy| goods_pixel(goods, dx, dy).map(|c| (c, 255))),
         Layer::Item(item) => overlay(|dx, dy| item_pixel(item, dx, dy).map(|c| (c, 255))),
         Layer::Mark(mark) => {

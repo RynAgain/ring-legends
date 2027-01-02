@@ -4,6 +4,7 @@
 
 pub(crate) mod baked;
 pub(crate) mod bins;
+pub(crate) mod blood;
 pub(crate) mod body;
 mod bone_art;
 mod creature_frames;
@@ -375,8 +376,8 @@ pub struct Decor {
     pub plot: Option<PlotLook>,
     pub item: Option<ItemLook>,
     pub mech: Option<MechLook>,
-    /// Where something died under a piston wall.
-    pub gore: bool,
+    /// Blood on the ground.
+    pub blood: Option<sim::BloodLook>,
     /// What the level above has over this tile, drawn faint.
     pub ghost: Option<Ghost>,
     /// A plan or job on a level above (`up`) or below (`down`) this tile.
@@ -1097,11 +1098,16 @@ pub fn lay_gems(
     }
 }
 
-/// Marks the tiles on level `z` where something was crushed.
-pub fn lay_gore(map: &Map, decor: &mut [Decor], gore: impl Iterator<Item = Pos>, z: i32) {
+/// Lays the blood on level `z` in `decor`.
+pub fn lay_blood(
+    map: &Map,
+    decor: &mut [Decor],
+    blood: impl Iterator<Item = (Pos, sim::BloodLook)>,
+    z: i32,
+) {
     let sx = map.size().0;
-    for p in gore.filter(|p| p.z == z) {
-        decor[(p.y * sx + p.x) as usize].gore = true;
+    for (p, look) in blood.filter(|(p, _)| p.z == z) {
+        decor[(p.y * sx + p.x) as usize].blood = Some(look);
     }
 }
 

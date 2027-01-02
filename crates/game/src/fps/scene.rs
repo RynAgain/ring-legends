@@ -88,6 +88,7 @@ fn things(d: Decor) -> Decor {
         item: d.item,
         goods: d.goods,
         mech: d.mech,
+        blood: d.blood,
         plot: d.plot,
         water: d.water,
         magma: d.magma,
@@ -203,7 +204,18 @@ impl Grid {
         let mut dirty = Vec::new();
         for (column, &cell) in cells.iter().enumerate() {
             let (x, y) = (column as i32 % sx, column as i32 / sx);
-            if cell == self.cell(Pos::new(x, y, z)) {
+            let old = self.cell(Pos::new(x, y, z));
+            if cell == old {
+                continue;
+            }
+            let (mut a, mut b) = (cell, old);
+            (a.things.blood, b.things.blood) = (None, None);
+            if a == b {
+                // Blood lights and shades nothing around it.
+                let own = (x / CHUNK, y / CHUNK, z / CHUNK);
+                if !dirty.contains(&own) {
+                    dirty.push(own);
+                }
                 continue;
             }
             let span =

@@ -155,8 +155,7 @@ impl World {
         let out = postcard::to_extend(&self.snow, out).expect("snow always serializes");
         let out = postcard::to_extend(&self.people().feuds, out).expect("feuds always serialize");
         let out = postcard::to_extend(self.mourning(), out).expect("graves always serialize");
-        let out =
-            postcard::to_extend(&self.sets_to_save(), out).expect("clothes always serialize");
+        let out = postcard::to_extend(&self.sets_to_save(), out).expect("clothes always serialize");
         let mut out = postcard::to_extend(&self.blood, out).expect("blood always serializes");
         out.push(u8::from(self.debug_used()));
         out

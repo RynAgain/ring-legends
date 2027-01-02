@@ -5055,7 +5055,7 @@ mod tests {
     }
 
     #[test]
-    fn the_clean_orders_are_buttons_in_orders_and_a_drag_marks_or_unmarks_gore() {
+    fn the_clean_orders_are_buttons_in_orders_and_a_drag_marks_or_unmarks_blood() {
         let orders = CATEGORIES
             .iter()
             .find(|c| c.0 == Category::Orders)

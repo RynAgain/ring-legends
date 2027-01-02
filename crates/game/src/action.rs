@@ -401,6 +401,8 @@ pub(crate) enum Action {
     NextNameTags,
     /// Shows or hides the plans on other levels over the viewed one.
     ToggleOtherPlans,
+    /// Shows or hides blood on the ground.
+    ToggleBlood,
     /// Clears the citizen list's find text.
     ClearFilter,
     /// Makes the selected citizen a doctor, or not.

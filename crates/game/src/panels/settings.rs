@@ -44,6 +44,11 @@ pub(crate) fn settings_page(feel: &feel::Feel, debug: bool) -> Page {
                     Action::ToggleOtherPlans,
                 )]),
                 Block::Line(vec![widgets::toggle(
+                    &format!("Blood: {}", if feel.blood == 1 { "On" } else { "Off" }),
+                    feel.blood == 1,
+                    Action::ToggleBlood,
+                )]),
+                Block::Line(vec![widgets::toggle(
                     &format!(
                         "Debug panel: {}",
                         if feel.debug_panel == 1 { "On" } else { "Off" }

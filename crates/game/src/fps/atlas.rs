@@ -7,7 +7,7 @@ use crate::render::shapes::{Part, Stuff};
 use crate::render::{
     Art, Decor, Goods, ItemLook, Mark, MechLook, PlotLook, Rgb, TreeLook, noise, scale, trunk_side,
 };
-use crate::render::{flora, snow};
+use crate::render::{blood, flora, snow};
 use crate::year::Year;
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{Image, ImageSampler};
@@ -51,6 +51,8 @@ pub enum Tex {
     /// on it.
     Grown(Rgb, Rgb, Turns, bool),
     Mech(MechLook),
+    /// Wet blood by its kind, amount and painting.
+    Blood(sim::BloodKind, u8, u8),
 }
 
 /// Plans and areas, which the floor or wall shows through.
@@ -437,6 +439,12 @@ fn paint(art: &dyn Art, tex: Tex) -> Vec<[u8; 4]> {
                 ..none
             },
         ),
+        Tex::Blood(kind, size, variant) => (0..PX * PX)
+            .map(|i| {
+                let c = blood::pixel(kind, size, variant, (i % PX) as i32, (i / PX) as i32);
+                c.map_or([0; 4], |[r, g, b]| [r, g, b, 255])
+            })
+            .collect(),
         Tex::Mech(mech) => with(Decor {
             mech: Some(mech),
             ..none

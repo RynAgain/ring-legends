@@ -295,7 +295,7 @@ fn an_empty_coffin_says_when_it_stands_outside_a_tomb() {
 
 /// Puts food and drink where the fort began every few days, so that a fort
 /// left to itself does not starve before the count is done.
-fn feed(world: &mut World, tick: u32) {
+pub(super) fn feed(world: &mut World, tick: u32) {
     if !tick.is_multiple_of(1000) {
         return;
     }
@@ -310,7 +310,7 @@ fn feed(world: &mut World, tick: u32) {
 }
 
 /// A fort that has run itself for some days.
-fn grown(seed: u64, ticks: u32) -> World {
+pub(super) fn grown(seed: u64, ticks: u32) -> World {
     let mut sim = crate::new_sim(seed, crate::AREA);
     let world = &mut sim.world;
     world.submit(Command::SetAutoPreset {

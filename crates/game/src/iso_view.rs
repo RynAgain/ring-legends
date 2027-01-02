@@ -21,7 +21,7 @@ type Chunk = (i32, i32, i32);
 
 /// The map versions and the count of commands applied: burrows, say, move
 /// no version of their own, and a paused game moves no tick.
-type Versions = ([u64; 12], u64);
+type Versions = ([u64; 13], u64);
 
 /// Map versions, the view level and turn, and the chunks on screen and
 /// just off it, as last drawn.
@@ -127,7 +127,7 @@ impl IsoArt {
     /// Works out the marks of level `z`, noting which chunks they changed in.
     fn mark_level(&mut self, sim: &Sim, view: &View, versions: Versions, z: i32) {
         let size = sim.world.map().size();
-        let marks = level_decor(&sim.world, z, view.feel.other_plans == 1);
+        let marks = seen_decor(&sim.world, z, &view.feel);
         let chunks = ((size.0 / CHUNK) * (size.1 / CHUNK)) as usize;
         let mut changed = match self.marks.remove(&z) {
             Some(old) => {

@@ -84,7 +84,7 @@ pub(crate) struct MapArt {
     pub(crate) cache: render::LevelCache,
     /// Era, then map, orders, goods, reach, rooms, trees and farms versions,
     /// and level last checked.
-    pub(crate) drawn: Option<([u64; 12], i32, bool)>,
+    pub(crate) drawn: Option<([u64; 13], i32, bool)>,
     pub(crate) turning: Turning,
 }
 
@@ -986,6 +986,21 @@ pub(crate) fn plans_shown(plans: &[Pos], on: bool) -> impl Iterator<Item = Pos> 
     plans.iter().copied().filter(move |_| on)
 }
 
+/// What is drawn over the tiles of level `z` with the player's settings.
+pub(crate) fn seen_decor(world: &World, z: i32, feel: &feel::Feel) -> Vec<render::Decor> {
+    let mut marks = level_decor(world, z, feel.other_plans == 1);
+    if feel.blood == 0 {
+        hide_blood(&mut marks);
+    }
+    marks
+}
+
+pub(crate) fn hide_blood(marks: &mut [render::Decor]) {
+    for d in marks {
+        d.blood = None;
+    }
+}
+
 /// Everything drawn over the tiles of level `z`.
 /// `other_plans` also draws the plans on the levels above and below.
 pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<render::Decor> {
@@ -1137,7 +1152,8 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
             .filter_map(|&p| Some((p, world.door_material(p)?))),
         z,
     );
-    render::lay_gore(map, &mut marks, world.gore().keys().copied(), z);
+    let blood = world.blood_seen().iter().map(|(&p, &look)| (p, look));
+    render::lay_blood(map, &mut marks, blood, z);
     render::lay_mechs(
         map,
         &mut marks,
@@ -1261,9 +1277,9 @@ pub(crate) fn level_decor(world: &World, z: i32, other_plans: bool) -> Vec<rende
 }
 
 /// Era, then map, orders, goods, reach, rooms, trees, farms, plants,
-/// plan setting, magma benches gone cold, and where snow was taken: what a
+/// plan setting, magma benches gone cold, blood, and where snow was taken: what a
 /// drawn map depends on besides the view and the time of the year.
-pub(crate) fn map_versions(sim: &Sim, view: &View) -> [u64; 12] {
+pub(crate) fn map_versions(sim: &Sim, view: &View) -> [u64; 13] {
     let world = &sim.world;
     let cold = world.cold_shops().fold(0u64, |key, (p, _)| {
         let at = (p.z as u64) << 40 | (p.y as u64) << 20 | p.x as u64;
@@ -1281,6 +1297,10 @@ pub(crate) fn map_versions(sim: &Sim, view: &View) -> [u64; 12] {
         world.plants_version(),
         u64::from(view.feel.other_plans),
         cold,
+        match view.feel.blood {
+            0 => 0,
+            _ => 1 + world.blood_version(),
+        },
         // What is left on those tiles goes by how deep it lies all around.
         match world.snow_taken().is_empty() {
             true => 0,
@@ -1329,7 +1349,7 @@ pub(crate) fn draw_map(
     }
     let mut dirty = Vec::new();
     if !same {
-        *marks = level_decor(world, view.z, view.feel.other_plans == 1);
+        *marks = seen_decor(world, view.z, &view.feel);
         dirty = art.cache.dirty_chunks(map, marks, view.z, view.deep);
         left.retain(|chunk| !dirty.contains(chunk));
     }
@@ -2528,6 +2548,7 @@ fn bar_words(sim: &Sim, view: &View, action: Action) -> Option<String> {
         | Action::NextUiScale
         | Action::NextNameTags
         | Action::ToggleOtherPlans
+        | Action::ToggleBlood
         | Action::SetOverlay(_)
         | Action::GoLevel(_)
         | Action::ClearFilter

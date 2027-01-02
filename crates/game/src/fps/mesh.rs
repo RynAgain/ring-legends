@@ -6,7 +6,7 @@ use super::plants::{self, Kit};
 use super::plate;
 use super::scene::{BRIM, Cell, Grid, Kind, LAKE, LEVEL, SLAB};
 use crate::render::shapes::{Cube, LEAF, Part, Stuff, UNIT};
-use crate::render::{Decor, PlotLook, PlotStage, TreeLook, noise, trunk_half};
+use crate::render::{Decor, PlotLook, PlotStage, TreeLook, blood, noise, trunk_half};
 use bevy::math::{FloatExt, Vec3};
 use sim::{CHUNK, MaterialId, MechKind, Pos, TreePart, material};
 
@@ -102,6 +102,8 @@ struct Builder<'a> {
 pub const ROOFED: f32 = 0.55;
 /// How far plans are drawn off what they lie on.
 const LIFT: f32 = 0.02;
+/// The same for blood, over what stands flush with the floor.
+const STAIN: f32 = 0.014;
 /// How high in units a thing must hang for its underside to show.
 const EYE_LOW: f32 = 18.0;
 /// North, east, south and west, as the sides of a box go.
@@ -672,19 +674,9 @@ impl Builder<'_> {
         // On rock the floor is drawn too, as the rock leaves its top to it.
         self.slab(p, m, self.grid.cell(p.down()).solid());
         let (x, y, z) = (p.x as f32, p.z as f32 * LEVEL, p.y as f32);
-        let high = |cx: f32, cz: f32| {
-            let along = match (dx, dy) {
-                (1, _) => cx,
-                (-1, _) => 1.0 - cx,
-                (_, 1) => cz,
-                _ => 1.0 - cz,
-            };
-            y + along * LEVEL
-        };
+        let high = |cx: f32, cz: f32| y + along((dx, dy), cx, cz) * LEVEL;
         let (layer, tint) = self.light(p, 1.0);
-        let corners = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-        let face = corners.map(|[cx, cz]| ([x + cx, high(cx, cz), z + cz], [cx, cz], 0.92));
-        self.quad(layer, self.floor_tex(p, m), face, tint);
+        self.quad(layer, self.floor_tex(p, m), slope(p, (dx, dy), 0.0), tint);
         // The two flanks of the wedge, each seen from outside and in.
         let flanks = if dx != 0 {
             [[[0.0, 0.0], [1.0, 0.0]], [[1.0, 1.0], [0.0, 1.0]]]
@@ -888,6 +880,24 @@ impl Builder<'_> {
         }
     }
 
+    /// Blood lying on the floor or the slope of `p`.
+    fn blood(&mut self, p: Pos, look: sim::BloodLook) {
+        let (layer, light) = self.light(p, 1.0);
+        let (dry, _) = blood::dried(look);
+        // Colours are written as they look, and light is counted straight.
+        let tint = [0, 1, 2].map(|i| light[i] * dry[i].powf(2.2));
+        let tint = [tint[0], tint[1], tint[2], 1.0];
+        let size = look.size - u8::from(look.dry == 3 && look.size > 0);
+        let tex = Tex::Blood(look.kind, size, blood::variant(p));
+        match self.grid.slope(p) {
+            Some(way) if self.grid.cell(p).kind == Kind::Ramp => {
+                let face = slope(p, way, STAIN);
+                self.quad(layer, tex, face, tint);
+            }
+            _ => self.flat(layer, tex, p, p.z as f32 * LEVEL + STAIN, true, tint),
+        }
+    }
+
     fn things(&mut self, p: Pos, cell: Cell) {
         let things = cell.things;
         if let Some(part) = things.part {
@@ -915,6 +925,9 @@ impl Builder<'_> {
                 }
             }
         }
+        if let Some(look) = things.blood {
+            self.blood(p, look);
+        }
         if let Some(tree) = things.tree {
             self.tree(p, tree);
         }
@@ -939,6 +952,25 @@ impl Builder<'_> {
             }
         }
     }
+}
+
+/// How far up a slope rising to `(dx, dy)` a spot of its tile is, 0 to 1.
+fn along((dx, dy): (i32, i32), cx: f32, cz: f32) -> f32 {
+    match (dx, dy) {
+        (1, _) => cx,
+        (-1, _) => 1.0 - cx,
+        (_, 1) => cz,
+        _ => 1.0 - cz,
+    }
+}
+
+/// The top of the slope on `p`, `lift` off it.
+fn slope(p: Pos, way: (i32, i32), lift: f32) -> Face {
+    let (x, y, z) = (p.x as f32, p.z as f32 * LEVEL + lift, p.y as f32);
+    [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]].map(|[cx, cz]| {
+        let at = [x + cx, y + along(way, cx, cz) * LEVEL, z + cz];
+        (at, [cx, cz], 0.92)
+    })
 }
 
 /// Half the width of a trunk of form `n`, and how far it leans east and

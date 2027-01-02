@@ -36,7 +36,7 @@ pub(crate) enum Tool {
     Fell(bool),
     /// Paints the Gather zone, or clears it when false.
     Gather(bool),
-    /// Order citizens to scrub the gore from marked tiles, or take it back.
+    /// Order citizens to scrub the blood from marked tiles, or take it back.
     Clean(bool),
     Engrave(bool),
     /// Order stone grinded smooth, or take the order back.

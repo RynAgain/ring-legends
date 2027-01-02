@@ -28,6 +28,8 @@ pub struct Feel {
     /// Whether dig and build plans on other levels show on the viewed one:
     /// 0 off, 1 on.
     pub other_plans: u32,
+    /// Whether blood on the ground shows: 0 off, 1 on.
+    pub blood: u32,
     /// Whether the Debug panel's tab shows: 0 off, 1 on.
     pub debug_panel: u32,
 }
@@ -40,6 +42,7 @@ impl Default for Feel {
             ui_scale: 100,
             name_tags: 0,
             other_plans: 0,
+            blood: 1,
             debug_panel: 0,
         }
     }
@@ -99,6 +102,10 @@ impl Feel {
         self.other_plans = 1 - self.other_plans.min(1);
     }
 
+    pub fn toggle_blood(&mut self) {
+        self.blood = 1 - self.blood.min(1);
+    }
+
     /// What every UI size is multiplied by.
     pub fn ui_factor(&self) -> f32 {
         self.ui_scale as f32 / 100.0
@@ -106,12 +113,13 @@ impl Feel {
 
     pub fn to_text(self) -> String {
         format!(
-            "zoom_step {}\ntrackpad_pixels {}\nui_scale {}\nname_tags {}\nother_plans {}\ndebug_panel {}\n",
+            "zoom_step {}\ntrackpad_pixels {}\nui_scale {}\nname_tags {}\nother_plans {}\nblood {}\ndebug_panel {}\n",
             self.zoom_step,
             self.trackpad_pixels,
             self.ui_scale,
             self.name_tags,
             self.other_plans,
+            self.blood,
             self.debug_panel
         )
     }
@@ -135,6 +143,7 @@ impl Feel {
                 "ui_scale" if UI_SCALES.contains(&value) => out.ui_scale = value,
                 "name_tags" if NAME_TAGS.contains(&value) => out.name_tags = value,
                 "other_plans" if value <= 1 => out.other_plans = value,
+                "blood" if value <= 1 => out.blood = value,
                 "debug_panel" if value <= 1 => out.debug_panel = value,
                 _ => {}
             }
@@ -201,6 +210,18 @@ mod tests {
     }
 
     #[test]
+    fn blood_shows_until_turned_off() {
+        let mut f = Feel::default();
+        assert_eq!(f.blood, 1);
+        f.toggle_blood();
+        assert_eq!(f.blood, 0);
+        assert_eq!(Feel::from_text(&f.to_text()).blood, 0);
+        f.toggle_blood();
+        assert_eq!(f.blood, 1);
+        assert_eq!(Feel::from_text("zoom_step 5\n").blood, 1, "an old file");
+    }
+
+    #[test]
     fn settings_round_trip_through_a_file_and_bad_values_keep_defaults() {
         let dir = std::env::temp_dir().join(format!("rl-feel-{}", std::process::id()));
         assert_eq!(Feel::load(&dir), Feel::default());
@@ -210,6 +231,7 @@ mod tests {
             ui_scale: 150,
             name_tags: 2,
             other_plans: 1,
+            blood: 0,
             debug_panel: 1,
         };
         f.save(&dir).unwrap();
