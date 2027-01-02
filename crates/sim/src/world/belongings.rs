@@ -117,10 +117,13 @@ impl World {
     }
 
     /// Someone woke in their own bedroom: they change if their clothes are
-    /// due, and may take something for their chest.
+    /// due or the season asks for the other set, and may take something for their chest.
     pub(super) fn wake_among_things(&mut self, cid: CitizenId) {
-        if self.clothes_left(cid) <= super::clothes::REPLACE_AT && self.hangs_clothes(cid) {
-            self.change_from_pack(cid);
+        if self.hangs_clothes(cid) {
+            self.change_for_season(cid, self.winter_wear());
+            if self.normal_left(cid) <= super::clothes::REPLACE_AT {
+                self.change_from_pack(cid);
+            }
         }
         if self.own_piece(cid, Furniture::Chest).is_none() {
             return;

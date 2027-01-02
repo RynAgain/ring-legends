@@ -514,7 +514,7 @@ fn boxed_items(k: &mut Kit, kind: ItemKind, m: MaterialId, fill: u8) {
                 );
             }
         }
-        ItemKind::Mail | ItemKind::Greaves | ItemKind::Clothes => {
+        ItemKind::Mail | ItemKind::Greaves | ItemKind::Clothes | ItemKind::WinterClothes => {
             let each = [0.0, 7.0, 8.0, 10.5, 14.0][n];
             for (i, (x, y)) in places(4, 2, 2).enumerate() {
                 if x > cover(fill.max(2)).1 || (n == 1 && i != 0) {
@@ -538,6 +538,15 @@ fn boxed_items(k: &mut Kit, kind: ItemKind, m: MaterialId, fill: u8) {
                             k.cube(Stuff::Load, about(x, 1.5), about(y, 3.4), (top, top + 1.8))
                                 .of(load);
                         }
+                    }
+                    // Rolled fur on a thicker fold.
+                    ItemKind::WinterClothes => {
+                        k.cube(
+                            Stuff::Fat,
+                            about(x, 4.4),
+                            (y + 0.6, y + 3.2),
+                            (top, top + 1.6),
+                        );
                     }
                     _ => {
                         k.cube(

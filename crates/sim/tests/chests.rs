@@ -61,8 +61,8 @@ fn a_chest_and_a_wardrobe_are_made_at_the_three_benches() {
         let first = list.iter().position(ours).unwrap();
         assert!(list[first..].iter().all(ours), "last, so old orders hold");
     }
-    let last = ItemKind::ALL.len() - 2;
-    assert_eq!(ItemKind::ALL[last..], [ItemKind::Chest, ItemKind::Wardrobe]);
+    let last = [ItemKind::Chest, ItemKind::Wardrobe, ItemKind::WinterClothes];
+    assert!(ItemKind::ALL.ends_with(&last));
 }
 
 #[test]

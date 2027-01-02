@@ -272,6 +272,7 @@ impl World {
         self.drop_ring(cid);
         self.unpack(cid);
         let citizen = self.citizens.remove(cid).expect("live");
+        self.leave_clothes(&citizen);
         if let Some(person) = citizen.person {
             self.mourned.push((cid, person));
             let seeker = self.person_seeks(person);

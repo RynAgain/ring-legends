@@ -165,6 +165,10 @@ pub enum ThoughtKind {
     StrangersDead,
     /// Stood at the grave of somebody they mourn.
     VisitedGrave,
+    /// Out in the frost without winter clothes; the number is how cold.
+    Freezing(i8),
+    /// Goes about in winter clothes on a hot day.
+    TooWarm,
 }
 
 impl ThoughtKind {
@@ -199,7 +203,11 @@ impl ThoughtKind {
             ThoughtKind::FinePlace => FINE_PLACE_MOOD,
             ThoughtKind::GrandPlace => GRAND_PLACE_MOOD,
             ThoughtKind::NoOffice => -2,
-            ThoughtKind::SoakedInRain | ThoughtKind::Cold | ThoughtKind::StrangersDead => -1,
+            ThoughtKind::SoakedInRain
+            | ThoughtKind::Cold
+            | ThoughtKind::StrangersDead
+            | ThoughtKind::TooWarm => -1,
+            ThoughtKind::Freezing(n) => -i32::from(n),
             ThoughtKind::Prayed => 3,
             ThoughtKind::Cursed(k) => -k.mood(),
             ThoughtKind::Corrupted => -2,
@@ -239,6 +247,7 @@ impl ThoughtKind {
             | ThoughtKind::SleptInOwnRoom
             | ThoughtKind::SleptInFineRoom => 2 * DAY_TICKS,
             ThoughtKind::SleptInDormitory => DAY_TICKS,
+            ThoughtKind::Freezing(_) => DAY_TICKS / 2,
             ThoughtKind::FinePlace | ThoughtKind::GrandPlace => DAY_TICKS,
             ThoughtKind::SleptOnGround => 2 * DAY_TICKS,
             ThoughtKind::SawDeath => 4 * DAY_TICKS,
@@ -309,6 +318,8 @@ impl ThoughtKind {
             ThoughtKind::LostThing => "upset about their own things",
             ThoughtKind::VisitedGrave => "comforted by mourning at a grave",
             ThoughtKind::StrangersDead => "saddened by the dead lying about",
+            ThoughtKind::Freezing(_) => "freezing without winter clothes",
+            ThoughtKind::TooWarm => "too warm in winter clothes",
             ThoughtKind::Moved(_) => "moved by what somebody wrote of their life",
             ThoughtKind::NoOffice => "has no office for the post",
             ThoughtKind::SoakedInRain => "soaked by the rain",
@@ -506,7 +517,8 @@ impl Feelings {
 impl crate::Citizen {
     /// Warm clothes keep out the snow's cold.
     fn shrugs_off(&self, thought: ThoughtKind) -> bool {
-        thought == ThoughtKind::Cold && self.clad == crate::material::LEATHER
+        thought == ThoughtKind::Cold
+            && (self.sets.winter_on || self.clad == crate::material::LEATHER)
     }
 
     pub fn mood(&self) -> Mood {
@@ -676,6 +688,7 @@ impl World {
             self.weather_thought(c.pos)
                 .filter(|&k| !c.shrugs_off(k) && !(cold_ward && k == ThoughtKind::Cold))
         });
+        let dressed = self.feel_the_cold(cid, cold_ward);
         let forsaken = self.forsaken_thought(cid, now);
         let officeless = self
             .post_of(cid)
@@ -688,7 +701,8 @@ impl World {
         c.feelings.set_folk_regard(regard, now);
         c.feelings.set_cheer(cheer, now);
         c.feelings.set_adorned(adorned, now);
-        for kind in outside.into_iter().chain(forsaken).chain(officeless) {
+        let all = [outside, dressed, forsaken, officeless];
+        for kind in all.into_iter().flatten() {
             c.feelings.think(kind, now);
         }
         let pairs = [
@@ -958,7 +972,7 @@ mod tests {
     use super::*;
     use crate::{ItemKind, Mind, material};
 
-    const ALL: [ThoughtKind; 19] = [
+    const ALL: [ThoughtKind; 21] = [
         ThoughtKind::AteFavorite,
         ThoughtKind::SleptInOwnRoom,
         ThoughtKind::SleptInDormitory,
@@ -978,6 +992,8 @@ mod tests {
         ThoughtKind::KinDied,
         ThoughtKind::SoakedInRain,
         ThoughtKind::Cold,
+        ThoughtKind::Freezing(3),
+        ThoughtKind::TooWarm,
     ];
 
     fn feelings(kinds: &[ThoughtKind]) -> Feelings {
@@ -991,7 +1007,7 @@ mod tests {
     #[test]
     fn every_weight_is_exact() {
         let weights = [
-            3, 3, 1, -3, -2, -6, -2, -6, -2, -6, -3, -5, -2, 2, -2, -8, -12, -1, -1,
+            3, 3, 1, -3, -2, -6, -2, -6, -2, -6, -3, -5, -2, 2, -2, -8, -12, -1, -1, -3, -1,
         ];
         for (k, w) in ALL.into_iter().zip(weights) {
             assert_eq!(k.weight(), w, "{k:?}");
@@ -1021,6 +1037,8 @@ mod tests {
             10 * day,
             50,
             50,
+            day / 2,
+            50,
         ];
         for (k, l) in ALL.into_iter().zip(lives) {
             assert_eq!(k.lifetime(), l, "{k:?}");
@@ -1049,6 +1067,8 @@ mod tests {
             "mourning family",
             "soaked by the rain",
             "cold in the snow",
+            "freezing without winter clothes",
+            "too warm in winter clothes",
         ];
         for (k, w) in ALL.into_iter().zip(words) {
             assert_eq!(k.words(), w);
@@ -1887,6 +1907,8 @@ mod tests {
             w.feel_state(id, w.tick);
             let held = w.citizens.get(id).unwrap().feelings.top_thoughts(8);
             assert_eq!(held.contains(&ThoughtKind::Cold), cold, "{clad}");
+            let freezing = ThoughtKind::Freezing(if cold { 3 } else { 1 });
+            assert!(held.contains(&freezing), "{clad}");
         }
         let c = w.citizens.get(id).unwrap();
         assert!(!c.shrugs_off(ThoughtKind::Ragged));

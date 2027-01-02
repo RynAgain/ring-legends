@@ -195,6 +195,7 @@ pub use burrow::{
 pub use carts::{CART_CAPACITY, Cart, CartInfo, LIFT_TICKS};
 pub use climb::Climb;
 use climb::lift_of;
+pub use clothes::{PutAway, Sets};
 pub use compost::{
     Bin, COMPOST_TICKS, COMPOST_TRIPS_PER_PASS, Compost, CompostKind, FERTILIZED_TICKS,
     SPREAD_TICKS, Scraps,
@@ -348,11 +349,11 @@ pub struct Citizen {
     pub clean: Option<Clean>,
     pub engrave: Option<Engrave>,
     pub smooth: Option<Smooth>,
-    /// Days of wear left in the clothes they have on.
+    /// Days of wear left in the clothes they have on, of either kind.
     pub clothes: u16,
     /// What the clothes they have on are made of.
     pub clad: crate::MaterialId,
-    /// Spare sets they carry with them, put on as the worn set wears out.
+    /// Spare normal sets they brought, put on as the one they have wears out.
     pub pack: Vec<Worn>,
     pub carry: Option<Carry>,
     pub hunt: Option<Hunt>,
@@ -447,6 +448,10 @@ pub struct Citizen {
     /// The player lives as them; see [`play`].
     #[serde(skip)]
     pub played: bool,
+    /// Their winter set and which set is on; see [`clothes`]. Saved behind
+    /// the world.
+    #[serde(skip)]
+    pub sets: Sets,
     /// The dead they fetch or carry to a tomb; see [`World::remains`].
     #[serde(skip)]
     pub bears: Option<PersonId>,

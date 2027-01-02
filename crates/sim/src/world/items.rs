@@ -89,10 +89,13 @@ pub enum ItemKind {
     /// Holds its owner's spare clothes; see [`super::belongings`]. Saves
     /// keep a kind's place in this list: a new one goes last.
     Wardrobe,
+    /// A set of clothes for the cold part of the year. Saves store kinds by
+    /// place, so this stays last.
+    WinterClothes,
 }
 
 impl ItemKind {
-    pub const ALL: [ItemKind; 35] = [
+    pub const ALL: [ItemKind; 36] = [
         ItemKind::Chair,
         ItemKind::Table,
         ItemKind::Bed,
@@ -128,6 +131,7 @@ impl ItemKind {
         ItemKind::Crown,
         ItemKind::Chest,
         ItemKind::Wardrobe,
+        ItemKind::WinterClothes,
     ];
 
     pub fn name(self) -> &'static str {
@@ -167,6 +171,7 @@ impl ItemKind {
             ItemKind::Crown => "crown",
             ItemKind::Chest => "chest",
             ItemKind::Wardrobe => "wardrobe",
+            ItemKind::WinterClothes => "winter clothes",
         }
     }
 

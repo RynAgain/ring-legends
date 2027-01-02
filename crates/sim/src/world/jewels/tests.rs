@@ -248,7 +248,8 @@ fn jewellery_lifts_the_mood_and_is_left_where_the_wearer_falls() {
     assert!(glad(&w, cid) && !glad(&w, other));
     w.kill(cid, crate::Death::OldAge);
     assert!(w.jewels.worn.is_empty());
-    assert_eq!(w.item_at.values().flatten().count(), 3);
+    let left = w.items.iter().filter(|(_, i)| KINDS.contains(&i.kind));
+    assert_eq!(left.count(), 3);
     w.step();
     w.check_invariants().expect("holds");
 }
@@ -275,6 +276,10 @@ fn worlds_from_before_jewellery_load_unchanged() {
     w.belongings.clear();
     // Older saves have no list of rings.
     w.people.rings.clear();
+    let everyone: Vec<_> = w.citizens.iter().map(|(cid, _)| cid).collect();
+    for cid in everyone {
+        w.citizens.get_mut(cid).expect("there").sets = Default::default();
+    }
     for version in 89..=94 {
         let old = World::load_bytes(&w.save_bytes_as(version)).expect("loads");
         assert_eq!(old.state_hash(), w.state_hash(), "version {version}");

@@ -74,7 +74,7 @@ impl World {
             .get(cid)
             .zip(leans_on(labor))
             .map_or(100, |(c, attribute)| c.mind.speed(attribute));
-        (ticks * self.strain_slowdown(cid) * 100)
+        (ticks * self.strain_slowdown(cid) * self.cold_slowdown(cid))
             .div_ceil(speed * 100)
             .max(1)
     }
@@ -145,6 +145,7 @@ impl World {
             carry: None,
             bears: None,
             mourns: None,
+            sets: Default::default(),
             hunt: None,
             farm: None,
             compost: None,

@@ -198,9 +198,13 @@ impl World {
     /// Whether the site's usual winter day is below freezing and wet
     /// enough to snow.
     pub(super) fn winter_snows(&self) -> bool {
-        self.climate().is_some_and(|c| {
-            c.rain > 0 && i32::from(c.temperature) + SEASON_WARMTH[Season::Winter as usize] <= 0
-        })
+        self.climate().is_some_and(|c| c.rain > 0) && self.winter_degrees() <= Some(0)
+    }
+
+    /// Degrees on the site's usual winter day.
+    pub(super) fn winter_degrees(&self) -> Option<i32> {
+        let mean = i32::from(self.climate()?.temperature);
+        Some(mean + SEASON_WARMTH[Season::Winter as usize])
     }
 
     /// Degrees on the day the tick falls in, if the site has a climate.

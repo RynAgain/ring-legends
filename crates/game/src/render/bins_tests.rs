@@ -4,7 +4,7 @@ use crate::render::{Baked, Decor, Goods, Rgb, draw_chunk, lay_bins};
 use sim::{Area, Command, Map, Shape, Tile};
 use std::collections::BTreeSet;
 
-const SMALL: [ItemKind; 22] = [
+const SMALL: [ItemKind; 23] = [
     ItemKind::Pick,
     ItemKind::Axe,
     ItemKind::Mechanism,
@@ -21,6 +21,7 @@ const SMALL: [ItemKind; 22] = [
     ItemKind::Arrow,
     ItemKind::Bolt,
     ItemKind::Clothes,
+    ItemKind::WinterClothes,
     ItemKind::MagicRing,
     ItemKind::Amulet,
     ItemKind::Hammer,
@@ -39,7 +40,7 @@ fn goods(bin: StoreBin, m: MaterialId, fill: u8) -> BinLook {
 
 fn items(kind: ItemKind, fill: u8) -> BinLook {
     let m = match kind {
-        ItemKind::Clothes => material::CLOTH,
+        ItemKind::Clothes | ItemKind::WinterClothes => material::CLOTH,
         ItemKind::Bow => material::WOOD,
         ItemKind::PlainRing | ItemKind::PlainAmulet => material::SILVER,
         ItemKind::Crown => material::GOLD,

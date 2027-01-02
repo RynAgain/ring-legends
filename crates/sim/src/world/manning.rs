@@ -1253,8 +1253,12 @@ mod tests {
         let (mut old, _) = fort(1, Furniture::Ballista);
         old.set_auto_judge(false);
         old.belongings.clear();
-        // Older saves have no list of rings.
+        // Older saves have no list of rings and no winter clothes.
         old.people.rings.clear();
+        let all: Vec<_> = old.citizens.iter().map(|(id, _)| id).collect();
+        for id in all {
+            old.citizens.get_mut(id).unwrap().sets = Default::default();
+        }
         for version in [77, 78] {
             let back = World::load_bytes(&old.save_bytes_as(version)).expect("an old save loads");
             assert!(back.posting(engine()).is_none());

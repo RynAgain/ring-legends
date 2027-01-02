@@ -237,5 +237,6 @@ pub use world::{MAX_ROLES, Role, RoleId};
 pub use world::{MOST_PULL, Post, UNMANAGED_ORDERS, blurred};
 pub use world::{ManEdit, Posting, SHIFT_TICKS, engine_posts};
 pub use world::{Monster, MonsterAttack, MonsterBreed};
+pub use world::{PutAway, Sets};
 pub use world::{WRITE_QUEUE, WRITE_TICKS, WriteKind, WriteOrder, labor_name, write_needs};
 pub use worldgen::Worldgen;

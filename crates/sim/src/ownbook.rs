@@ -362,6 +362,7 @@ fn a_work(kind: ItemKind) -> String {
         ItemKind::Mail => "a coat of mail".to_string(),
         ItemKind::Greaves => "a pair of greaves".to_string(),
         ItemKind::Clothes => "a set of clothes".to_string(),
+        ItemKind::WinterClothes => "a set of winter clothes".to_string(),
         _ if name.starts_with(['a', 'e', 'i', 'o', 'u']) => format!("an {name}"),
         _ => format!("a {name}"),
     }

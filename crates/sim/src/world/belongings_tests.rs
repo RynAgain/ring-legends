@@ -2,7 +2,7 @@ use super::super::clothes::{ARRIVAL_SPARES, CLOTHES_DAYS, REPLACE_AT, TATTERED_A
 use super::super::testkit::{Z, folk, hall};
 use super::super::{Ask, Mood, Thought};
 use super::*;
-use crate::{Area, Command, Death, Event, Need, WorkshopKind, ZoneKind};
+use crate::{Area, Climate, Command, DAY_TICKS, Death, Event, Need, WorkshopKind, ZoneKind};
 
 fn at(x: i32, y: i32) -> Pos {
     Pos::new(x, y, Z)
@@ -138,6 +138,37 @@ fn with_a_wardrobe_they_change_on_waking_at_home() {
     assert_eq!(w.pack_sets(a), ARRIVAL_SPARES - 1);
     wakes(&mut w, a, at(10, 10));
     assert_eq!(w.pack_sets(a), ARRIVAL_SPARES - 1, "no need yet");
+}
+
+/// Who has a wardrobe changes for the season there, and waits for it a
+/// little, but not in frost.
+#[test]
+fn the_other_set_hangs_in_the_wardrobe_until_they_are_home() {
+    let mut w = hall();
+    w.world_map.climate = Some(Climate {
+        temperature: 8,
+        rain: 0,
+    });
+    let who = folk(&mut w, 2);
+    let (a, b) = (who[0].0, who[1].0);
+    w.tick = 60 * DAY_TICKS;
+    for c in [a, b] {
+        w.dress_for_site(c);
+    }
+    bedroom(&mut w, 10, &[a], &[Furniture::Wardrobe]);
+    w.tick += w.winter_wear_within(160).unwrap() * DAY_TICKS;
+    w.wear_clothes();
+    assert!(w.in_winter_clothes(b) && !w.in_winter_clothes(a));
+    wakes(&mut w, a, at(30, 3));
+    assert!(!w.in_winter_clothes(a), "not where they slept rough");
+    wakes(&mut w, a, at(10, 10));
+    assert!(w.in_winter_clothes(a));
+    w.citizens.get_mut(a).unwrap().swap_sets();
+    for _ in 0..2 {
+        w.tick += DAY_TICKS;
+        w.wear_clothes();
+    }
+    assert!(w.in_winter_clothes(a), "never home, so out of the pack");
 }
 
 #[test]
