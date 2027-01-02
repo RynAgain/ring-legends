@@ -370,16 +370,24 @@ fn an_atlas_keeps_its_ley_through_a_save_and_an_old_one_is_refused() {
     let mut old = bytes.clone();
     // The version follows the four-byte magic as a little-endian word.
     let version = u32::from_le_bytes(old[4..8].try_into().unwrap());
-    assert_eq!(version, 26, "the atlas version this gate shipped");
+    assert_eq!(version, 27, "the atlas version this gate shipped");
     old[4..8].copy_from_slice(&24u32.to_le_bytes());
     assert_eq!(Atlas::load_bytes(&old), Err(sim::LoadError::Version(24)));
 }
 
 #[test]
 fn a_world_file_from_before_the_list_of_rings_still_loads() {
-    // A bare land has no rings, so its list is one zero byte at the end.
-    let atlas = land(4);
+    // A bare land has no rings, and with its history's wrongs put by, none
+    // of those either: one zero byte for the list of rings, and behind it two
+    // for the wrongs.
+    let mut atlas = land(4);
+    atlas.people.feuds = Default::default();
     let mut old = atlas.save_bytes();
+    for _ in 0..2 {
+        assert_eq!(old.pop(), Some(0), "no wrong on a bare land");
+    }
+    old[4..8].copy_from_slice(&26u32.to_le_bytes());
+    assert_eq!(Atlas::load_bytes(&old), Ok(atlas.clone()));
     assert_eq!(old.pop(), Some(0), "no ring on a bare land");
     old[4..8].copy_from_slice(&25u32.to_le_bytes());
     assert_eq!(Atlas::load_bytes(&old), Ok(atlas));

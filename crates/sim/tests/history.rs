@@ -211,11 +211,13 @@ fn filters_keep_what_touches_the_subject() {
             Happened::Crowned { realm, .. } | Happened::Succeeded { realm, .. } => realm == 0,
             Happened::Died { at, .. } => at.is_some_and(|p| faction_of(p) == 0),
             Happened::Moved { from, to, .. } => faction_of(from) == 0 || faction_of(to) == 0,
-            Happened::WarDeclared { realm, against } => realm == 0 || against == 0,
+            Happened::WarDeclared { realm, against } | Happened::WarFor { realm, against, .. } => {
+                realm == 0 || against == 0
+            }
             Happened::Battle {
                 attacker, defender, ..
             } => faction_of(attacker) == 0 || faction_of(defender) == 0,
-            Happened::PeaceMade { a, b } => a == 0 || b == 0,
+            Happened::PeaceMade { a, b } | Happened::PeaceOver { a, b, .. } => a == 0 || b == 0,
             Happened::Ruined { place, by } => faction_of(place) == 0 || by == 0,
             Happened::Reclaimed { place, realm, .. } => faction_of(place) == 0 || realm == 0,
             Happened::Betrayal { realm, .. } => realm == 0,

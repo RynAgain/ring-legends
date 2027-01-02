@@ -2311,11 +2311,14 @@ mod tests {
         let known = Known::of(&names, false);
         let seat = |f: sim::FactionId| names.factions[usize::from(f)].towns.first().copied();
         let wars = records_where(&names, |h| {
-            matches!(h, Happened::WarFor { realm, against, .. }
+            matches!(h, Happened::WarDeclared { realm, against }
+                | Happened::WarFor { realm, against, .. }
                 if seat(*realm).is_some() && seat(*against).is_some())
         });
         let entry = wars.first().expect("a world has wars");
-        let Happened::WarFor { realm, against, .. } = entry.what else {
+        let (Happened::WarDeclared { realm, against } | Happened::WarFor { realm, against, .. }) =
+            entry.what
+        else {
             unreachable!()
         };
         let (_, lines) = lines_of_battle(&[entry], &names, &known);
