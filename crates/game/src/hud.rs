@@ -17,6 +17,12 @@ pub(crate) fn date_label(world: &World) -> String {
     )
 }
 
+/// The day of the year a tick fell on, as "Autumn 12".
+pub(crate) fn season_day(tick: u64) -> String {
+    let day = tick % sim::SEASON_TICKS / sim::DAY_TICKS + 1;
+    format!("{} {day}", season_name(sim::Season::at(tick)))
+}
+
 /// The day's weather in words, for the top line.
 fn weather_words(world: &World) -> String {
     let words = world.weather().words();
@@ -1120,12 +1126,13 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
         s += " (not in a bedroom or dormitory, so unused)";
     }
     if let Some(who) = world.buried_at(p) {
-        let bed = if world.furniture().get(&p) == Some(&Furniture::Coffin) {
-            "in the coffin: "
-        } else {
-            "grave of "
-        };
-        s += &format!("   {bed}{}", dead_words(world, who));
+        s += &format!("   {}{}", RESTING_PLACE, dead_words(world, who));
+    } else if world.furniture().get(&p) == Some(&Furniture::Coffin)
+        && world
+            .zone_at(p)
+            .is_none_or(|(_, z)| z.kind != ZoneKind::Tomb)
+    {
+        s += " (not in a tomb, so unused)";
     }
     if let Some(held) = world.pits().get(&p) {
         s += &format!("   {} of {} buried here", held.len(), sim::PIT_HOLDS);
@@ -1180,6 +1187,9 @@ fn tile_text(world: &World, view: &View, p: Pos, tile: Tile) -> String {
     }
     s
 }
+
+/// What a coffin or grave with somebody in it is called, before the name.
+pub(crate) const RESTING_PLACE: &str = "Final resting place of ";
 
 /// Who it is and the year they died.
 pub(crate) fn dead_words(world: &World, who: sim::PersonId) -> String {
@@ -1331,7 +1341,7 @@ pub(crate) fn doing(world: &World, id: CitizenId, c: &Citizen) -> String {
                             None => format!("Going to the {name}"),
                         };
                     }
-                    _ => s += &idle_words(world, c),
+                    _ => s += &idle_words(world, id, c),
                 },
             },
         },
@@ -1380,9 +1390,9 @@ fn write_words(world: &World, shop: &sim::Workshop) -> String {
     format!("Writing {what}")
 }
 
-/// What someone with no job does: takes a body to its grave, reads, or
-/// nothing.
-fn idle_words(world: &World, c: &Citizen) -> String {
+/// What someone with no job does: takes a body to its grave, mourns,
+/// reads, or nothing.
+fn idle_words(world: &World, id: CitizenId, c: &Citizen) -> String {
     if let Some(who) = c.bears {
         let trip = world.remains().get(&who).and_then(|r| r.trip);
         let verb = if trip.is_some_and(|t| t.lifted) {
@@ -1396,6 +1406,14 @@ fn idle_words(world: &World, c: &Citizen) -> String {
             "body"
         };
         return format!("{verb} the {what} of {}", world.people().get(who).name());
+    }
+    if let Some(dead) = world.mourning_for(id) {
+        let verb = if world.mourning_at(id).is_some() {
+            "Mourning at"
+        } else {
+            "Going to"
+        };
+        return format!("{verb} {}'s grave", world.people().get(dead).name());
     }
     if let Some(r) = c.reading {
         let books = &world.people().lore.books;
@@ -1437,6 +1455,8 @@ pub(crate) enum SitePage {
     Farm(Pos),
     /// Who lies out on a tile.
     Bodies(Pos),
+    /// A coffin or plain grave with somebody in it.
+    Grave(Pos),
     /// Any other room zone: what it is and what it lacks.
     Zone(sim::ZoneId),
     Book(sim::BookId),

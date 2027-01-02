@@ -1125,6 +1125,8 @@ impl View {
             Some(hud::SitePage::Chest(at))
         } else if world.bodies_at(at).next().is_some() {
             Some(hud::SitePage::Bodies(at))
+        } else if world.buried_at(at).is_some() {
+            Some(hud::SitePage::Grave(at))
         } else if let Some((id, z)) = world.zone_at(at) {
             Some(match z.kind {
                 ZoneKind::Library => hud::SitePage::Library(id),
@@ -1272,6 +1274,7 @@ impl View {
             Some(hud::SitePage::Farm(at)) => world.farms().contains_key(&at),
             Some(hud::SitePage::Chest(at)) => holds_own(world, at),
             Some(hud::SitePage::Bodies(at)) => world.bodies_at(at).next().is_some(),
+            Some(hud::SitePage::Grave(at)) => world.buried_at(at).is_some(),
             Some(hud::SitePage::Store(at)) => world.stockpile().contains(&at),
             Some(hud::SitePage::Beast(great, _)) => match great {
                 crate::beastlore::Great::Monster(id) => world.monsters().iter().any(|m| m.id == id),

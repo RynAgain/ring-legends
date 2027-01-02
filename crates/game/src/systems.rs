@@ -3230,23 +3230,24 @@ mod body_tests {
             view.z = p.z;
             let person = world.people().get(who);
             let (year, _) = person.gone.expect("dead");
-            let want = format!("{what}{} (died in year {year})", person.name()).to_lowercase();
-            let text = crate::hud::hover_text(&sim, &view).to_lowercase();
+            let want = format!("{what}{} (died in year {year})", person.name());
+            let text = crate::hud::hover_text(&sim, &view);
             assert!(text.contains(&want), "{want} in {text}");
+            assert!(!text.contains("unused"), "{text}");
         };
         let (mut graves, mut coffins) = (0, 0);
         for (&p, &who) in world.graves() {
             if world.furniture().get(&p) == Some(&sim::Furniture::Coffin) {
-                says(p, "in the coffin: ", who);
+                says(p, "Final resting place of ", who);
                 coffins += 1;
             } else {
-                says(p, "grave of ", who);
+                says(p, "Final resting place of ", who);
                 graves += 1;
             }
         }
         assert!(graves > 0 && coffins > 0);
         for (&who, r) in world.remains().iter().filter(|(_, r)| r.trip.is_none()) {
-            says(r.pos, "body of ", who);
+            says(r.pos, "Body of ", who);
         }
     }
 

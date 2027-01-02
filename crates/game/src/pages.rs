@@ -70,6 +70,7 @@ pub(crate) fn site_page_rows(world: &World, view: &View, page: hud::SitePage) ->
         hud::SitePage::Chest(at) => chest_page(world, at),
         hud::SitePage::Bedroom(zone) => bedroom_page(world, zone),
         hud::SitePage::Bodies(at) => bodies_page(world, at),
+        hud::SitePage::Grave(at) => grave_page(world, at),
         hud::SitePage::Library(_) => Vec::new(),
         hud::SitePage::Zone(zone) => zone_page(world, zone),
         hud::SitePage::Warehouse(zone) => warehouse_page(world, view, zone),
@@ -1423,6 +1424,52 @@ fn bodies_page(world: &World, at: Pos) -> Vec<PanelLine> {
         .bodies_at(at)
         .map(|who| (None, capital(&hud::body_words(world, who))))
         .collect()
+}
+
+/// Who lies in a coffin or grave, when and of what they died, and who
+/// mourns them.
+fn grave_page(world: &World, at: Pos) -> Vec<PanelLine> {
+    let Some(who) = world.buried_at(at) else {
+        return Vec::new();
+    };
+    let person = world.people().get(who);
+    let mut lines = vec![(None, format!("{}{}", hud::RESTING_PLACE, person.name()))];
+    let note = |text: String| (None, text);
+    let folk = capital(person.folk.name());
+    lines.push(note(format!("{folk}, born in year {}", person.born)));
+    if let Some((year, _)) = person.gone {
+        let age = person.age(year);
+        let day = world.died_at(who).map(hud::season_day);
+        let day = day.map_or_else(String::new, |d| format!("{d}, "));
+        lines.push(note(format!("Died: {day}Year {year}, aged {age}")));
+    }
+    let cause = match person.cause {
+        Some(sim::DeathCause::Colony(death)) => Some(crate::alerts::died_of(death)),
+        Some(sim::DeathCause::OldAge) => Some("old age"),
+        Some(sim::DeathCause::Illness) => Some("illness"),
+        _ => None,
+    };
+    lines.extend(cause.map(|c| note(format!("Cause: {c}"))));
+    let mourners: Vec<_> = world.mourners_of(who).collect();
+    if mourners.is_empty() {
+        lines.push(note("Mourned by: nobody".to_string()));
+        return lines;
+    }
+    lines.push(note("Mourned by:".to_string()));
+    lines.extend(mourners.into_iter().map(|(id, tie)| {
+        let sex = (world.citizens().get(id).and_then(|c| c.person))
+            .map_or(sim::Sex::Female, |p| world.people().get(p).sex);
+        let here = if world.mourning_for(id) == Some(who) && world.mourning_at(id).is_some() {
+            ", here now"
+        } else {
+            ""
+        };
+        (
+            Some(Action::SelectCitizen(id)),
+            format!("{}, {}{here}", name_of(world, id), tie.word(sex)),
+        )
+    }));
+    lines
 }
 
 /// A room with no page of its own: its kind, size and what it lacks.
