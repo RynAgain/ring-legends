@@ -143,6 +143,35 @@ Ground is baked once for each patch of each land; where two meet, a tile copies 
 | Whole site in first person | 49.7 to 51.5 | 50.4 to 51.7 | 46.8 to 50.5 | 40.5 to 43.3 |
 | Pictures in first person | 144 to 181 | 108 to 268 | 107 to 147 | 95 to 133 |
 
+### Seasons and snow (#255)
+
+A step of the year is painted a few chunks a frame beside the old picture, 2 ms a frame at most. Measured as for the lands, 3 runs each, before and after.
+
+| Frame | Meadow | Wetland | Steppe | Tundra |
+|---|---|---|---|---|
+| Flat | 1.67 → 1.66, -0.4% | 1.69 → 1.69, -0.2% | 1.67 → 1.67, +0.2% | 1.67 → 1.66, -0.1% |
+| Iso | 1.72 → 1.73, +0.3% | 1.77 → 1.77, +0.2% | 1.69 → 1.70, +0.7% | 1.68 → 1.68, -0.2% |
+| Flat, far out | 1.67 → 1.67, +0.1% | 1.72 → 1.73, +0.6% | 1.68 → 1.70, +0.8% | 1.66 → 1.67, +0.1% |
+| Iso, far out | 1.78 → 1.78, +0.3% | 2.34 → 2.29, -1.9% | 2.13 → 2.17, +1.8% | 2.02 → 1.99, -1.3% |
+| First person | 2.21 → 2.23, +0.9% | 2.35 → 2.32, -1.3% | 2.27 → 2.28, +0.5% | 2.21 → 2.19, -0.6% |
+
+| Work when the map changes | Meadow | Wetland | Steppe | Tundra |
+|---|---|---|---|---|
+| Bake a chunk, flat | 0.45 → 0.46, +2.5% | 0.78 → 0.80, +2.6% | 0.91 → 0.92, +1.1% | 0.98 → 0.99, +1.4% |
+| Bake a chunk, iso | 2.84 → 2.65, -6.8% | 1.54 → 1.07, -30.4% | 0.73 → 0.68, -7.1% | 0.42 → 0.38, -10.5% |
+| Marks of a whole level | 0.41 → 0.42, +1.7% | 0.99 → 1.03, +3.7% | 0.42 → 0.43, +1.6% | 0.36 → 0.37, +3.1% |
+| Build a site, first person | 50.7 → 51.9, +2.3% | 53.2 → 53.3, +0.3% | 50.9 → 49.4, -3.1% | 42.3 → 42.0, -0.8% |
+
+The worst of 150 frames after a step, best of 3 rounds, worst of 11 steps from autumn through snow and melting to spring. While a step is painted a frame costs about 2 ms more.
+
+| Worst frame, still → while a step is painted | Meadow | Forest | Tundra |
+|---|---|---|---|
+| Flat | 1.9 → 4.2 | 1.8 → 4.9 | 2.0 → 4.3 |
+| Iso | 2.0 → 4.1 | 1.9 → 4.3 | 1.9 → 4.1 |
+| Flat, far out | 2.1 → 4.3 | 1.9 → 5.0 | 2.0 → 4.4 |
+| Iso, far out | 2.1 → 4.6 | 2.5 → 4.4 | 2.2 to 4.3 → 5.0 |
+| First person | 4.5 → 5.7 | 5.4 → 6.7 | 4.4 → 5.4 |
+
 ## Why DF slows down, and our answer
 
 | Cause in DF (as widely reported by players) | Our answer |
