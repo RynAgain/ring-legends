@@ -1693,6 +1693,20 @@ pub enum Event {
         book: crate::BookId,
         at: Pos,
     },
+    /// A beast or giant killed raiders.
+    BeastKilledRaiders {
+        by: String,
+        folk: crate::Folk,
+        from: SettlementId,
+        count: u16,
+        at: Pos,
+    },
+    /// A beast or giant killed a tame animal.
+    BeastKilledAnimal {
+        by: String,
+        species: Species,
+        at: Pos,
+    },
 }
 
 #[cfg(test)]

@@ -14,7 +14,9 @@ use super::blows::{Kit, Outcome, Stats, Who, resolve, striking_word};
 use super::body::BEAST_PART;
 use super::director::Spend;
 use super::fight::{beside, distance, near};
+use super::prowl::{Hunter, Killer, Prey, Quarry};
 use super::{AlertLevel, Blow, Body, CitizenId, LIFT_TICKS, MOVE_TICKS, STRIKE_TICKS, World};
+use crate::DeathCause;
 use crate::lore::Holder;
 use crate::worldgen::deeds::{BEAST_REACH, beast_freed_at, cells_apart};
 use crate::{
@@ -27,7 +29,9 @@ const THINK: u64 = 5;
 /// Steps of one wander of a great monster with no one in sight.
 const ROAM: (i32, i32) = (6, 14);
 /// Tiles cavern fauna wander from where they woke.
-const LEASH: i32 = 12;
+pub(super) const LEASH: i32 = 12;
+/// Ticks a monster stands over an animal it killed.
+pub(super) const EAT_TICKS: u32 = 30;
 /// Days a megabeast stays before it goes home.
 const STAY_DAYS: u64 = 4;
 /// Chance a newly opened cavern wakes a forgotten beast.
@@ -141,7 +145,7 @@ impl Monster {
         }
     }
 
-    fn cave_spider(at: Pos, came: u64) -> Monster {
+    pub(super) fn cave_spider(at: Pos, came: u64) -> Monster {
         let mut m = Monster::new(MonsterBreed::CaveSpider, "Cave spider".into(), at, came);
         m.attacks = vec![MonsterAttack::Poison];
         m.size = 3;
@@ -260,6 +264,14 @@ impl Monster {
         m
     }
 
+    pub(super) fn hunter(&self) -> Hunter {
+        match self.breed {
+            MonsterBreed::Demon => Hunter::Demon,
+            MonsterBreed::CaveSpider | MonsterBreed::CaveCrawler => Hunter::Fauna(self.lair),
+            MonsterBreed::Megabeast(_) | MonsterBreed::Forgotten => Hunter::Great,
+        }
+    }
+
     pub(super) fn dead(&self) -> bool {
         self.body.harm() >= self.size
     }
@@ -347,7 +359,7 @@ impl Monsters {
     }
 }
 
-fn part_word(part: BodyPart) -> &'static str {
+pub(super) fn part_word(part: BodyPart) -> &'static str {
     match part {
         BodyPart::Head => "head",
         BodyPart::Torso => "torso",
@@ -403,7 +415,7 @@ impl World {
         self.monsters.deep_broken
     }
 
-    fn add_monster(&mut self, mut m: Monster) {
+    pub(super) fn add_monster(&mut self, mut m: Monster) {
         m.id = self.monsters.next_id;
         self.monsters.next_id += 1;
         self.saw_monster(&m);
@@ -787,15 +799,16 @@ impl World {
             return;
         }
         let fighters = self.citizens_meet_monsters();
-        self.monsters_think();
-        self.monsters_trade_blows(&fighters);
+        let about = self.quarry_about();
+        self.monsters_think(&about);
+        self.monsters_trade_blows(&about, &fighters);
         self.monsters_move();
         self.spring_traps();
         self.bury_monsters(Monster::dead);
     }
 
     /// Whether a citizen at `at` sees a monster at `p`.
-    fn sees(&self, at: Pos, p: Pos) -> bool {
+    pub(super) fn sees(&self, at: Pos, p: Pos) -> bool {
         near(at, p) && self.clear_line(at, p, SIGHT)
     }
 
@@ -884,6 +897,7 @@ impl World {
         }
         let fighters = self.citizens_meet_giants(&giants);
         self.strike_giants(&giants, &fighters);
+        self.raiders_strike_giants();
     }
 
     /// Whether a wild giant that fights is in sight of `at`.
@@ -1018,6 +1032,41 @@ impl World {
         }
     }
 
+    /// A raider beside an aggressive giant strikes it on their own beat.
+    fn raiders_strike_giants(&mut self) {
+        let mut rng = Rng::mixed(self.tick ^ GIANT_BLOW_SALT.rotate_left(17));
+        for index in 0..self.raiders.slot_count() {
+            let Some(id) = self.raiders.id_at(index) else {
+                continue;
+            };
+            if !(self.tick + u64::from(id.index())).is_multiple_of(STRIKE_TICKS) {
+                continue;
+            }
+            let r = self.raiders.get(id).expect("live");
+            let at = r.pos;
+            if r.down() || !r.body.hands_free() || self.raider_hidden(r.band) {
+                continue;
+            }
+            let target = self.animals.iter().find_map(|(aid, a)| {
+                let g = a.species.giant()?;
+                (g.temper == super::animals::Temper::Aggressive
+                    && a.fights()
+                    && beside(&self.map, at, a.pos))
+                .then_some((aid, a.species.name(), g.size))
+            });
+            let Some((aid, name, size)) = target else {
+                continue;
+            };
+            let kit = self.raider_kit(id);
+            let result = resolve(&mut rng, Stats::RAIDER, &kit, &Kit::hide(i32::from(size)));
+            let who = self.fighter_name(Who::Raider(id));
+            if matches!(result, Outcome::Hurt(..)) {
+                self.log_combat(format!("{who} strikes the {name}"));
+                self.maul_animal(aid, &who);
+            }
+        }
+    }
+
     /// Walks a fighting citizen to the nearest of `foes`.
     fn close_in_on(&mut self, cid: CitizenId, foes: &[Pos]) {
         let c = self.citizens.get_mut(cid).expect("live");
@@ -1040,50 +1089,59 @@ impl World {
         self.citizens.get_mut(cid).expect("live").path = path;
     }
 
-    /// Each monster picks the nearest citizen to walk to. All of them go
-    /// only for those they can see, and fauna never far from where they
-    /// woke; a great one with no one in sight roams.
-    fn monsters_think(&mut self) {
-        let folk: Vec<Pos> = self
-            .citizens
-            .iter()
-            .filter(|&(id, c)| {
-                self.stage_of(id) != LifeStage::Baby && !c.perch.is_some_and(|p| p.out_of_reach())
-            })
-            .map(|(_, c)| c.pos)
-            .collect();
+    /// Each monster picks what it would most like to reach of all it
+    /// hunts. All of them go only for those they can see, and fauna never
+    /// far from where they woke; a great one with nothing in sight roams.
+    pub(super) fn monsters_think(&mut self, about: &[Quarry]) {
         for i in 0..self.monsters.list.len() {
             let m = &self.monsters.list[i];
             if !(self.tick + u64::from(m.id)).is_multiple_of(THINK) {
                 continue;
             }
-            let (pos, fauna, lair, m_id) = (m.pos, m.breed.is_fauna(), m.lair, m.id);
-            let wanted: Vec<Pos> = folk
+            let (pos, fauna, m_id, hunter) = (m.pos, m.breed.is_fauna(), m.id, m.hunter());
+            let wanted: Vec<(Pos, u8, bool)> = about
                 .iter()
-                .copied()
-                .filter(|&p| self.sees(pos, p) && (!fauna || distance(p, lair) <= LEASH * LEASH))
+                .filter(|q| near(pos, q.pos) && self.hunts(hunter, **q) && self.sees(pos, q.pos))
+                .map(|&q| {
+                    let person = matches!(q.who, Prey::Citizen(_));
+                    (q.pos, self.quarry_rank(pos, q), person)
+                })
                 .collect();
-            if wanted.iter().any(|&p| beside(&self.map, pos, p)) {
-                self.monsters.list[i].path.clear();
-                continue;
-            }
-            if wanted.is_empty() && !fauna {
-                // Nobody in sight: roam on, and keep a walk already begun.
-                if self.monsters.list[i].path.is_empty() {
+            let Some(soonest) = wanted.iter().map(|w| w.1).min() else {
+                // Nothing in sight: roam on, and keep a walk already begun.
+                if fauna {
+                    self.monsters.list[i].path.clear();
+                } else if self.monsters.list[i].path.is_empty() {
                     let mut rng = Rng::mixed(self.tick ^ WANDER_SALT ^ u64::from(m_id));
                     let path = self.roam_path(&mut rng, pos);
                     self.monsters.list[i].path = path;
                 }
                 continue;
+            };
+            if wanted
+                .iter()
+                .any(|&(p, r, _)| r == soonest && beside(&self.map, pos, p))
+            {
+                self.monsters.list[i].path.clear();
+                continue;
             }
             let mut path = Vec::new();
-            let found = !wanted.is_empty()
-                && self
-                    .search
-                    .best(&self.map, pos, &mut path, 0, |p| {
-                        wanted.contains(&p).then_some((0, ()))
-                    })
-                    .is_some();
+            let found = self
+                .search
+                .best(&self.map, pos, &mut path, soonest, |p| {
+                    let here = wanted.iter().filter(|w| w.0 == p);
+                    here.map(|w| w.1).min().map(|r| (r, ()))
+                })
+                .is_some();
+            // A beast that can reach no one and none of what it sees roams
+            // on rather than standing by a pen.
+            if !found && !fauna && !wanted.iter().any(|w| w.2) {
+                if self.monsters.list[i].path.is_empty() {
+                    let mut rng = Rng::mixed(self.tick ^ WANDER_SALT ^ u64::from(m_id));
+                    self.monsters.list[i].path = self.roam_path(&mut rng, pos);
+                }
+                continue;
+            }
             if found && !path.is_empty() {
                 path.remove(0);
             }
@@ -1112,23 +1170,15 @@ impl World {
     }
 
     /// Everyone beside a monster may land a blow on their own beat, and
-    /// each monster strikes with every limb.
-    fn monsters_trade_blows(&mut self, fighters: &[CitizenId]) {
+    /// each monster strikes with every limb, at people before animals.
+    pub(super) fn monsters_trade_blows(&mut self, about: &[Quarry], fighters: &[CitizenId]) {
         let mut rng = Rng::mixed(self.tick ^ BLOW_SALT);
-        let targets: Vec<(CitizenId, Pos)> = self
-            .citizens
-            .iter()
-            .filter(|&(id, c)| {
-                self.stage_of(id) != LifeStage::Baby && !c.perch.is_some_and(|p| p.out_of_reach())
-            })
-            .map(|(id, c)| (id, c.pos))
-            .collect();
         for i in 0..self.monsters.list.len() {
             let m = &self.monsters.list[i];
-            if !(self.tick + u64::from(m.id)).is_multiple_of(STRIKE_TICKS) {
+            if !(self.tick + u64::from(m.id)).is_multiple_of(STRIKE_TICKS) || m.dead() {
                 continue;
             }
-            let (pos, limbs, name) = (m.pos, m.limbs, m.name.clone());
+            let (pos, limbs, name, hunter) = (m.pos, m.limbs, m.name.clone(), m.hunter());
             let fists = self.has_fists(m);
             let beat = (self.tick / STRIKE_TICKS) as usize;
             let attack = m.attacks[beat % m.attacks.len()];
@@ -1138,16 +1188,63 @@ impl World {
                 agility: 10,
                 power,
             };
-            let victims: Vec<(CitizenId, Pos)> = targets
+            let killer = Killer {
+                name: name.clone(),
+                cause: match m.breed {
+                    MonsterBreed::Megabeast(beast) => DeathCause::Beast { beast },
+                    MonsterBreed::Demon => DeathCause::Demons,
+                    _ => DeathCause::Raiding,
+                },
+                beast: match m.breed {
+                    MonsterBreed::Megabeast(beast) => Some(beast),
+                    _ => None,
+                },
+                threat: usize::from(m.size) / 6 + 1,
+            };
+            let victims: Vec<Quarry> = about
                 .iter()
                 .copied()
-                .filter(|&(_, p)| beside(&self.map, pos, p))
+                .filter(|q| beside(&self.map, pos, q.pos) && self.hunts(hunter, *q))
                 .take(usize::from(limbs))
                 .collect();
-            for (cid, at) in victims {
-                let against = self.citizen_kit(cid);
+            for victim in victims {
+                let at = victim.pos;
+                let wound_of = |points: u8| match attack {
+                    MonsterAttack::Bite if fists => (Wound::Break, points),
+                    MonsterAttack::Bite => (Wound::Cut, points),
+                    MonsterAttack::Fire => (Wound::Burn, points),
+                    MonsterAttack::Poison => (Wound::Cut, points.max(2)),
+                };
+                let (against, who) = match victim.who {
+                    Prey::Citizen(cid) if self.citizens.get(cid).is_some() => {
+                        (self.citizen_kit(cid), self.fighter_name(Who::Citizen(cid)))
+                    }
+                    Prey::Raider(id) if self.raiders.get(id).is_some() => {
+                        (self.raider_kit(id), self.fighter_name(Who::Raider(id)))
+                    }
+                    Prey::Monster(id) => {
+                        self.maul_monster(id, &name, stats, &mut rng);
+                        continue;
+                    }
+                    Prey::Animal(id) => {
+                        let Some(a) = self.animals.get(id) else {
+                            continue;
+                        };
+                        let hide = a.species.giant().map_or(0, |g| i32::from(g.size));
+                        let result = resolve(&mut rng, stats, &Kit::default(), &Kit::hide(hide));
+                        if matches!(result, Outcome::Hurt(..)) {
+                            if attack == MonsterAttack::Fire {
+                                self.light_fire(Area::single(at), true);
+                            }
+                            if self.maul_animal(id, &name) {
+                                self.monster_eats(i);
+                            }
+                        }
+                        continue;
+                    }
+                    _ => continue,
+                };
                 let result = resolve(&mut rng, stats, &Kit::default(), &against);
-                let who = self.fighter_name(Who::Citizen(cid));
                 self.log_combat(match result {
                     Outcome::Miss => format!("{name} misses {who}"),
                     Outcome::Glance(part) => format!(
@@ -1162,22 +1259,28 @@ impl World {
                 let Outcome::Hurt(part, _, points) = result else {
                     continue;
                 };
-                let (wound, points) = match attack {
-                    MonsterAttack::Bite if fists => (Wound::Break, points),
-                    MonsterAttack::Bite => (Wound::Cut, points),
-                    MonsterAttack::Fire => (Wound::Burn, points),
-                    MonsterAttack::Poison => (Wound::Cut, points.max(2)),
-                };
+                let (wound, points) = wound_of(points);
                 if attack == MonsterAttack::Fire {
                     self.light_fire(Area::single(at), true);
                 }
-                if self.injure(cid, part, wound, points, Death::Slain)
-                    && let MonsterBreed::Megabeast(b) = self.monsters.list[i].breed
-                {
-                    self.people.lore.beasts[usize::from(b)].kills += 1;
+                match victim.who {
+                    Prey::Citizen(cid) => {
+                        if self.injure(cid, part, wound, points, Death::Slain)
+                            && let Some(b) = killer.beast
+                        {
+                            self.people.lore.beasts[usize::from(b)].kills += 1;
+                        }
+                    }
+                    Prey::Raider(id) => {
+                        self.maul_raider(id, &killer, part, wound, points);
+                    }
+                    _ => {}
                 }
             }
         }
+        self.bury_the_beaten();
+        self.raiders_strike_monsters(&mut rng);
+        self.bury_the_beaten();
         for &cid in fighters {
             if !(self.tick + u64::from(cid.index())).is_multiple_of(STRIKE_TICKS) {
                 continue;
@@ -1240,6 +1343,60 @@ impl World {
         }
     }
 
+    /// A raider with a monster beside them or in their bow's line strikes
+    /// it on their own beat, unless a citizen is at their elbow.
+    fn raiders_strike_monsters(&mut self, rng: &mut Rng) {
+        for index in 0..self.raiders.slot_count() {
+            let Some(id) = self.raiders.id_at(index) else {
+                continue;
+            };
+            if !(self.tick + u64::from(id.index())).is_multiple_of(STRIKE_TICKS) {
+                continue;
+            }
+            let r = self.raiders.get(id).expect("live");
+            let at = r.pos;
+            if r.down()
+                || !r.body.hands_free()
+                || self.raider_hidden(r.band)
+                || self
+                    .citizens
+                    .iter()
+                    .any(|(_, c)| beside(&self.map, at, c.pos))
+            {
+                continue;
+            }
+            let kit = self.raider_kit(id);
+            let shot = kit.shoots();
+            let target = self.monsters.list.iter().position(|m| {
+                if shot {
+                    self.clear_line(at, m.pos, super::BOW_RANGE)
+                } else {
+                    beside(&self.map, at, m.pos)
+                }
+            });
+            let Some(i) = target else {
+                continue;
+            };
+            let m = &self.monsters.list[i];
+            let (name, against) = (m.name.clone(), self.monster_kit(m));
+            let result = resolve(rng, Stats::RAIDER, &kit, &against);
+            let who = self.fighter_name(Who::Raider(id));
+            self.log_combat(match result {
+                Outcome::Miss => format!("{who} misses {name}"),
+                Outcome::Glance(part) => {
+                    format!("{who} strikes {name}'s {} to no harm", part_word(part))
+                }
+                Outcome::Hurt(part, _, _) => format!("{who} strikes {name}'s {}", part_word(part)),
+            });
+            if shot && let Some(r) = self.raiders.get_mut(id) {
+                r.ammo = r.ammo.saturating_sub(1);
+            }
+            if let Outcome::Hurt(part, wound, points) = result {
+                self.monsters.list[i].body.hurt_beast(part, wound, points);
+            }
+        }
+    }
+
     fn monsters_move(&mut self) {
         for m in &mut self.monsters.list {
             let Some(&next) = m.path.last() else {
@@ -1264,8 +1421,18 @@ impl World {
         }
     }
 
-    /// Removes the monsters that fell this tick.
+    /// Removes the monsters that fell this tick to the colony.
     pub(super) fn bury_monsters(&mut self, felled: impl Fn(&Monster) -> bool) {
+        self.bury(felled, true);
+    }
+
+    /// Removes the monsters another monster or a raider brought down,
+    /// which is no deed of the colony's.
+    fn bury_the_beaten(&mut self) {
+        self.bury(Monster::dead, false);
+    }
+
+    fn bury(&mut self, felled: impl Fn(&Monster) -> bool, ours: bool) {
         let fallen: Vec<Monster> = self
             .monsters
             .list
@@ -1281,8 +1448,10 @@ impl World {
             self.saw_monster_fall(&m);
             if let MonsterBreed::Megabeast(b) = m.breed {
                 self.people.lore.beasts[usize::from(b)].slain = Some(self.people.year);
-                self.chronicle(Happened::BeastSlain { beast: b });
-                self.add_to_legend(crate::Feat::Beast);
+                if ours {
+                    self.chronicle(Happened::BeastSlain { beast: b });
+                    self.add_to_legend(crate::Feat::Beast);
+                }
             }
         }
     }
@@ -1463,7 +1632,8 @@ mod tests {
         assert_eq!(w.monster_stuff(&w.monsters.list[0]), stuff);
         for _ in 0..400 {
             w.tick += 1;
-            w.monsters_trade_blows(&ids);
+            let about = w.quarry_about();
+            w.monsters_trade_blows(&about, &ids);
         }
         w.combat_log().iter().cloned().collect()
     }
@@ -1562,7 +1732,8 @@ mod tests {
         for _ in 0..600 {
             w.tick += 1;
             if (w.tick + u64::from(id)).is_multiple_of(STRIKE_TICKS) {
-                w.monsters_trade_blows(&[]);
+                let about = w.quarry_about();
+                w.monsters_trade_blows(&about, &[]);
             }
         }
         w.citizens.get(ids[0]).is_none_or(|c| c.body.harm() > 0)
@@ -1603,7 +1774,8 @@ mod tests {
             }
             w.tick += 1;
             if (w.tick + u64::from(id)).is_multiple_of(STRIKE_TICKS) {
-                w.monsters_trade_blows(&[]);
+                let about = w.quarry_about();
+                w.monsters_trade_blows(&about, &[]);
             }
         }
         assert_eq!(w.people.lore.beasts[0].kills, 1, "it killed the citizen");
@@ -1738,18 +1910,21 @@ mod tests {
         while !(w.tick + id).is_multiple_of(THINK) {
             w.tick += 1;
         }
-        w.monsters_think();
+        let about = w.quarry_about();
+        w.monsters_think(&about);
         assert!(!w.monsters.list[0].path.is_empty(), "in range: it comes");
         w.monsters.list[0].path.clear();
         w.monsters.list[0].pos = Pos::new(3 + SIGHT + 1, 3, Z);
-        w.monsters_think();
+        let about = w.quarry_about();
+        w.monsters_think(&about);
         assert!(!heads_for_citizen(&w), "out of range: it roams instead");
         w.monsters.list[0].pos = Pos::new(11, 3, Z);
         w.map.set(
             Pos::new(7, 3, Z),
             crate::Tile::new(crate::material::STONE, crate::Shape::Wall),
         );
-        w.monsters_think();
+        let about = w.quarry_about();
+        w.monsters_think(&about);
         assert!(!heads_for_citizen(&w), "behind a wall: it roams instead");
     }
 
@@ -1775,7 +1950,8 @@ mod tests {
         while !(w.tick + id).is_multiple_of(THINK) {
             w.tick += 1;
         }
-        w.monsters_think();
+        let about = w.quarry_about();
+        w.monsters_think(&about);
         assert!(w.monsters.list[0].path.is_empty());
     }
 
@@ -1794,7 +1970,8 @@ mod tests {
             if w.sees(home, at) {
                 break;
             }
-            w.monsters_think();
+            let about = w.quarry_about();
+            w.monsters_think(&about);
             w.monsters_move();
             let at = w.monsters.list[0].pos;
             assert!(w.map.walkable(at), "stays on walkable ground");
@@ -1821,7 +1998,8 @@ mod tests {
             w.tick += 1;
         }
         w.monsters.list[0].path = vec![Pos::new(home.x + SIGHT, home.y + 1, Z)];
-        w.monsters_think();
+        let about = w.quarry_about();
+        w.monsters_think(&about);
         let path = &w.monsters.list[0].path;
         assert!(!path.is_empty());
         assert!(
@@ -1844,7 +2022,8 @@ mod tests {
         while !(w.tick + id).is_multiple_of(THINK) {
             w.tick += 1;
         }
-        w.monsters_think();
+        let about = w.quarry_about();
+        w.monsters_think(&about);
         assert!(w.sees(Pos::new(8, 3, Z), Pos::new(3, 3, Z)));
         assert!(w.monsters.list[0].path.is_empty());
     }
@@ -2034,7 +2213,8 @@ mod tests {
         w.citizens.get_mut(ids[0]).expect("live").body = Body::of_harm(crate::world::HEALTH - 1);
         for beat in 0..20 {
             w.tick = beat * STRIKE_TICKS + STRIKE_TICKS - u64::from(ids[0].index()) % STRIKE_TICKS;
-            w.monsters_trade_blows(&ids);
+            let about = w.quarry_about();
+            w.monsters_trade_blows(&about, &ids);
         }
         assert!(w.citizens.get(ids[0]).is_none(), "the demon killed them");
     }
@@ -2049,7 +2229,8 @@ mod tests {
         while !(w.tick + id).is_multiple_of(THINK) {
             w.tick += 1;
         }
-        w.monsters_think();
+        let about = w.quarry_about();
+        w.monsters_think(&about);
         assert!(!w.monsters.list[0].path.is_empty(), "it comes");
     }
 
@@ -2076,7 +2257,8 @@ mod tests {
             w.monsters.list[0].path.clear();
             let mut rng = Rng::mixed(w.tick ^ WANDER_SALT ^ id);
             let walk = w.roam_path(&mut rng, start);
-            w.monsters_think();
+            let about = w.quarry_about();
+            w.monsters_think(&about);
             assert_eq!(w.monsters.list[0].path, walk, "tick {}", w.tick);
         }
     }

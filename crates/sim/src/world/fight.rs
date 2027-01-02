@@ -36,6 +36,8 @@ const SIGHT_LEVELS: i32 = 2;
 pub const STRIKE_TICKS: u64 = 8;
 /// Ticks between a raider's decisions.
 const RAIDER_THINK: u64 = 5;
+/// Steps of one run away from a beast.
+const RAIDER_FLEES: usize = 3;
 /// What a realm thinks less of the colony for each of its raiders slain.
 const RAIDER_SLAIN_STANDING: i8 = 1;
 /// An unsquadded citizen with this much harm runs rather than fights.
@@ -542,6 +544,9 @@ impl World {
             if !(self.tick + u64::from(id.index())).is_multiple_of(RAIDER_THINK) {
                 continue;
             }
+            if self.raider_meets_beasts(id) {
+                continue;
+            }
             let r = self.raiders.get(id).expect("live");
             let (pos, band) = (r.pos, r.band);
             let (age, stay, routed) =
@@ -589,6 +594,57 @@ impl World {
                 }
             }
         }
+    }
+
+    /// A raider with a beast in sight stands and fights when enough of
+    /// their own are near, and else runs from it. Whether one is in sight.
+    pub(super) fn raider_meets_beasts(&mut self, id: RaiderId) -> bool {
+        if self.monsters.list.is_empty() && !self.animals.iter().any(|(_, a)| a.fights()) {
+            return false;
+        }
+        let r = self.raiders.get(id).expect("live");
+        let (pos, down, person) = (r.pos, r.down(), r.person);
+        if self.raider_hidden(r.band) {
+            return false;
+        }
+        let (spots, threat) = self.raider_dangers(id, pos);
+        let Some(&nearest) = spots.iter().min_by_key(|&&p| distance(pos, p)) else {
+            return false;
+        };
+        let friends = self
+            .raiders
+            .iter()
+            .filter(|(_, r)| !r.down() && !self.raider_hidden(r.band) && near(pos, r.pos))
+            .count();
+        let mut path = Vec::new();
+        if !down && (friends >= threat || self.person_seeks(person)) {
+            if !spots.iter().any(|&p| beside(&self.map, pos, p)) {
+                self.search.best(&self.map, pos, &mut path, 0, |p| {
+                    spots.contains(&p).then_some((0, ()))
+                });
+                if !path.is_empty() {
+                    path.remove(0);
+                }
+            }
+        } else {
+            let mut at = pos;
+            while path.len() < RAIDER_FLEES {
+                let mut best = (distance(at, nearest), at);
+                for_each_step(&self.map, at, |n| {
+                    if distance(n, nearest) > best.0 {
+                        best = (distance(n, nearest), n);
+                    }
+                });
+                if best.1 == at {
+                    break;
+                }
+                at = best.1;
+                path.push(at);
+            }
+            path.reverse();
+        }
+        self.raiders.get_mut(id).expect("live").path = path;
+        true
     }
 
     /// More than twice as many defenders as raiders in sight.

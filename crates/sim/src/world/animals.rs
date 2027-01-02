@@ -31,10 +31,12 @@
 //! [`AGGRO_RANGE`] tiles and bites. Hunting one takes several shots, and
 //! hunters are only sent in a party (see `hunt.rs`).
 
+use super::blows::Who;
+use super::prowl::{Hunter, Killer, Prey};
 use super::{CitizenId, LIFT_TICKS, World};
 use crate::atlas::Biome;
 use crate::path::for_each_step;
-use crate::{Area, Death, Event, Id, MaterialId, Pos, Rng, Wound};
+use crate::{Area, BodyPart, Death, DeathCause, Event, Id, MaterialId, Pos, Rng, Wound};
 
 /// Ticks between looks around.
 pub const THINK_PERIOD: u64 = 10;
@@ -656,6 +658,16 @@ impl World {
             let Some(id) = self.animals.id_at(index) else {
                 continue;
             };
+            if !self.monsters.list.is_empty() {
+                let a = self.animals.get(id).expect("live");
+                let (pos, running) = (a.pos, a.fleeing && !a.path.is_empty());
+                if let Some(from) = self.monster_seen(Prey::Animal(id), pos) {
+                    if !running {
+                        self.run(id, from, false);
+                    }
+                    continue;
+                }
+            }
             let a = self.animals.get(id).expect("live");
             if a.lured() {
                 let a = self.animals.get_mut(id).expect("live");
@@ -766,31 +778,54 @@ impl World {
         if !self.animals.get(id).expect("live").fights() {
             return false;
         }
+        let hunter = Hunter::Giant {
+            aggressive: def.temper == Temper::Aggressive,
+        };
         let prey = self
-            .citizens
-            .iter()
-            .filter(|(_, c)| {
-                c.pos.z == at.z
-                    && chebyshev(c.pos, at) <= AGGRO_RANGE
-                    && !c.perch.is_some_and(|p| p.out_of_reach())
+            .quarry_about()
+            .into_iter()
+            .filter(|&q| {
+                q.pos.z == at.z
+                    && chebyshev(q.pos, at) <= AGGRO_RANGE
+                    && q.who != Prey::Animal(id)
+                    && self.hunts(hunter, q)
             })
-            .map(|(cid, c)| (chebyshev(c.pos, at), cid.index(), cid, c.pos))
-            .min();
-        let Some((near, _, cid, p)) = prey else {
+            .min_by_key(|&q| self.quarry_rank(at, q));
+        let Some(prey) = prey else {
             return false;
         };
-        if near > 1 {
-            self.run(id, p, true);
+        if chebyshev(prey.pos, at) > 1 {
+            self.run(id, prey.pos, true);
             return true;
         }
         let a = self.animals.get_mut(id).expect("live");
         a.path.clear();
         a.rest = 0;
         let name = a.species.name();
-        if rng.chance(BITE_ODDS) {
-            let text = format!("A {name} mauls a citizen");
-            self.log_combat(text);
-            self.wound_citizen(cid, Wound::Cut, def.attack.max(1), Death::Mauled);
+        if !rng.chance(BITE_ODDS) {
+            return true;
+        }
+        let points = def.attack.max(1);
+        match prey.who {
+            Prey::Citizen(cid) => {
+                self.log_combat(format!("A {name} mauls a citizen"));
+                self.wound_citizen(cid, Wound::Cut, points, Death::Mauled);
+            }
+            Prey::Raider(raider) => {
+                let who = self.fighter_name(Who::Raider(raider));
+                self.log_combat(format!("A {name} mauls {who}"));
+                let killer = Killer {
+                    name: format!("A {name}"),
+                    cause: DeathCause::Raiding,
+                    beast: None,
+                    threat: usize::from(def.size) / 2 + 1,
+                };
+                self.maul_raider(raider, &killer, BodyPart::Torso, Wound::Cut, points);
+            }
+            Prey::Animal(other) => {
+                self.maul_animal(other, &format!("A {name}"));
+            }
+            Prey::Monster(_) => {}
         }
         true
     }

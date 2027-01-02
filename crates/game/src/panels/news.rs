@@ -320,8 +320,43 @@ pub(crate) fn life_news(world: &World, e: &Event) -> Option<String> {
         }
         Event::RaiderSlain { at } => format!("A raider was killed {}", place(at)),
         Event::MonsterSlain { at } => format!("A monster was killed {}", place(at)),
+        Event::BeastKilledRaiders {
+            ref by,
+            folk,
+            from,
+            count,
+            ..
+        } => format!(
+            "{by} killed {} of {}",
+            folk_counted(folk, count),
+            world.world_map().settlements[usize::from(from)].name
+        ),
+        Event::BeastKilledAnimal {
+            ref by,
+            species,
+            at,
+        } => format!("{by} killed a tame {} {}", species.name(), place(at)),
         _ => return None,
     })
+}
+
+fn folk_counted(folk: sim::Folk, count: u16) -> String {
+    use sim::Folk::*;
+    let (one, many) = match folk {
+        Men => ("a man", "men"),
+        Dwarf => ("a dwarf", "dwarves"),
+        Elf => ("an elf", "elves"),
+        Orc => ("an orc", "orcs"),
+        Goblin => ("a goblin", "goblins"),
+        StagWildblood => ("a stag wildblood", "stag wildbloods"),
+        HareWildblood => ("a hare wildblood", "hare wildbloods"),
+        BoarWildblood => ("a boar wildblood", "boar wildbloods"),
+        HalfElf => ("a half-elf", "half-elves"),
+    };
+    match count {
+        1 => one.to_owned(),
+        n => format!("{n} {many}"),
+    }
 }
 
 /// A row a kind: its filter, and for kinds that can pause the pause

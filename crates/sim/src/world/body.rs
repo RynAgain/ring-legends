@@ -217,6 +217,13 @@ impl Body {
         self.add_harm(part, wound, damage, MAX_SEVERITY);
     }
 
+    /// Stops every wound bleeding.
+    pub(super) fn staunch(&mut self) {
+        for i in &mut self.injuries {
+            i.bleeding = false;
+        }
+    }
+
     /// The same for a great beast, each part of which takes
     /// [`BEAST_PART`] points whatever mix of blows deals them.
     pub(super) fn hurt_beast(&mut self, part: BodyPart, wound: Wound, damage: u8) {

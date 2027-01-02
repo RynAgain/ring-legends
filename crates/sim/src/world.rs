@@ -96,6 +96,7 @@ mod play;
 mod plumb;
 mod posts;
 mod power;
+mod prowl;
 mod pump;
 mod raid;
 mod ring;
