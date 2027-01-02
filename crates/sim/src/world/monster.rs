@@ -1394,6 +1394,7 @@ impl World {
             }
             if let Outcome::Hurt(part, wound, points) = result {
                 self.monsters.list[i].body.hurt_beast(part, wound, points);
+                self.monster_bleeds(self.monsters.list[i].id, wound, points);
             }
         }
     }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::world::fight::tests::{Z as FIELD, scene};
+use crate::world::fight::tests::{M, Z as FIELD, scene};
 use crate::world::testkit::{Z, citizen, hall};
 use crate::{BodyPart, CitizenId, Command, DebugAction, DebugEvent, Labors, Species};
 
@@ -279,6 +279,44 @@ fn beasts_leave_what_they_are_made_of_and_smoke_leaves_nothing() {
 }
 
 #[test]
+fn whom_a_beast_mauls_bleeds_and_so_does_a_beast_raiders_strike() {
+    let killer = |threat| crate::world::prowl::Killer {
+        name: "The hydra".into(),
+        cause: crate::DeathCause::Raiding,
+        beast: None,
+        threat,
+    };
+    let mut w = scene(0, 2);
+    let ids: Vec<_> = w.raiders.iter().map(|(id, r)| (id, r.pos)).collect();
+    assert!(!w.maul_raider(ids[0].0, &killer(0), LEG, Wound::Cut, 2));
+    assert_eq!(w.blood()[&ids[0].1].amount, 3);
+    assert!(w.maul_raider(ids[1].0, &killer(0), BodyPart::Head, Wound::Cut, 50));
+    assert!(w.blood()[&ids[1].1].amount >= POOL_AT);
+
+    let mut w = hall();
+    let (hop, mammoth) = (Pos::new(3, 9, Z), Pos::new(6, 9, Z));
+    let small = w.add_animal(hop, Species::Burrowhop, None);
+    let big = w.add_animal(mammoth, Species::Mammoth, None);
+    assert!(w.maul_animal(small, "The hydra"));
+    assert!(!w.maul_animal(big, "The hydra"), "one wound");
+    assert!(w.blood().contains_key(&hop) && w.blood().contains_key(&mammoth));
+    assert_eq!(w.blood.cuts.len(), 1, "a giant bleeds on");
+
+    // Raiders alone with a beast: some of the blood is the beast's.
+    let mut w = swords();
+    let citizens: Vec<_> = w.citizens.iter().map(|(id, _)| id).collect();
+    for id in citizens {
+        w.kill(id, Death::OldAge);
+    }
+    w.place_megabeast(crate::BeastKind::Hydra, Pos::new(M, M + 1, FIELD));
+    let bled = (0..600).any(|_| {
+        w.step();
+        !w.blood.cuts.is_empty()
+    });
+    assert!(bled, "raiders cut it");
+}
+
+#[test]
 fn animals_bleed_and_a_big_one_more() {
     let mut w = hall();
     let mut dies = |species, x| {
@@ -305,17 +343,28 @@ fn swords() -> World {
         let id = w.raiders.id_at(i).unwrap();
         w.raiders.get_mut(id).unwrap().gear.push(crate::Gear {
             kind: crate::ItemKind::Sword,
-            material: crate::material::IRON,
+            material: crate::material::IRON_BAR,
         });
     }
     w
 }
 
-/// A raid: the same with blood on the ground and without.
+/// A raid, and one a beast walks into: the same with blood on the ground and without.
 #[test]
 fn a_fight_ends_the_same_with_and_without_blood() {
-    let mut with = swords();
-    let mut without = swords();
+    for beast in [false, true] {
+        ends_the_same(beast);
+    }
+}
+
+fn ends_the_same(beast: bool) {
+    let [mut with, mut without] = [(); 2].map(|()| {
+        let mut w = swords();
+        if beast {
+            w.place_megabeast(crate::BeastKind::Hydra, Pos::new(M, M + 2, FIELD));
+        }
+        w
+    });
     without.stop_blood_for_tests();
     let mut most = 0;
     for _ in 0..1_500 {

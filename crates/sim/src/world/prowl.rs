@@ -186,10 +186,12 @@ impl World {
         // A wound that bled on would be laid at the colony's door.
         let bled = r.body.is_bleeding();
         r.body.hurt_part(part, wound, points);
-        if !r.body.lethal() {
-            if !bled {
-                r.body.staunch();
-            }
+        let (at, dead) = (r.pos, r.body.lethal());
+        if !dead && !bled {
+            r.body.staunch();
+        }
+        self.splash(at, wound, points);
+        if !dead {
             return false;
         }
         self.raider_mauled(id, killer);
@@ -216,6 +218,7 @@ impl World {
         self.drop_belongings(&r);
         self.loot_artifacts(r.person, r.pos);
         self.lay_out_stranger(r.person, r.pos);
+        self.death_blood(r.pos, crate::Death::Mauled);
         let folk = self.people.get(r.person).folk;
         let present = self
             .raiders
@@ -268,6 +271,7 @@ impl World {
         if let Some(g) = a.species.giant() {
             a.wounds += 1;
             if a.wounds < g.health {
+                self.giant_bleeds(id, 1);
                 return false;
             }
         }
@@ -281,6 +285,7 @@ impl World {
             self.drop_hunt(member);
         }
         let a = self.animals.remove(id).expect("live");
+        self.carcass_blood(a.pos, a.species.carcass());
         if a.tame() {
             let species: Species = a.species;
             self.log_combat(format!("{killer} kills a tame {}", species.name()));
@@ -310,6 +315,7 @@ impl World {
         });
         if let Outcome::Hurt(part, wound, points) = result {
             self.monsters.list[i].body.hurt_beast(part, wound, points);
+            self.monster_bleeds(id, wound, points);
         }
     }
 
